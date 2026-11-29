@@ -1227,6 +1227,16 @@ class SessionManager:
     def get_session_file(self) -> str | None:
         return self._session_file
 
+    def has_session_file(self) -> bool:
+        """Whether the session file exists on disk, from this manager's own
+        record: set when an existing file is opened and once the first write
+        has landed, cleared for a new or forked session until then.
+        pidrei-only: pi checks `fs.existsSync(sessionFile)`, which is
+        filesystem I/O its callers here (the UI's session listener) cannot
+        do."""
+        with self._lock:
+            return self._flushed
+
     def _has_conversation_locked(self) -> bool:
         """A new session file is created only once the session contains a user or
         assistant message. Setup entries alone (model, thinking level, system

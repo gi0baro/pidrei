@@ -77,7 +77,50 @@ class Args:
     file_args: list[str] = field(default_factory=list)
     # Unknown flags (potentially extension flags) - map of flag name to value
     unknown_flags: dict[str, bool | str] = field(default_factory=dict)
+    # The restriction and resource flags (tools, extensions, skills, prompt templates, themes, system prompts,
+    # context files, project trust, scoped models) with their values, as typed and in order. pidrei repeats them in
+    # the command a terminal resumes it with (OSC 7577).
+    resume_flags: list[str] = field(default_factory=list)
     diagnostics: list[dict[str, str]] = field(default_factory=list)
+
+
+# Without these a resumed session would have other tools, resources or instructions than the one that ran, possibly
+# more access. The other flags either live in the session (model, thinking level, name), pick the session, are
+# cosmetic, or are secrets (--api-key) a terminal must not store.
+RESUME_FLAGS = frozenset(
+    {
+        "--tools",
+        "-t",
+        "--exclude-tools",
+        "-xt",
+        "--no-tools",
+        "-nt",
+        "--no-builtin-tools",
+        "-nbt",
+        "--extension",
+        "-e",
+        "--no-extensions",
+        "-ne",
+        "--no-mcp",
+        "--skill",
+        "--no-skills",
+        "-ns",
+        "--prompt-template",
+        "--no-prompt-templates",
+        "-np",
+        "--theme",
+        "--no-themes",
+        "--no-context-files",
+        "-nc",
+        "--system-prompt",
+        "--append-system-prompt",
+        "--approve",
+        "-a",
+        "--no-approve",
+        "-na",
+        "--models",
+    }
+)
 
 
 def parse_args(args: list[str]) -> Args:
@@ -86,6 +129,7 @@ def parse_args(args: list[str]) -> Args:
     i = 0
     while i < len(args):
         arg = args[i]
+        flag_start = i
 
         if arg == "--":
             for positional_arg in args[i + 1 :]:
@@ -270,6 +314,11 @@ def parse_args(args: list[str]) -> Args:
         elif not arg.startswith("-"):
             result.messages.append(arg)
 
+        # As typed, with the value the branch above consumed: a terminal compares the resume command with pidrei's
+        # command line, so `-t read` must stay `-t read` and `./ext.ts` must stay relative (Rex does).
+        if arg in RESUME_FLAGS:
+            result.resume_flags.extend(args[flag_start : i + 1])
+
         i += 1
 
     return result
@@ -313,10 +362,11 @@ def print_help(extension_flags: list[Any] | None = None) -> None:
   --print, -p                    Non-interactive mode: process prompt and exit
   --continue, -c                 Continue previous session
   --resume, -r                   Select a session to resume
-  --session <path|id>            Use specific session file or partial UUID
-  --session-id <id>              Use exact project session ID, creating it if missing
-  --fork <path|id>               Fork specific session file or partial UUID into a new session
-  --session-dir <dir>            Directory for session storage and lookup
+  --session <path|id>            Open a session by file path or full/partial ID
+  --session-id <id>              Use the current directory's existing session with the ID, creating it otherwise
+  --fork <path|id>               Fork a session by file path or full/partial ID into the current directory
+  --session-dir <dir>            Directory for session storage and lookup (overrides {ENV_SESSION_DIR} and the sessionDir setting)
+  --agent-dir <dir>              Config directory for settings, auth, and resources (overrides {ENV_AGENT_DIR})
   --no-session                   Don't save session (ephemeral)
   --name, -n <name>              Set session display name
   --models <patterns>            Comma-separated model patterns for Ctrl+P cycling
@@ -467,7 +517,7 @@ Extensions can register additional flags (e.g., --plan from plan-mode extension)
   AWS_SECRET_ACCESS_KEY            - AWS secret key for Amazon Bedrock
   AWS_BEARER_TOKEN_BEDROCK         - Bedrock API key (bearer token)
   AWS_REGION                       - AWS region for Amazon Bedrock (e.g., us-east-1)
-  {ENV_AGENT_DIR.ljust(32)} - Config directory (default: ~/{CONFIG_DIR_NAME}/agent)
+  {ENV_AGENT_DIR.ljust(32)} - Config directory (default: ~/{CONFIG_DIR_NAME}/agent, overridden by --agent-dir)
   {ENV_SESSION_DIR.ljust(32)} - Session storage directory (overridden by --session-dir)
   PIDREI_PACKAGE_DIR               - Override package directory (for Nix/Guix store paths)
   PIDREI_OFFLINE                   - Disable startup network operations when set to 1/true/yes

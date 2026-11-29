@@ -486,3 +486,62 @@ class TestComplexCombinations:
         assert result.thinking == "high"
         assert result.file_args == ["prompt.md"]
         assert result.messages == ["Do the task"]
+
+
+class TestResumeFlags:
+    def test_records_restriction_and_resource_flags_as_typed_in_order_with_their_values(self):
+        result = parse_args(
+            [
+                "-t",
+                "read,grep",
+                "--no-extensions",
+                "-e",
+                "./ext.ts",
+                "--extension",
+                "/abs/other.ts",
+                "--skill",
+                "./skills",
+                "--append-system-prompt",
+                "Be terse",
+                "-na",
+            ]
+        )
+
+        assert result.resume_flags == [
+            "-t",
+            "read,grep",
+            "--no-extensions",
+            "-e",
+            "./ext.ts",
+            "--extension",
+            "/abs/other.ts",
+            "--skill",
+            "./skills",
+            "--append-system-prompt",
+            "Be terse",
+            "-na",
+        ]
+
+    def test_leaves_out_flags_kept_in_the_session_session_pickers_secrets_cosmetics_and_messages(self):
+        result = parse_args(
+            [
+                "--model",
+                "sonnet",
+                "--thinking",
+                "high",
+                "--api-key",
+                "secret",
+                "--session",
+                "abc",
+                "-c",
+                "--offline",
+                "--tools",
+                "read",
+                "@notes.md",
+                "hello",
+                "--",
+                "--no-tools",
+            ]
+        )
+
+        assert result.resume_flags == ["--tools", "read"]

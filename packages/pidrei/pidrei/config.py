@@ -14,7 +14,7 @@ from pathlib import Path
 
 from tonio.colored import fs
 
-from .utils.paths import normalize_path
+from .utils.paths import normalize_path, paths_equal
 
 
 PACKAGE_NAME = "pidrei"
@@ -109,14 +109,30 @@ def get_export_template_dir() -> str:
 
 # =============================================================================
 # User Config Paths (~/.pidrei/agent/*)
+# Read these when needed, never into a module-level constant. main() applies --agent-dir by setting
+# PIDREI_CODING_AGENT_DIR after every module has loaded, so a value cached at load silently keeps ~/.pidrei/agent
+# with the flag, and pidrei mixes two profiles (for example credentials from the wrong auth.json). With the variable
+# set before pidrei starts it works, so tests that only set the variable do not catch it.
 # =============================================================================
 
 
 def get_agent_dir() -> str:
-    """Get the agent config directory (e.g., ~/.pidrei/agent/)."""
+    """Get the agent config directory (e.g., ~/.pidrei/agent/). `--agent-dir`
+    sets PIDREI_CODING_AGENT_DIR at startup, so this reads both. Do not cache
+    the result at module load (see above)."""
     env_dir = os.environ.get(ENV_AGENT_DIR)
     if env_dir:
         return expand_tilde_path(env_dir)
+    return _get_home_agent_dir()
+
+
+def uses_default_agent_dir() -> bool:
+    """True unless `--agent-dir` or PIDREI_CODING_AGENT_DIR moved the agent
+    config directory away from ~/.pidrei/agent/"""
+    return paths_equal(get_agent_dir(), _get_home_agent_dir())
+
+
+def _get_home_agent_dir() -> str:
     return os.path.join(os.path.expanduser("~"), CONFIG_DIR_NAME, "agent")
 
 

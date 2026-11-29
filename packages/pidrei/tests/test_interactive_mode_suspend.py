@@ -54,6 +54,7 @@ def _create_context(ui):
         _spawn_flow=SpawnedFlows(),
         _signal_dispatcher=_RecordingDispatcher(),
         _suspend_resumed=None,
+        _program_resume=None,
     )
     context._resume_after_suspend = lambda *args: InteractiveMode._resume_after_suspend(context, *args)
     InteractiveMode._register_signal_handlers(context)

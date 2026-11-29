@@ -500,6 +500,7 @@ async def test_a_session_swap_and_the_rebinds_first_block_are_one_hold():
         _needs_project_trust_warning=needs_project_trust_warning,
         _unsubscribe=lambda: steps.append(("unsubscribe", lock.current)),
         _program_status=SimpleNamespace(reset=_noop),
+        _program_resume=None,
         _apply_runtime_settings=lambda resolved: steps.append(("settings", resolved["cwd"], lock.current)) or False,
         render_current_session_state=lambda trust_warning: steps.append(("render", trust_warning, lock.current)),
         _subscribe_to_agent=lambda: steps.append(("subscribe", lock.current)),

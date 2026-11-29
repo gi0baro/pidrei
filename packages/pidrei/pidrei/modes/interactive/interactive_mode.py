@@ -25,7 +25,7 @@ import threading
 import traceback
 import unicodedata
 import uuid
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass, replace as dataclass_replace
 from types import SimpleNamespace
 from typing import Protocol, runtime_checkable
@@ -39,6 +39,7 @@ from pidrei_tui import (
     CombinedAutocompleteProvider,
     Container,
     Markdown,
+    ProgramResumeCommand,
     Spacer,
     Text,
     TruncatedText,
@@ -70,6 +71,7 @@ from ...config import (
     get_debug_log_path,
     get_docs_path,
     get_share_viewer_url,
+    uses_default_agent_dir,
 )
 from ...core.agent_session import PromptOptions, ScopedModel, parse_skill_block
 from ...core.agent_session_runtime import SessionImportFileNotFoundError
@@ -129,7 +131,7 @@ from ...utils.colors import dim
 from ...utils.fd_io import hard_exit, resume_stdio
 from ...utils.git import parse_git_url
 from ...utils.image_process import convert_image_to_png_base64
-from ...utils.paths import get_cwd_relative_path, shorten_home_path
+from ...utils.paths import get_cwd_relative_path, paths_equal, resolve_path, shorten_home_path
 from ...utils.process import probe_tmux_hyperlinks, run_command
 from ...utils.shell import SignalDispatcher, kill_tracked_detached_children, stop_on_signal
 from ...utils.temp_file_writer import discard_temp_file
@@ -186,6 +188,7 @@ from .extension_tui import ExtensionTui, guard_overlay_handle
 from .external_editor import edit_in_external_editor
 from .model_catalog_refresh import refresh_model_catalogs
 from .model_search import get_model_search_text
+from .program_resume_reporter import ProgramResumeReporter
 from .program_status_reporter import BlockedStatus, ProgramStatusReporter, dialog_blocked_status
 from .theme import (
     SYSTEM_THEME_NAME,
@@ -367,21 +370,48 @@ def _quote_if_needed(value: str) -> str:
     return f"'{escaped}'"
 
 
-async def format_resume_command(session_manager) -> str | None:
-    if not stdout_isatty():
-        return None
+def _get_resume_args(session_manager) -> list[str] | None:
+    """Arguments that open the session in a new process, or None while the session has no file to open."""
     if not session_manager.is_persisted():
         return None
 
     session_file = session_manager.get_session_file()
-    if not session_file or not await fs.Path(session_file).exists():
+    # The session manager's own record of the file replaces pi's `fs.existsSync(sessionFile)`.
+    if not session_file or not session_manager.has_session_file():
         return None
 
     args = [APP_NAME]
+    if not uses_default_agent_dir():
+        args.extend(["--agent-dir", resolve_path(get_agent_dir())])
     if not session_manager.uses_default_session_dir():
-        args.extend(["--session-dir", _quote_if_needed(session_manager.get_session_dir())])
+        args.extend(["--session-dir", session_manager.get_session_dir()])
     args.extend(["--session", session_manager.get_session_id()])
-    return " ".join(args)
+    return args
+
+
+def format_resume_command(session_manager) -> str | None:
+    """The resume command as shell text for the user to copy."""
+    if not stdout_isatty():
+        return None
+    args = _get_resume_args(session_manager)
+    return None if args is None else " ".join(_quote_if_needed(arg) for arg in args)
+
+
+def get_program_resume_command(session_manager, resume_flags: Sequence[str]) -> ProgramResumeCommand | None:
+    """The command a terminal runs to bring this session back (OSC 7577): the
+    command printed on exit plus the restriction and resource flags pidrei was
+    started with, run in the session's directory. None, so the terminal clears
+    it, when there is no session file, or when flags were typed in another
+    directory than the session's: a relative path in them would point
+    elsewhere, and a session without its restrictions must not come back."""
+    argv = _get_resume_args(session_manager)
+    if argv is None:
+        return None
+    cwd = session_manager.get_cwd()
+    # pidrei never changes its working directory, so it is still the one the flags were typed in.
+    if len(resume_flags) > 0 and not paths_equal(cwd, os.getcwd()):
+        return None
+    return ProgramResumeCommand(argv=(*argv, *resume_flags), cwd=cwd)
 
 
 _AUTH_TYPE_ORDER = {"oauth": 0, "api_key": 1}
@@ -669,11 +699,17 @@ class _CacheWarmingNotice:
 class InteractiveMode:
     """Options: ``{"migratedProviders"?, "startupDiagnostics"?,
     "modelFallbackMessage"?, "autoTrustOnReloadCwd"?, "initialMessage"?,
-    "initialImages"?, "initialMessages"?, "verbose"?, "tuiMode"?, "terminal"?}``.
+    "initialImages"?, "initialMessages"?, "verbose"?, "tuiMode"?, "terminal"?,
+    "programResumeToken"?, "programResumeFlags"?}``.
 
     ``startupDiagnostics`` are the diagnostics collected before the TUI was
     initialized, replayed into the transcript. ``terminal`` is the terminal
     implementation; it defaults to the current process terminal.
+    ``programResumeToken`` is the token the terminal set in ``OSC7577_TOKEN``,
+    taken out of the environment before any child process starts; when set,
+    pidrei tells the terminal how to resume the session after the terminal
+    restarts. ``programResumeFlags`` are the restriction and resource flags as
+    typed (``Args.resume_flags``), repeated in the OSC 7577 resume command.
 
     ``signal_dispatcher`` is the process's signal receiver; the mode installs
     its signal handlers on it at init."""
@@ -862,6 +898,16 @@ class InteractiveMode:
         self._program_status = ProgramStatusReporter(
             lambda: self.ui.terminal, lambda: self.session_manager.get_session_name()
         )
+        # Reports how to resume the session to terminals that support OSC 7577. None without a token.
+        self._program_resume: ProgramResumeReporter | None = None
+        program_resume_token = options.get("programResumeToken")
+        if program_resume_token:
+            program_resume_flags = options.get("programResumeFlags") or []
+            self._program_resume = ProgramResumeReporter(
+                program_resume_token,
+                lambda: self.ui.terminal,
+                lambda: get_program_resume_command(self.session_manager, program_resume_flags),
+            )
 
         # Extension UI state
         # Extension dialogs shown in the editor slot (select, confirm, input, editor, inline custom), as
@@ -1293,6 +1339,8 @@ class InteractiveMode:
         await self.ui.start()
         self._is_initialized = True
         self._program_status.report()
+        if self._program_resume is not None:
+            self._program_resume.report()
 
         await self._theme_controller.apply_from_settings()
         # The header and startup notices bake theme colors into their text, so
@@ -2343,6 +2391,8 @@ class InteractiveMode:
                 self._unsubscribe()
             self._unsubscribe = None
             self._program_status.reset()
+            if self._program_resume is not None:
+                self._program_resume.report()
             cwd_changed = self._apply_runtime_settings(resolved_cwd)
             if options.get("renderBeforeBind"):
                 self.render_current_session_state(trust_warning)
@@ -3618,6 +3668,10 @@ class InteractiveMode:
         self._footer.invalidate()
         self._program_status.handle_event(event)
         event_type = getattr(event, "type", None)
+        # The session file, and with it the resume command, appears when the first prompt is written, which
+        # happens after its message_end reaches listeners. The reply's message_start or the run's end sees it.
+        if event_type in ("message_start", "agent_settled") and self._program_resume is not None:
+            self._program_resume.report_if_none()
 
         if event_type == "agent_start":
             self._pending_tools.clear()
@@ -4539,6 +4593,9 @@ class InteractiveMode:
         await self._theme_controller.disable_auto_sync()
         try:
             await self.ui.terminal.drain_input(1000)
+            # The user ended pidrei, so the terminal must not bring it back. Signal shutdowns above keep the command.
+            if self._program_resume is not None:
+                self._program_resume.clear()
             await self.stop()
         except OSError as error:
             if is_dead_terminal_error(error):
@@ -4546,7 +4603,7 @@ class InteractiveMode:
             raise
         await self.runtime_host.dispose()
 
-        resume_command = await format_resume_command(self.session_manager)
+        resume_command = format_resume_command(self.session_manager)
         if resume_command:
             # Own line so the command can be selected with a triple-click (#12237).
             write_stdout(f"{dim('To resume this session:')}\n{resume_command}\n")
@@ -4710,6 +4767,8 @@ class InteractiveMode:
         # Stopped until `fg`; its SIGCONT sets the event.
         await resumed.wait()
         await self.ui.start()
+        if self._program_resume is not None:
+            self._program_resume.report_again()
         self.ui.request_render(True)
 
     def _handle_follow_up(self) -> None:

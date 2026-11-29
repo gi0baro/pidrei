@@ -84,6 +84,7 @@ pidrei --continue
 | `--session-id <id>` | Open the current directory's session with this exact ID, creating it if absent |
 | `--fork <path\|id>` | Fork a session, chosen by path, exact ID, or ID prefix, into a new session in the current directory |
 | `--session-dir <dir>` | Storage and lookup directory; beats `PIDREI_CODING_AGENT_SESSION_DIR` and the `sessionDir` setting |
+| `--agent-dir <dir>` | Use `<dir>` as the config directory (settings, auth, models, resources, and the default session storage) instead of `~/.pidrei/agent`; beats `PIDREI_CODING_AGENT_DIR` and is passed on to processes pidrei starts. Works with subcommands too, such as `pidrei --agent-dir <dir> install <source>` |
 | `--no-session` | In-memory session, never written to disk |
 | `-n`, `--name <name>` | Set the session display name |
 
