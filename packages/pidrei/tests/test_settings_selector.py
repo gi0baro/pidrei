@@ -37,7 +37,6 @@ BASE_CONFIG = {
     "defaultProjectTrust": "ask",
     "doubleEscapeAction": "none",
     "editorPaddingX": 1,
-    "enableProviderAttribution": True,
     "enableSkillCommands": False,
     "followUpMode": "queue",
     "cacheWarmingMode": "streaming",

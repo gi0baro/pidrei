@@ -5,6 +5,7 @@ import re
 import pytest
 
 from pidrei_tui.components.settings_list import SettingsList
+from pidrei_tui.keybindings import TUI_KEYBINDINGS, KeybindingsManager, get_keybindings, set_keybindings
 
 
 TEST_THEME = {
@@ -109,3 +110,16 @@ def test_moves_by_one_visible_page_with_selection_page_keys():
     assert re.search("> Setting 11", "\n".join(settings_list.render(80)))
     settings_list.handle_input("\x1b[5~")
     assert re.search("> Setting 6", "\n".join(settings_list.render(80)))
+
+
+def test_names_the_configured_select_keys_in_the_hint():
+    previous_keybindings = get_keybindings()
+    set_keybindings(
+        KeybindingsManager(TUI_KEYBINDINGS, {"tui.select.confirm": "ctrl+y", "tui.select.cancel": "ctrl+q"})
+    )
+    try:
+        settings_list = SettingsList([dict(item) for item in ITEMS], 10, TEST_THEME, lambda *args: None, lambda: None)
+
+        assert re.search(r"ctrl\+y/space to change · ctrl\+q to cancel", "\n".join(settings_list.render(80)))
+    finally:
+        set_keybindings(previous_keybindings)

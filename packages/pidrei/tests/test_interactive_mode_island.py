@@ -551,7 +551,7 @@ def test_a_bash_command_submitted_while_another_starts_gets_the_busy_warning():
     InteractiveMode._handle_editor_submit(fake, "!second")
 
     assert flows == ["first"]
-    assert warnings == ["A bash command is already running. Press Esc to cancel it first."]
+    assert warnings == ["A bash command is already running. Press escape to cancel it first."]
     assert editor_texts == ["!second"]
 
 

@@ -6,10 +6,8 @@ dicts. The settings manager never validates against it at runtime (pi's
 does not either): it documents the file for editors.
 
 It describes PiDrei's settings, not pi's: no `npmCommand` (packages install
-from git and local paths), no analytics or install telemetry (recipe
-`no-telemetry`; `enableInstallTelemetry` is a legacy key migrated to
-`enableProviderAttribution`), no Mermaid rendering, and codemode's
-`typeCheck`.
+from git and local paths), no analytics (recipe `no-telemetry`), no Mermaid
+rendering, and codemode's `typeCheck`.
 """
 
 from typing import Any
@@ -320,11 +318,6 @@ SETTINGS_SCHEMA: dict[str, Any] = {
             "description": "Show the condensed changelog after update; use /changelog for the full changelog.",
             "default": SETTINGS_DEFAULTS["collapseChangelog"],
         },
-        "enableProviderAttribution": {
-            "type": "boolean",
-            "description": "Identify PiDrei to providers that credit the calling app (OpenRouter, NVIDIA, opencode).",
-            "default": SETTINGS_DEFAULTS["enableProviderAttribution"],
-        },
         "packages": {
             "type": "array",
             "items": _PACKAGE_SOURCE_SCHEMA,
@@ -452,11 +445,6 @@ SETTINGS_SCHEMA: dict[str, Any] = {
         "showCacheMissNotices": {
             "type": "boolean",
             "description": "Legacy setting migrated to notices.",
-            "deprecated": True,
-        },
-        "enableInstallTelemetry": {
-            "type": "boolean",
-            "description": "Legacy setting migrated to enableProviderAttribution.",
             "deprecated": True,
         },
     },

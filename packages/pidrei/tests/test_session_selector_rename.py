@@ -134,6 +134,38 @@ class TestSessionSelectorRename:
         assert rename_calls == [(sessions[0].path, "XOld")]
 
     @pytest.mark.tonio
+    async def test_names_the_key_that_submits_the_rename(self):
+        sessions = [make_session(id="a")]
+
+        async def rename_session(session_path, name):
+            pass
+
+        keybindings = KeybindingsManager.in_memory({"tui.input.submit": "ctrl+s"})
+        set_keybindings(keybindings)
+        try:
+            state_updates = StateUpdates()
+            selector = SessionSelectorComponent(
+                _make_loader(sessions),
+                _make_loader([]),
+                lambda path: None,
+                lambda: None,
+                lambda: None,
+                lambda: None,
+                {"renameSession": rename_session, "showRenameHint": True, "keybindings": keybindings},
+                state_lock=state_updates,
+                finish_before_next_input=InputCompletions(),
+            )
+            await state_updates.until(lists_sessions(selector, sessions))
+
+            # Entering rename mode is synchronous.
+            selector.get_session_list().handle_input(CTRL_R)
+
+            assert "ctrl+s to save" in "\n".join(selector.render(120))
+        finally:
+            # pidrei-only: the keybindings are process-global, and the suite is one process.
+            set_keybindings(KeybindingsManager.in_memory())
+
+    @pytest.mark.tonio
     async def test_keeps_the_renamed_session_selected_when_the_reload_starts_with_another_session(self):
         sessions = [
             make_session(id=f"s{i}", modified=datetime.fromtimestamp((10_000 - i * 1000) / 1000, tz=UTC))

@@ -321,6 +321,9 @@ def estimate_tokens(message: Any) -> int:
         chars = _estimate_text_and_image_content_chars(message.content)
         return math.ceil(chars / 4)
     if role == "bashExecution":
+        # !! output is excluded from the LLM context (see convert_to_llm)
+        if message.exclude_from_context:
+            return 0
         chars = len(message.command) + len(message.output)
         return math.ceil(chars / 4)
     if role in ("branchSummary", "compactionSummary"):

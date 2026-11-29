@@ -493,11 +493,10 @@ class TuiMainScreen(TuiBase):
             is_image = is_image_line(line)
             image_reserved_rows = self._get_kitty_image_reserved_rows(new_lines, i, render_end) if is_image else 1
             if image_reserved_rows > 1:
-                image_start_screen_row = i - viewport_top
-                if image_start_screen_row < 0 or image_start_screen_row + image_reserved_rows > height:
-                    log_redraw(
-                        f"kitty image pre-clear would scroll ({image_start_screen_row} + {image_reserved_rows} > {height})"
-                    )
+                # Pre-clearing may scroll the screen when the image is appended at the bottom, like any appended line.
+                # Moving back up to the image's first row only fails when the image is taller than the screen.
+                if image_reserved_rows > height:
+                    log_redraw(f"kitty image taller than screen ({image_reserved_rows} > {height})")
                     full_render(True)
                     return
 

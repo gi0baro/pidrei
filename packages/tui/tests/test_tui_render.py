@@ -701,7 +701,7 @@ async def test_clears_reserved_kitty_image_rows_before_drawing_appended_image_pl
 
 
 @pytest.mark.tonio
-async def test_falls_back_to_full_redraw_when_kitty_image_pre_clear_would_scroll():
+async def test_falls_back_to_full_redraw_when_a_kitty_image_is_taller_than_the_screen():
     with kitty_capabilities():
         terminal = LoggingVirtualTerminal(40, 2)
         tui = TuiMainScreen(terminal)
@@ -726,14 +726,15 @@ async def test_falls_back_to_full_redraw_when_kitty_image_pre_clear_would_scroll
         tui.request_render()
         await terminal.wait_for_render()
 
-        assert tui.full_redraws > redraws_before_image, "unsafe image pre-clear should force a full redraw"
+        assert tui.full_redraws > redraws_before_image, "an image taller than the screen should force a full redraw"
         assert "\x1b[2J" in terminal.get_writes(), "fallback should clear and fully redraw"
 
         await tui.stop()
 
 
+# #12548
 @pytest.mark.tonio
-async def test_reserves_kitty_image_rows_before_drawing_during_full_redraw_fallbacks():
+async def test_appends_kitty_images_that_scroll_the_screen_without_a_full_redraw():
     with kitty_capabilities():
         terminal = LoggingVirtualTerminal(40, 5)
         tui = TuiMainScreen(terminal)
@@ -761,7 +762,56 @@ async def test_reserves_kitty_image_rows_before_drawing_during_full_redraw_fallb
         await terminal.wait_for_render()
 
         writes = terminal.get_writes()
-        assert tui.full_redraws > redraws_before_image, "scrolling image append should force a full redraw"
+        assert tui.full_redraws == redraws_before_image, "appended image should stay differential"
+        assert "\x1b[2J" not in writes, "appended image must not clear the screen"
+        assert "\x1b[3J" not in writes, "appended image must not clear the scrollback"
+        assert f"\x1b[2K\r\n\x1b[2K\r\n\x1b[2K\x1b[2A{image_sequence}\x1b[2B" in writes, (
+            "reserved rows should scroll into view before the image placement is drawn"
+        )
+
+        viewport = terminal.get_viewport()
+        assert viewport[0].strip() == "l4"
+        assert viewport[4].strip() == "after"
+
+        component.lines = [*component.lines, "more"]
+        tui.request_render()
+        await terminal.wait_for_render()
+        assert tui.full_redraws == redraws_before_image, "later output should stay differential"
+        assert terminal.get_viewport()[4].strip() == "more"
+
+        await tui.stop()
+
+
+@pytest.mark.tonio
+async def test_reserves_kitty_image_rows_before_drawing_during_full_redraws():
+    with kitty_capabilities():
+        terminal = LoggingVirtualTerminal(40, 5)
+        tui = TuiMainScreen(terminal)
+        component = TestComponent()
+        tui.add_child(component)
+
+        component.lines = ["l0", "l1", "l2", "l3", "l4"]
+        await tui.start()
+        await terminal.wait_for_render()
+        redraws_before_image = tui.full_redraws
+        terminal.clear_writes()
+
+        image = Image(
+            tui,
+            "AAAA",
+            "image/png",
+            {"fallbackColor": lambda value: value},
+            {"maxWidthCells": 3},
+            {"widthPx": 30, "heightPx": 30},
+        )
+        image_lines = image.render(40)
+        image_sequence = image_lines[0]
+        component.lines = ["l0", "l1", "l2", "l3", "l4", *image_lines, "after"]
+        tui.request_render(True)
+        await terminal.wait_for_render()
+
+        writes = terminal.get_writes()
+        assert tui.full_redraws > redraws_before_image, "forced render should be a full redraw"
         assert f"\r\n\r\n\x1b[2A{image_sequence}\x1b[2B" in writes, (
             "full redraw should reserve visible image rows before drawing the placement"
         )

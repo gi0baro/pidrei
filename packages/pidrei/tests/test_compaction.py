@@ -178,6 +178,24 @@ def test_uses_the_last_non_zero_assistant_usage_as_the_context_anchor():
     assert estimate.tokens == 150 + estimate.trailing_tokens
 
 
+def test_does_not_count_bang_bang_bash_output_that_is_excluded_from_the_llm_context():
+    def bash(exclude_from_context: bool) -> BashExecutionMessage:
+        return BashExecutionMessage(
+            command="git diff",
+            output="x" * 800,
+            exit_code=0,
+            cancelled=False,
+            truncated=False,
+            timestamp=_now_ms(),
+            exclude_from_context=exclude_from_context,
+        )
+
+    anchor = [create_user_message("Hello"), create_assistant_message("Hi", create_mock_usage(100, 50))]
+
+    assert estimate_context_tokens([*anchor, bash(True)]).trailing_tokens == 0
+    assert estimate_context_tokens([*anchor, bash(False)]).trailing_tokens == 202
+
+
 def test_estimates_without_any_usage_anchor():
     estimate = estimate_context_tokens([create_user_message("no usage")])
     assert estimate.last_usage_index is None

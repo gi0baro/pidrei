@@ -1,9 +1,7 @@
 """Mirror of pi coding-agent test/sdk-client-identity.test.ts.
 
-pi gates attribution on install telemetry (`setEnableInstallTelemetry`,
-`PI_TELEMETRY`); pidrei's gate is the `enableProviderAttribution` setting and
-`PIDREI_PROVIDER_ATTRIBUTION`. The expected values are pidrei's: a value
-silently reverting to pi's attribution is the regression worth catching.
+The expected values are pidrei's: a value silently reverting to pi's
+attribution is the regression worth catching.
 """
 
 import os
@@ -12,7 +10,6 @@ import pytest
 
 from pidrei.config import VERSION
 from pidrei.core.auth_storage import AuthStorage
-from pidrei.core.client_identity import ATTRIBUTION_ENV
 from pidrei.core.model_runtime import ModelRuntime
 from pidrei.core.sdk import CreateAgentSessionOptions, create_agent_session
 from pidrei.core.session_manager import SessionManager
@@ -27,8 +24,7 @@ from .agent_session_helpers import create_assistant_message, create_test_resourc
 
 
 @pytest.fixture
-def dirs(tmp_path, monkeypatch):
-    monkeypatch.delenv(ATTRIBUTION_ENV, raising=False)
+def dirs(tmp_path):
     cwd = os.path.join(str(tmp_path), "project")
     agent_dir = os.path.join(str(tmp_path), "agent")
     os.makedirs(cwd)
@@ -55,14 +51,11 @@ async def capture_options(
     dirs,
     model: Model,
     *,
-    attribution_enabled: bool = True,
     provider_headers: dict[str, str] | None = None,
     session_id: str | None = None,
 ) -> SimpleStreamOptions | None:
     cwd, agent_dir = dirs
     settings_manager = SettingsManager.in_memory()
-    if not attribution_enabled:
-        settings_manager.set_enable_provider_attribution(False)
 
     auth_storage = AuthStorage.in_memory()
 
@@ -132,20 +125,15 @@ async def test_identifies_pidrei_with_a_detailed_user_agent_and_attribution_as_a
 
 
 @pytest.mark.tonio
-async def test_turns_attribution_off_when_the_setting_is_disabled(dirs):
-    model = create_model("nvidia", "https://integrate.api.nvidia.com/v1")
-    options = await capture_options(dirs, model, attribution_enabled=False)
+async def test_always_sends_provider_attribution_headers(dirs):
+    nvidia_model = create_model("nvidia", "https://integrate.api.nvidia.com/v1")
+    nvidia_options = await capture_options(dirs, nvidia_model)
+    assert nvidia_options.identity == {"user_agent": "detailed", "version": VERSION, "attribution": PIDREI_ATTRIBUTION}
+    assert get_attribution_headers(nvidia_model, nvidia_options.identity) == {"X-BILLING-INVOKE-ORIGIN": "PiDrei"}
 
-    assert options.identity == {"user_agent": "detailed", "version": VERSION, "attribution": None}
-    assert get_attribution_headers(model, options.identity) == {}
-
-
-@pytest.mark.tonio
-async def test_turns_attribution_off_with_pidrei_provider_attribution_0(dirs, monkeypatch):
-    monkeypatch.setenv(ATTRIBUTION_ENV, "0")
-    options = await capture_options(dirs, create_model("openrouter", "https://openrouter.ai/api/v1"))
-
-    assert options.identity["attribution"] is None
+    opencode_model = create_model("opencode", "https://opencode.ai/zen/v1")
+    opencode_options = await capture_options(dirs, opencode_model)
+    assert get_attribution_headers(opencode_model, opencode_options.identity) == {"x-opencode-client": "pidrei"}
 
 
 @pytest.mark.tonio

@@ -21,7 +21,7 @@ import math
 import re
 import threading
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import Any, Literal
 
 import tonio.colored as tonio
@@ -39,7 +39,7 @@ from pidrei_ai.cache_warming import (
     get_prompt_cache_ttl_ms,
     is_cache_warming_replayable,
 )
-from pidrei_ai.types import ClientIdentity, Model, SimpleStreamOptions, TranscriptContext
+from pidrei_ai.types import Model, SimpleStreamOptions, TranscriptContext
 from pidrei_utils import clock
 from pidrei_utils.cancel import CancelToken
 from pidrei_utils.timers import Timeout
@@ -112,16 +112,12 @@ class CacheWarmer:
         models: Any,
         session_manager: Any,
         get_mode: Callable[[], CacheWarmingMode],
-        get_identity: Callable[[], ClientIdentity],
         decide: Callable[[dict[str, Any]], Awaitable[CacheWarmingAction]] = _default_decide,
     ) -> None:
         # `models` needs `stream_simple`; `session_manager` needs `append_usage` and `get_branch`.
         self._models = models
         self._session_manager = session_manager
         self._get_mode = get_mode
-        # Read when each warm request is sent, so an attribution opt-out applies to warming at once.
-        # pi replays the identity the warmed request was sent with.
-        self._get_identity = get_identity
         # Lets extensions override `event["action"]`; failures fall back to the warmer's decision.
         self._decide = decide
         # Called with the persisted usage entry after each successful refresh.
@@ -291,14 +287,10 @@ class CacheWarmer:
 
         try:
             request = run.request
-            # The identity is resolved again on top of the replayed options (`warm-identity`).
             message = await self._models.stream_simple(
                 request.model,
                 request.context,
-                replace(
-                    get_cache_warming_request_options(request.options, run.cancel),
-                    identity=self._get_identity(),
-                ),
+                get_cache_warming_request_options(request.options, run.cancel),
             ).result()
             with self._lock:
                 valid = self._validate_run_locked(run)

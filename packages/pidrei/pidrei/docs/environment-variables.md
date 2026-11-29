@@ -10,7 +10,6 @@
 | `PIDREI_PACKAGE_DIR` | Override where pidrei looks for its own shipped files (Nix/Guix store paths) |
 | `PIDREI_OFFLINE` | Disable automatic network activity — model catalog refreshes, the version check, package update checks — when `1`/`true`/`yes` |
 | `PIDREI_SKIP_VERSION_CHECK` | Skip the update check only |
-| `PIDREI_PROVIDER_ATTRIBUTION` | Force provider attribution headers on or off |
 | `PIDREI_SHARE_VIEWER_URL` | Base URL of a session viewer for `/share` (default: none) |
 | `PIDREI_PROVIDER` / `PIDREI_MODEL` | Default provider and model |
 | `PIDREI_REASONING_LEVEL` | Default thinking level |

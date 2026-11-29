@@ -9,9 +9,10 @@ from types import SimpleNamespace
 
 import pytest
 
+from pidrei.core.keybindings import KeybindingsManager
 from pidrei.modes.interactive.components import BashExecutionComponent
 from pidrei.modes.interactive.theme import init_theme
-from pidrei_tui import visible_width
+from pidrei_tui import set_keybindings, visible_width
 
 
 def create_tui_stub():
@@ -60,3 +61,34 @@ async def test_re_computes_lines_when_width_changes_between_renders():
     for i, line in enumerate(lines60):
         w = visible_width(line)
         assert w <= 60, f"Line {i} visible_width={w} > 60"
+
+
+# BashExecutionComponent cancel hint
+# Regression test for https://github.com/earendil-works/pi/issues/12517
+
+
+@pytest.fixture
+def _restore_keybindings():
+    yield
+    set_keybindings(KeybindingsManager.in_memory())
+
+
+def _running_hint() -> str | None:
+    component = BashExecutionComponent("sleep 30", create_tui_stub())
+    return next((line for line in component.render(120) if "Running..." in line), None)
+
+
+@pytest.mark.tonio
+async def test_names_the_interrupt_key_which_is_the_key_that_cancels_the_command(_restore_keybindings):
+    await init_theme(None, False)
+    set_keybindings(KeybindingsManager.in_memory())
+
+    assert "Running... (escape to cancel)" in _running_hint()
+
+
+@pytest.mark.tonio
+async def test_follows_a_remapped_interrupt_key(_restore_keybindings):
+    await init_theme(None, False)
+    set_keybindings(KeybindingsManager.in_memory({"app.interrupt": "ctrl+g"}))
+
+    assert "Running... (ctrl+g to cancel)" in _running_hint()

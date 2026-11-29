@@ -287,7 +287,6 @@ async def create_agent_session(options: CreateAgentSessionOptions | None = None)
         model_runtime,
         session_manager,
         settings_manager.get_cache_warming_mode,
-        lambda: get_client_identity(settings_manager),
         decide_cache_warming,
     )
 
@@ -350,8 +349,8 @@ async def create_agent_session(options: CreateAgentSessionOptions | None = None)
                 if options_max_retry_delay is not None
                 else provider_retry_settings["max_retry_delay_ms"]
             ),
-            # Replaces the agent loop's default identity; read per request so setting changes apply at once.
-            identity=get_client_identity(settings_manager),
+            # Replaces the agent loop's default identity.
+            identity=get_client_identity(),
             transform_headers=transform_headers,
         )
         # Compaction and summaries use their own routing ids; only session requests

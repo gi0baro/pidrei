@@ -157,7 +157,7 @@ class ConfigSelectorHeader:
             action_hint = raw_key_hint("space", "cycle inherit/+/-")
         else:
             action_hint = raw_key_hint("space", "toggle")
-        hint = switch_hint + action_hint + sep + raw_key_hint("esc", "close")
+        hint = switch_hint + action_hint + sep + key_hint("tui.select.cancel", "close")
         spacing = max(1, width - visible_width(title) - visible_width(hint))
         if self._write_scope == "project":
             scope_hint = theme.fg("muted", f"{CONFIG_DIR_NAME}/settings.json · inherited global resources are dimmed")

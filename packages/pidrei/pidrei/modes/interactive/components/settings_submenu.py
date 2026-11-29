@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from pidrei_tui import Container, Input, SelectList, Spacer, Text, fuzzy_filter, get_keybindings
 
 from ..theme import get_select_list_theme, theme
+from .keybinding_hints import key_text
 
 
 __all__ = ["SelectSubmenu", "SteppedSubmenu"]
@@ -70,11 +71,8 @@ class SelectSubmenu(Container):
 
         # Hint
         self.add_child(Spacer(1))
-        hint = (
-            "  Type to filter · Enter to select · Esc to go back"
-            if self._searchable
-            else "  Enter to select · Esc to go back"
-        )
+        keys_hint = f"{key_text('tui.select.confirm')} to select · {key_text('tui.select.cancel')} to go back"
+        hint = f"  Type to filter · {keys_hint}" if self._searchable else f"  {keys_hint}"
         self.add_child(Text(theme.fg("dim", hint), 0, 0))
 
     def _build_select_list(self, options: list, preselect: str) -> SelectList:

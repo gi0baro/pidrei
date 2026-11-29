@@ -1496,10 +1496,6 @@ class InteractiveMode:
         if migrated_providers:
             self.show_warning(f"Migrated credentials to auth.json: {', '.join(migrated_providers)}")
 
-        models_json_error = self.session.model_runtime.get_error()
-        if models_json_error:
-            self.show_error(f"models.json error: {models_json_error}")
-
         if model_fallback_message:
             self.show_warning(model_fallback_message)
 
@@ -3541,7 +3537,9 @@ class InteractiveMode:
                 # after the extensions' hook: the claim, taken here with the
                 # check, closes that window (§7.3).
                 if self.session.is_bash_running or self._bash_claimed:
-                    self.show_warning("A bash command is already running. Press Esc to cancel it first.")
+                    self.show_warning(
+                        f"A bash command is already running. Press {key_text('app.interrupt')} to cancel it first."
+                    )
                     self._set_editor_text(text)
                     return
                 self._bash_claimed = True
@@ -5363,7 +5361,6 @@ class InteractiveMode:
                     "availableThemes": available_themes,
                     "hideThinkingBlock": self._hide_thinking_block,
                     "collapseChangelog": self.settings_manager.get_collapse_changelog(),
-                    "enableProviderAttribution": self.settings_manager.get_enable_provider_attribution(),
                     "doubleEscapeAction": self.settings_manager.get_double_escape_action(),
                     "treeFilterMode": self.settings_manager.get_tree_filter_mode(),
                     "showHardwareCursor": self.settings_manager.get_show_hardware_cursor(),
@@ -5403,9 +5400,6 @@ class InteractiveMode:
                     "onHideThinkingBlockChange": on_hide_thinking_block_change,
                     "onCollapseChangelogChange": lambda collapsed: self.settings_manager.set_collapse_changelog(
                         collapsed
-                    ),
-                    "onEnableProviderAttributionChange": lambda enabled: (
-                        self.settings_manager.set_enable_provider_attribution(enabled)
                     ),
                     "onQuietStartupChange": lambda quiet: self.settings_manager.set_quiet_startup(quiet),
                     "onDefaultProjectTrustChange": lambda default_project_trust: (
@@ -6912,7 +6906,7 @@ class InteractiveMode:
                     self.show_warning(trust_warning)
                 models_json_error = self.session.model_runtime.get_error()
                 if models_json_error:
-                    self.show_error(f"models.json error: {models_json_error}")
+                    self.show_warning(f"models.json error: {models_json_error}")
                 self.show_status(
                     "Reloaded keybindings, extensions, skills, prompts, themes, and context files; saved project trust"
                     if saved_implicit_project_trust
@@ -7339,6 +7333,7 @@ class InteractiveMode:
         yank_pop = self._get_editor_key_display("tui.editor.yankPop")
         undo = self._get_editor_key_display("tui.editor.undo")
         tab = self._get_editor_key_display("tui.input.tab")
+        cancel_autocomplete = self._get_editor_key_display("tui.select.cancel")
 
         # App keybindings
         interrupt = self._get_app_key_display("app.interrupt")
@@ -7386,7 +7381,8 @@ class InteractiveMode:
 | Key | Action |
 |-----|--------|
 | `{tab}` | Path completion / accept autocomplete |
-| `{interrupt}` | Cancel autocomplete / abort streaming |
+| `{cancel_autocomplete}` | Cancel autocomplete |
+| `{interrupt}` | Abort streaming or running bash command |
 | `{clear}` | Clear editor (first) / exit (second) |
 | `{exit_key}` | Exit (when editor is empty) |
 | `{suspend}` | Suspend to background |

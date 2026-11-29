@@ -288,14 +288,13 @@ class SettingsList:
         self._selected_index = 0
 
     def _add_hint_line(self, lines: list[str], width: int) -> None:
+        kb = get_keybindings()
+        confirm = "/".join([*kb.get_keys("tui.select.confirm"), "space"])
+        keys_hint = f"{confirm} to change · {'/'.join(kb.get_keys('tui.select.cancel'))} to cancel"
         lines.append("")
         lines.append(
             truncate_to_width(
-                self._theme["hint"](
-                    "  Type to search · Enter/Space to change · Esc to cancel"
-                    if self._search_enabled
-                    else "  Enter/Space to change · Esc to cancel"
-                ),
+                self._theme["hint"](f"  Type to search · {keys_hint}" if self._search_enabled else f"  {keys_hint}"),
                 width,
             )
         )
