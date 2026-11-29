@@ -1417,6 +1417,16 @@ def test_should_not_hyperlink_a_bare_url_that_runs_into_a_very_long_line(capabil
     assert re.sub(r"\s", "", strip_ansi(output)) == url
 
 
+def test_should_leave_a_file_name_that_ends_in_a_top_level_domain_as_text(capabilities_reset):
+    # PiDrei: linkify-it links bare domains, and `.md`, `.py`, `.rs` are country domains. marked links
+    # a bare URL only with a scheme or `www.`.
+    set_capabilities({"images": None, "trueColor": False, "hyperlinks": True})
+    source = "see foo.md, main.py and lib.rs, or example.com and www.example.com"
+    output = "".join(Markdown(source, 0, 0, default_markdown_theme).render(160))
+    assert _OSC8_RE.findall(output) == ["\x1b]8;;http://www.example.com\x1b\\", "\x1b]8;;\x1b\\"]
+    assert strip_ansi(_OSC8_RE.sub("", output)).rstrip() == source
+
+
 def test_should_not_duplicate_url_for_autolinked_emails(capabilities_reset):
     # Hyperlinks capability does not affect the mailto: display check.
     set_capabilities({"images": None, "trueColor": False, "hyperlinks": False})

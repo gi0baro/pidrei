@@ -153,8 +153,9 @@ only during agent runs, or `"idle"` — the default — which also warms for up 
 one-token output budget shortly before the entry expires, when the expected
 avoided cache-miss cost outweighs the refresh. A model without a lifetime for
 the tier a request used is never warmed. The built-in catalog fills this in
-for direct Anthropic only; a `promptCache` override opts in a proxy whose
-backing cache you know (merged per tier).
+for direct Anthropic and for the Claude models of GitHub Copilot; a
+`promptCache` override opts in a proxy whose backing cache you know (merged
+per tier).
 
 ## Mapping thinking levels
 

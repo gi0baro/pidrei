@@ -52,6 +52,10 @@ async def test_keeps_the_current_model_marked_while_browsing():
     # test body finishes; here it completes on another thread and would reset
     # the selection to the current model mid-test, so it is held pending.
     async def pending_refresh(_options=None, *, _requested_only=False):
+        if _requested_only:
+            # The refresh the harness's provider registration requested, on its own coroutine: it can get
+            # here when it starts after the replacement below. Not the selector's refresh.
+            return ModelsRefreshResult(aborted=False, errors={})
         await refresh_released.wait()
         return ModelsRefreshResult(aborted=False, errors={})
 
@@ -113,6 +117,10 @@ async def test_moves_by_one_page_with_remapped_selection_page_keys():
 
     # Held pending, as in the first test: a refresh finishing mid-test resets the selection.
     async def pending_refresh(_options=None, *, _requested_only=False):
+        if _requested_only:
+            # The refresh the harness's provider registration requested, on its own coroutine: it can get
+            # here when it starts after the replacement below. Not the selector's refresh.
+            return ModelsRefreshResult(aborted=False, errors={})
         await refresh_released.wait()
         return ModelsRefreshResult(aborted=False, errors={})
 
@@ -147,6 +155,10 @@ async def test_keeps_the_selection_when_a_cursor_key_leaves_the_query_unchanged(
 
     # Held pending, as in the first test: a refresh finishing mid-test resets the selection.
     async def pending_refresh(_options=None, *, _requested_only=False):
+        if _requested_only:
+            # The refresh the harness's provider registration requested, on its own coroutine: it can get
+            # here when it starts after the replacement below. Not the selector's refresh.
+            return ModelsRefreshResult(aborted=False, errors={})
         await refresh_released.wait()
         return ModelsRefreshResult(aborted=False, errors={})
 
@@ -244,6 +256,10 @@ async def open_with_pending_refresh():
     refresh_released = tonio.Event()
 
     async def pending_refresh(_options=None, *, _requested_only=False):
+        if _requested_only:
+            # The refresh the harness's provider registration requested, on its own coroutine: it can get
+            # here when it starts after the replacement below. Not the selector's refresh.
+            return ModelsRefreshResult(aborted=False, errors={})
         await refresh_released.wait()
         return ModelsRefreshResult(aborted=False, errors={})
 

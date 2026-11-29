@@ -746,8 +746,18 @@ class InteractiveMode:
         self._main_screen_render_state = None
         self._fullscreen_layout_root = None
         self.ui = create_interactive_tui_reference(lambda: self._renderer)
+        # Reports how to resume the session to terminals that support OSC 7577. None without a token.
+        self._program_resume: ProgramResumeReporter | None = None
+        program_resume_token = options.get("programResumeToken")
+        if program_resume_token:
+            program_resume_flags = options.get("programResumeFlags") or []
+            self._program_resume = ProgramResumeReporter(
+                program_resume_token,
+                lambda: self.ui.terminal,
+                lambda: get_program_resume_command(self.session_manager, program_resume_flags),
+            )
         # What extension factories receive as `tui` (spec/ui-island.md).
-        self._extension_tui = ExtensionTui(self.ui)
+        self._extension_tui = ExtensionTui(self.ui, self._program_resume)
         self.ui.set_clear_on_shrink(self.settings_manager.get_clear_on_shrink())
         # Kitty-protocol terminals accept PNG only: images convert through it, extension images included.
         self.ui.set_image_converter(convert_image_to_png_base64)
@@ -898,16 +908,6 @@ class InteractiveMode:
         self._program_status = ProgramStatusReporter(
             lambda: self.ui.terminal, lambda: self.session_manager.get_session_name()
         )
-        # Reports how to resume the session to terminals that support OSC 7577. None without a token.
-        self._program_resume: ProgramResumeReporter | None = None
-        program_resume_token = options.get("programResumeToken")
-        if program_resume_token:
-            program_resume_flags = options.get("programResumeFlags") or []
-            self._program_resume = ProgramResumeReporter(
-                program_resume_token,
-                lambda: self.ui.terminal,
-                lambda: get_program_resume_command(self.session_manager, program_resume_flags),
-            )
 
         # Extension UI state
         # Extension dialogs shown in the editor slot (select, confirm, input, editor, inline custom), as
@@ -4922,6 +4922,10 @@ class InteractiveMode:
         finally:
             self.ui.terminal.take_back()
             await self.ui.start()
+            # The agent kept running during the edit (pi's `spawnSync` stops it): a report it made then
+            # was held until now, and the terminal ignores one that arrives late.
+            if self._program_resume is not None:
+                self._program_resume.report_again()
             self.ui.request_render(True)
 
     # =========================================================================

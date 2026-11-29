@@ -2,7 +2,7 @@ import warnings
 
 import pytest
 
-from pidrei_tui import terminal_image, utils
+from pidrei_tui import keybindings, terminal_image, utils
 
 
 @pytest.fixture(autouse=True)
@@ -18,6 +18,20 @@ def _jieba_loaded():
     tests see it loaded from the start, so a Han expectation never depends on
     whether an earlier test happened to start the load."""
     utils._initialize_jieba()
+
+
+@pytest.fixture(autouse=True)
+def _global_keybindings_guard():
+    """Reset of the process-wide keybindings.
+
+    `set_keybindings` installs the manager every component reads its keys
+    and key hints from, and `get_keybindings` installs the defaults on first
+    use. A manager left behind decides what later tests see: a test then
+    passes or fails by the tests that ran before it. Reset silently: the
+    lazy default sets it too, so only the reset matters.
+    """
+    yield
+    keybindings._global_keybindings = None
 
 
 @pytest.fixture(autouse=True)

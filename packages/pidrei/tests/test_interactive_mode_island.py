@@ -534,6 +534,8 @@ def test_a_bash_command_submitted_while_another_starts_gets_the_busy_warning():
     """spec/ui-island.md, "The guards": "running" is set only once the first command's
     flow reaches the executor (after the extensions' hook); the claim taken
     with the check at submit closes that window, and pi's warning shows."""
+    # The warning names the key bound to `app.interrupt`.
+    set_keybindings(KeybindingsManager.in_memory())
     flows: list = []
     warnings: list = []
     editor_texts: list = []

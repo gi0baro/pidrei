@@ -7,6 +7,11 @@ is under its own lock. Every method writes to the terminal while still holding
 it, so the order of writes is the order of state changes when two callers
 race. Lock order: UI state lock, then this lock, then the session manager's
 lock (the command getter reads `has_session_file()`).
+
+Divergence: pi's shutdown clears and unsubscribes from the session without
+an await in between, so nothing reports after the clear. Here a session event
+on another thread can reach the reporter after `clear()`, so the clear also
+closes the reporter, in the same hold: the clear stays the last report.
 """
 
 import os
@@ -44,10 +49,14 @@ class ProgramResumeReporter:
         self._lock = threading.Lock()
         # The command the terminal holds for this process (pi keeps it as JSON). None when it holds none.
         self._reported: ProgramResumeCommand | None = None
+        # Set by `clear()`: the user quit, and nothing is reported after that.
+        self._closed = False
 
     def report(self) -> None:
         """Report the current command if it changed since the last report."""
         with self._lock:
+            if self._closed:
+                return
             self._report_locked()
 
     def report_if_none(self) -> None:
@@ -55,21 +64,28 @@ class ProgramResumeReporter:
         command is reported: after that it only changes on a session switch,
         which calls `report`."""
         with self._lock:
+            if self._closed:
+                return
             if self._reported is None:
                 self._report_locked()
 
     def report_again(self) -> None:
         """Report the current command even if unchanged. A program that ran
-        while pidrei was suspended may have replaced pidrei's command in a
-        terminal that keeps only the latest one."""
+        while pidrei did not own the terminal (suspended, or in the external
+        editor) may have replaced pidrei's command in a terminal that keeps
+        only the latest one, and a report queued meanwhile reaches the
+        terminal late, which ignores a report far from its clock."""
         with self._lock:
+            if self._closed:
+                return
             command = self._get_resume_command()
             if command is not None or self._reported is not None:
                 self._send_locked(command)
 
     def clear(self) -> None:
-        """Remove the command because the user quit."""
+        """Remove the command because the user quit. Later reports do nothing."""
         with self._lock:
+            self._closed = True
             if self._reported is not None:
                 self._send_locked(None)
 

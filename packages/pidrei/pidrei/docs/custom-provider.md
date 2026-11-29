@@ -315,8 +315,11 @@ transient failures — those take the normal retry path.
 ## Attribution headers
 
 pidrei identifies itself to providers that credit the calling application
-(OpenRouter's leaderboard, NVIDIA's billing origin). A custom provider gets no
-attribution headers unless it adds its own via `headers`.
+(OpenRouter's leaderboard, NVIDIA's billing origin, OpenCode's client name).
+They are recognized by provider name or by base URL, so a custom provider
+whose `base_url` points at one of them gets the same headers. Any other
+custom provider gets no attribution headers unless it adds its own via
+`headers`.
 
 ## Testing
 

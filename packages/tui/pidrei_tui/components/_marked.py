@@ -65,8 +65,16 @@ _md.normalizeLink = lambda url: url
 _md.normalizeLinkText = lambda url: url
 
 
+def _marked_links_it(match) -> bool:
+    """Whether marked's bare-URL rule links what linkify-it matched: a URL with a scheme, one that
+    starts with `www.`, or an email. linkify-it also links a bare domain, any name ending in a
+    top-level domain it knows, and file names end in those (`foo.md`, `main.py`, `lib.rs`)."""
+    return match.schema in ("http:", "https:", "ftp:", "mailto:") or match.raw.startswith("www.")
+
+
 class _BareUrlLinkify:
-    """linkify-it with pi's bare-URL rule: a bare URL stops at CJK punctuation.
+    """linkify-it with pi's bare-URL rules: only what marked links (`_marked_links_it`), and a bare
+    URL stops at CJK punctuation.
 
     pi re-runs marked's URL tokenizer on the text before the first CJK punctuation mark, so the
     usual trailing-punctuation trimming applies to the shortened URL. Explicit links and angle
@@ -84,9 +92,9 @@ class _BareUrlLinkify:
         return self._linkify.test(text)
 
     def match(self, text: str):
-        matches = self._linkify.match(text)
+        matches = [match for match in self._linkify.match(text) or () if _marked_links_it(match)]
         if not matches:
-            return matches
+            return None
         kept = []
         for match in matches:
             punctuation = cjk_punctuation_regex.search(match.raw)
@@ -106,7 +114,9 @@ class _BareUrlLinkify:
 
     def match_at_start(self, text: str):
         match = self._linkify.match_at_start(text)
-        return None if match is None else self._stop_at_cjk_punctuation(match)
+        if match is None or not _marked_links_it(match):
+            return None
+        return self._stop_at_cjk_punctuation(match)
 
     def _stop_at_cjk_punctuation(self, match):
         punctuation = cjk_punctuation_regex.search(match.raw)

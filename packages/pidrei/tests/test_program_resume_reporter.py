@@ -145,9 +145,13 @@ def test_does_not_report_again_when_there_was_and_is_nothing_to_resume():
 
 
 def test_clears_the_command_on_quit_once():
+    # Adapted: pi's case clears a reporter that reported nothing and goes on reporting with it. Here a
+    # clear closes the reporter (the user quit, and nothing reports after that), so each half has its own.
     reporter, _state, reports = setup(session("a"))
     reporter.clear()
     assert reports() == []
+
+    reporter, _state, reports = setup(session("a"))
     reporter.report()
     reporter.clear()
     reporter.clear()

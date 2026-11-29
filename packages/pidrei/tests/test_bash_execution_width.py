@@ -67,19 +67,17 @@ async def test_re_computes_lines_when_width_changes_between_renders():
 # Regression test for https://github.com/earendil-works/pi/issues/12517
 
 
-@pytest.fixture
-def _restore_keybindings():
-    yield
-    set_keybindings(KeybindingsManager.in_memory())
-
-
 def _running_hint() -> str | None:
     component = BashExecutionComponent("sleep 30", create_tui_stub())
-    return next((line for line in component.render(120) if "Running..." in line), None)
+    try:
+        return next((line for line in component.render(120) if "Running..." in line), None)
+    finally:
+        # Stops the loader's animation, which would outlive the test.
+        component.set_complete(0, False)
 
 
 @pytest.mark.tonio
-async def test_names_the_interrupt_key_which_is_the_key_that_cancels_the_command(_restore_keybindings):
+async def test_names_the_interrupt_key_which_is_the_key_that_cancels_the_command():
     await init_theme(None, False)
     set_keybindings(KeybindingsManager.in_memory())
 
@@ -87,7 +85,7 @@ async def test_names_the_interrupt_key_which_is_the_key_that_cancels_the_command
 
 
 @pytest.mark.tonio
-async def test_follows_a_remapped_interrupt_key(_restore_keybindings):
+async def test_follows_a_remapped_interrupt_key():
     await init_theme(None, False)
     set_keybindings(KeybindingsManager.in_memory({"app.interrupt": "ctrl+g"}))
 

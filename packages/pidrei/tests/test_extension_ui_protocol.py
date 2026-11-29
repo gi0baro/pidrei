@@ -68,7 +68,7 @@ def _custom_mode(ui) -> SimpleNamespace:
         _editor_container=container,
         _keybindings={},
         ui=ui,
-        _extension_tui=ExtensionTui(ui),
+        _extension_tui=ExtensionTui(ui, None),
         _dispose_active_selector=lambda: None,
         # Inline custom components go through the extension dialog stack.
         _extension_dialogs=[],
@@ -172,7 +172,7 @@ async def test_extension_timers_run_under_the_lock_and_report_their_errors():
         got_error.set()
 
     ui.set_render_error_handler(on_error)
-    tui = ExtensionTui(ui)
+    tui = ExtensionTui(ui, None)
     held: list[bool] = []
 
     def fire() -> None:
@@ -188,7 +188,7 @@ async def test_extension_timers_run_under_the_lock_and_report_their_errors():
 
 @pytest.mark.tonio
 async def test_extension_timers_refuse_async_callbacks():
-    tui = ExtensionTui(TuiMainScreen(VirtualTerminal(40, 10)))
+    tui = ExtensionTui(TuiMainScreen(VirtualTerminal(40, 10)), None)
 
     async def tick() -> None:
         pass
@@ -212,7 +212,7 @@ async def test_extension_spawn_reports_what_escapes_the_work():
     async def work() -> None:
         raise RuntimeError("work failed")
 
-    ExtensionTui(ui).spawn(work())
+    ExtensionTui(ui, None).spawn(work())
     await got_error.wait(5)
 
     assert [str(error) for error in reported] == ["work failed"]
@@ -255,7 +255,7 @@ async def test_a_guarded_overlay_handle_calls_through_the_lock():
 async def test_extension_stop_hands_the_terminal_off_until_start():
     terminal = VirtualTerminal(40, 10)
     ui = TuiMainScreen(terminal)
-    tui = ExtensionTui(ui)
+    tui = ExtensionTui(ui, None)
     await ui.start()
     try:
         await ui.stop()
@@ -289,6 +289,7 @@ async def test_the_external_editor_owns_the_terminal_between_stop_and_restart(mo
         _set_editor_text=lambda _text: None,
         show_status=lambda _message: None,
         _spawn_flow=lambda flow: flows.append(tonio.spawn(flow)),
+        _program_resume=None,
     )
     fake._edit_in_external_editor = partial(InteractiveMode._edit_in_external_editor, fake)
     await ui.start()

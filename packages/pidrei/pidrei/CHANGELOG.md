@@ -33,10 +33,11 @@ Tracks [Pi 1.7.0](https://github.com/earendil-works/pi/releases/tag/v1.7.0).
 - `pidrei_ai`: `Usage.image_output`, the image output tokens as a subset of
   `output` (`imageOutput` in session files), set by `openrouter-images` when
   OpenRouter reports the split.
-- `cost.imageOutput` for models that generate images, in `models.json` and
-  model overrides. Image output tokens are priced at it and the rest of the
+- `cost.imageOutput` for models that generate images, set on an image model
+  in `models.json`. Image output tokens are priced at it and the rest of the
   output at `cost.output`; when the provider gives no split, all output uses
-  the image rate.
+  the image rate. `modelOverrides` patch chat models only, so they cannot
+  change an image model's price.
 - `compat.supportsReasoningReplay` for `bedrock-converse-stream` models in
   `models.json`. When `false`, reasoning from earlier assistant messages is
   not sent back.
@@ -61,6 +62,9 @@ Tracks [Pi 1.7.0](https://github.com/earendil-works/pi/releases/tag/v1.7.0).
   interactive mode, and `--list-models` prints it as
   `Warning: models.json error: ...`.
 - Model catalog regenerated from models.dev.
+- Qwen Token Plan lists the `low` thinking level for
+  `deepseek-v4-flash-0731` and `deepseek-v4-pro-0813`, which models.dev
+  added.
 
 ### Removed
 
@@ -102,6 +106,11 @@ Tracks [Pi 1.7.0](https://github.com/earendil-works/pi/releases/tag/v1.7.0).
   families send `reasoning_effort` whenever their thinking level map has the
   selected level. Kimi K3 and K3.1 no longer send earlier reasoning back to
   Bedrock, which could make later turns fail.
+- Amazon Bedrock Claude models with adaptive thinking reason at `max` when
+  the `max` thinking level is selected; they were sent `high`.
+- A file name such as `foo.md`, `main.py` or `lib.rs` is no longer rendered
+  as a link to `http://foo.md`. Bare text becomes a link only when it starts
+  with `http://`, `https://`, `ftp://` or `www.`, or is an email address.
 - GitHub Copilot models on the `openai-completions` API keep their reasoning
   state between turns: Copilot's `reasoning_opaque` is stored on the thinking
   block and sent back with the reasoning text.

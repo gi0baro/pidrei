@@ -35,6 +35,10 @@ async def test_matches_the_availability_snapshot_without_starting_a_catalog_refr
     frozen = tonio.Event()
 
     async def frozen_refresh(_options=None, *, _requested_only=False):
+        if _requested_only:
+            # The harness registered a provider, which requests a refresh on its own coroutine: it can
+            # get here when it starts after the replacement above. Not the command's refresh.
+            return ModelsRefreshResult(aborted=False, errors={})
         refresh_calls["count"] += 1
         await frozen.wait()
 
@@ -60,6 +64,9 @@ async def test_uses_a_caller_owned_deadline_only_after_a_cache_miss(harnesses):
     refresh_options: list = []
 
     async def aborted_refresh(options=None, *, _requested_only=False):
+        if _requested_only:
+            # The refresh the harness's provider registration requested (see above), not the command's.
+            return ModelsRefreshResult(aborted=False, errors={})
         refresh_options.append(options)
         return ModelsRefreshResult(aborted=True, errors={})
 

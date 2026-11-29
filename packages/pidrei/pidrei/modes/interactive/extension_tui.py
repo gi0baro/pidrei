@@ -68,11 +68,13 @@ class ExtensionTui:
     """Wraps interactive mode's stable TUI reference, so it follows renderer
     switches like the reference does."""
 
-    __slots__ = ("_terminal", "_tui")
+    __slots__ = ("_program_resume", "_terminal", "_tui")
 
-    def __init__(self, tui) -> None:
+    def __init__(self, tui, program_resume) -> None:
         self._tui = tui
         self._terminal = _ExtensionTerminal(tui)
+        # Interactive mode's `ProgramResumeReporter`, None without a terminal token (see `start`).
+        self._program_resume = program_resume
 
     @property
     def terminal(self) -> _ExtensionTerminal:
@@ -157,6 +159,10 @@ class ExtensionTui:
     async def start(self) -> None:
         self._tui.terminal.take_back()
         await self._tui.start()
+        # The agent kept running during the handoff: a resume report it made then was held until now,
+        # and the terminal ignores one that arrives late.
+        if self._program_resume is not None:
+            self._program_resume.report_again()
 
 
 def guard_overlay_handle(tui, handle: OverlayHandle) -> OverlayHandle:

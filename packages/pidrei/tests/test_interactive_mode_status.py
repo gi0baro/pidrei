@@ -411,7 +411,7 @@ async def test_overlay_custom_ui_reclaims_input_after_non_overlay_custom_ui_clos
         _editor_container=editor_container,
         _keybindings={},
         ui=ui,
-        _extension_tui=ExtensionTui(ui),
+        _extension_tui=ExtensionTui(ui, None),
         _dispose_active_selector=lambda: None,
     )
     _with_extension_dialog_state(fake)
@@ -481,7 +481,7 @@ async def test_closing_a_lower_overlay_custom_ui_removes_its_own_overlay_not_the
         _editor_container=editor_container,
         _keybindings={},
         ui=ui,
-        _extension_tui=ExtensionTui(ui),
+        _extension_tui=ExtensionTui(ui, None),
         _dispose_active_selector=lambda: None,
     )
     _with_extension_dialog_state(fake)
@@ -554,7 +554,7 @@ async def test_reset_extension_ui_removes_every_extension_overlay_but_keeps_pidr
         _editor_container=editor_container,
         _keybindings={},
         ui=ui,
-        _extension_tui=ExtensionTui(ui),
+        _extension_tui=ExtensionTui(ui, None),
         _dispose_active_selector=noop,
         # The rest of _reset_extension_ui is not under test here.
         _clear_extension_terminal_input_listeners=noop,

@@ -897,6 +897,16 @@ untouched: component diffs port 1:1. What diverges:
     `os.environ` first thing, before anything reads the agent dir or starts
     a process. `config.get_agent_dir()` reads the environment on every call;
     never cache it at import.
+  - `clear()` also closes the reporter, in the same hold: later reports do
+    nothing. Pi clears and unsubscribes from the session without an await in
+    between; here a session event can reach the reporter after the clear and
+    would report the command again.
+  - A restart after a terminal handoff calls `report_again()`, as the resume
+    after a suspend does: the external editor's, and an extension's
+    (`ExtensionTui.start()`, which is handed the reporter). The agent keeps
+    running during the handoff (Pi's `spawnSync` stops it), a report made
+    then is held until the restart, and a terminal ignores a report that
+    arrives far from its clock.
   - A hunk to `getResumeArgs()` or `getProgramResumeCommand()` ports into
     the synchronous functions; a new reporter call site goes beside Pi's,
     inside the hold it finds there.

@@ -11,7 +11,7 @@ from pidrei_ai.api import anthropic_messages, strict_tool_limits
 from pidrei_ai.auth import anthropic_federation, google_adc
 from pidrei_http import http
 from pidrei_mcp.transports import stdio
-from pidrei_tui import terminal_image, utils as tui_utils
+from pidrei_tui import keybindings as tui_keybindings, terminal_image, utils as tui_utils
 
 
 _HTTP_SEAM_FUNCTIONS = {"client_for": http.client_for, "shared_client": http.shared_client}
@@ -137,6 +137,21 @@ def _capability_overrides_guard():
             "(set_capability_overrides was not restored); reset to auto-detection",
             stacklevel=1,
         )
+
+
+@pytest.fixture(autouse=True)
+def _global_keybindings_guard():
+    """Reset of pidrei_tui's process-wide keybindings.
+
+    `set_keybindings` installs the manager every component reads its keys
+    and key hints from, and `get_keybindings` installs the TUI defaults on
+    first use. A manager left behind decides what later tests see: a test
+    then passes or fails by the tests that ran before it. Reset silently:
+    production paths (`InteractiveMode`) install it too, so only the reset
+    matters. A test that needs app keybindings installs them itself.
+    """
+    yield
+    tui_keybindings._global_keybindings = None
 
 
 @pytest.fixture(autouse=True)

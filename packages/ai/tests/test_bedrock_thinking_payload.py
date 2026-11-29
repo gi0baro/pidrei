@@ -167,6 +167,20 @@ async def test_maps_xhigh_reasoning_to_effort_xhigh_for_claude_fable_5():
     assert fields["output_config"] == {"effort": "xhigh"}
 
 
+# pidrei-only: the effort of a level comes from the model's thinking level map. The lookup read the
+# map as an object, found nothing, and `max` went out as `high`.
+@pytest.mark.tonio
+async def test_maps_max_reasoning_to_the_effort_the_thinking_level_map_names():
+    model = replace(
+        get_builtin_model("amazon-bedrock", "global.anthropic.claude-opus-5"),
+        thinking_level_map={"xhigh": "xhigh", "max": "max", "off": None},
+    )
+
+    payload = await capture_payload(model, BedrockOptions(reasoning="max"))
+
+    assert payload["additionalModelRequestFields"]["output_config"] == {"effort": "max"}
+
+
 # https://github.com/earendil-works/pi/issues/10324
 @pytest.mark.tonio
 async def test_sends_block_binding_and_the_binding_beta_for_claude_opus_5_5():

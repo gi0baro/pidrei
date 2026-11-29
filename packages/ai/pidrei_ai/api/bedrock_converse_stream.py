@@ -853,7 +853,7 @@ def _map_thinking_level_to_effort(model: Model, level: ThinkingLevel | None) -> 
     if level == "xhigh" and _supports_native_xhigh_effort(model):
         return "xhigh"
 
-    mapped = getattr(model.thinking_level_map, level, None) if (model.thinking_level_map and level) else None
+    mapped = (model.thinking_level_map or {}).get(level) if level else None
     if isinstance(mapped, str):
         return mapped
 
