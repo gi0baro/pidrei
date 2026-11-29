@@ -1321,6 +1321,28 @@ def test_calculate_cost_1h_cache_writes_cost_double_input_rate():
     assert cost.cache_write == pytest.approx(expected)
 
 
+def test_calculate_cost_prices_image_output_tokens_at_the_image_rate_and_the_rest_of_output_at_the_output_rate():
+    model = make_model(
+        "openrouter",
+        "google/gemini-3-pro-image",
+        cost=ModelCost(input=2, output=12, image_output=120, cache_read=0.2, cache_write=0.375),
+    )
+
+    def create_usage(image_output: int | None = None) -> UsageBuilder:
+        return UsageBuilder(input=10, output=1370, reasoning=250, image_output=image_output, total_tokens=1380)
+
+    # pi's `toBeCloseTo(x, 9)`: within 5e-10.
+    # 1120 image tokens at $120/M and 250 reasoning tokens at $12/M, as OpenRouter bills them.
+    assert calculate_cost(model, create_usage(1120)).total == pytest.approx(0.13742, abs=5e-10)
+    # Without the provider's split, all output counts as image tokens.
+    assert calculate_cost(model, create_usage()).output == pytest.approx(0.1644, abs=5e-10)
+    # A count above output cannot price more tokens than were produced.
+    assert calculate_cost(model, create_usage(5000)).output == pytest.approx(0.1644, abs=5e-10)
+
+    model.cost = replace(model.cost, image_output=None)
+    assert calculate_cost(model, create_usage(1120)).output == pytest.approx(0.01644, abs=5e-10)
+
+
 def test_calculate_cost_marks_catalog_derived_totals_as_not_provider_reported():
     model = make_model(cost=ModelCost(input=3.0, output=15.0, cache_read=0.3, cache_write=3.75))
     usage = UsageBuilder(input=1_000_000, total_tokens=1_000_000)

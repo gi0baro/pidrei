@@ -68,6 +68,14 @@ MODEL_COST_SCHEMA: dict[str, Any] = {
     "required": list(_MODEL_COST_RATES_PROPERTIES),
     "properties": {
         **_MODEL_COST_RATES_PROPERTIES,
+        "imageOutput": {
+            "type": "number",
+            "description": (
+                "Image output cost in USD per million tokens, for models that generate images. Image output tokens "
+                "use this rate and the rest of output (text and reasoning) uses `output`. Unset means image tokens "
+                "cost `output`."
+            ),
+        },
         "tiers": {
             "type": "array",
             "items": MODEL_COST_TIER_SCHEMA,

@@ -62,6 +62,7 @@ def serialize_usage(usage: Any) -> Any:
     }
     _put(data, "cacheWrite1h", usage.cache_write_1h)
     _put(data, "reasoning", usage.reasoning)
+    _put(data, "imageOutput", usage.image_output)
     data["totalTokens"] = usage.total_tokens
     cost = usage.cost
     data["cost"] = {
@@ -86,6 +87,7 @@ def parse_usage(data: Any) -> Usage | None:
         cache_write=data.get("cacheWrite", 0),
         cache_write_1h=data.get("cacheWrite1h"),
         reasoning=data.get("reasoning"),
+        image_output=data.get("imageOutput"),
         total_tokens=data.get("totalTokens", 0),
         cost=UsageCost(
             input=cost.get("input", 0.0),

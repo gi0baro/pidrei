@@ -50,6 +50,21 @@ DECISION_MODEL = {
 }
 
 
+def test_keeps_the_image_output_rate_apart_from_the_text_output_rate():
+    catalog = build_openrouter_catalog(
+        [],
+        [{**IMAGE_ONLY, "pricing": {"prompt": "0.0000005", "completion": "0.000003", "image_output": "0.00006"}}],
+        [],
+    )
+    assert catalog["images"][0]["cost"] == {
+        "input": 0.5,
+        "output": 3,
+        "imageOutput": 60,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+    }
+
+
 def test_emits_image_only_models_from_the_image_listing_as_image_models():
     catalog = build_openrouter_catalog([], [IMAGE_ONLY], [])
     assert catalog["chat"] == []

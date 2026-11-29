@@ -126,7 +126,9 @@ class Models:
     # Answer `context['questions']` about `context['state']`; answers are in `result['answers']` by question ID.
     async def classify(self, model: ModelRef, context: ClassifierContext) -> ClassifierResult: ...
     # Generate images from `context['input']` text and image blocks; show `result['output']` blocks with image(). Can take minutes.
-    async def generate_images(self, model: ModelRef, context: ImagesContext) -> ImagesResult: ...
+    async def generate_images(
+        self, model: ModelRef, context: ImagesContext, aspect_ratio: str | None = None, size: str | None = None
+    ) -> ImagesResult: ...
 
 
 models: Models
@@ -294,6 +296,11 @@ class ImagesContext(TypedDict):
     input: list[TextBlock | ImageBlock]
 
 
+# Keyword options of generate_images():
+#   aspect_ratio: str | None  # Desired aspect ratio, e.g. "1:1", "16:9", "4:3", "9:16".
+#   size: str | None          # Desired resolution: "1K", "2K" or "4K". Pixel dimensions such as "1024x1536" are not supported.
+
+
 class ImagesResult(TypedDict):
     provider: str
     model: str
@@ -315,6 +322,8 @@ class ImageBlock(TypedDict):
     data: str
     mimeType: str
 ```
+
+Options go to the provider unchanged. Which values work depends on the model; the provider may answer an unsupported value with an error result. Other keyword arguments raise.
 
 Show generated images with `image(block)`. Do not add `data` to the output with `text()`, `print()`, or the last line: it is large and the model cannot read it as text. `image()` also saves each image to a temp file and puts its path in the result, so a later turn can copy or move the file.
 

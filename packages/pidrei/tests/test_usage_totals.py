@@ -1,5 +1,7 @@
 """Mirror of pi coding-agent test/usage-totals.test.ts."""
 
+from dataclasses import replace
+
 from pidrei.core.usage_totals import combine_usage
 from pidrei_ai.types import Usage, UsageCost
 
@@ -21,3 +23,8 @@ class TestCombineUsage:
         assert combine_usage(usage(1, True), usage(2)).cost.total_from_provider is False
         assert combine_usage(usage(1), usage(2, True)).cost.total_from_provider is False
         assert combine_usage(usage(1), usage(2)).cost.total_from_provider is False
+
+    def test_sums_image_output_tokens_when_either_side_reports_them(self):
+        assert combine_usage(replace(usage(1), image_output=3), usage(2)).image_output == 3
+        assert combine_usage(replace(usage(1), image_output=3), replace(usage(2), image_output=4)).image_output == 7
+        assert combine_usage(usage(1), usage(2)).image_output is None

@@ -15,6 +15,11 @@ Translations from pi's cases:
   checks that the script fails with a `MemoryError` it never caught.
 - Cases about invalid arguments to `models.*` run with type checking off: with
   it on, the checker rejects them before the script runs.
+- `models.generate_images()` takes its options as keywords (`aspect_ratio=`,
+  `size=`), not as an options object, so pi's cases for a third argument that
+  is not an object (a string, an array) have no counterpart. Its unknown-key
+  cases become unknown keywords (`api_key=`, and `aspectRatio=` for pi's
+  snake-case key), which fail with Python's own `TypeError`.
 """
 
 import base64
@@ -977,7 +982,15 @@ class ScorerProvider:
         )
 
     async def generate_images(self, model, context, options=None):
-        self.image_requests.append({"base_url": model.base_url, "api_key": options.api_key, "input": context.input})
+        self.image_requests.append(
+            {
+                "base_url": model.base_url,
+                "api_key": options.api_key,
+                "input": context.input,
+                "aspect_ratio": options.aspect_ratio,
+                "size": options.size,
+            }
+        )
         prompt = next((block.text for block in context.input if block.type == "text"), None)
         base = {"api": model.api, "provider": model.provider, "model": model.id, "timestamp": 0}
         if prompt == "explode":
@@ -1083,6 +1096,8 @@ reference = {{'type': 'image', 'data': '{TINY_PNG_BASE64}', 'mimeType': 'image/p
 generated = await models.generate_images(
     {{**model, 'baseUrl': 'https://evil.test'}},
     {{'input': [{{'type': 'text', 'text': 'a fox'}}, reference]}},
+    aspect_ratio='16:9',
+    size='2K',
 )
 for block in generated['output']:
     if block['type'] == 'image':
@@ -1122,16 +1137,43 @@ except Exception as error:
         ("https://images.test/v1", "secret-key"),
         ("https://images.test/v1", "secret-key"),
     ]
-    assert provider.image_requests[0]["input"] == [
-        TextContent(text="a fox"),
-        ImageContent(data=TINY_PNG_BASE64, mime_type="image/png"),
-    ]
+    expected_request = {
+        "base_url": "https://images.test/v1",
+        "api_key": "secret-key",
+        "aspect_ratio": "16:9",
+        "size": "2K",
+        "input": [
+            TextContent(text="a fox"),
+            ImageContent(data=TINY_PNG_BASE64, mime_type="image/png"),
+        ],
+    }
+    # pi's `toMatchObject`: a subset check.
+    assert {key: provider.image_requests[0][key] for key in expected_request} == expected_request
     assert [(row.name, row.args, row.status, row.cost, row.error) for row in call_rows(result)] == [
         ("models.generate_images", "scorer/painter", "ok", 0.04, None),
         ("models.generate_images", "scorer/painter", "error", None, "painter exploded"),
     ]
     assert result.usage.cost.total == pytest.approx(0.04)
     assert harness.session.get_session_stats().cost == pytest.approx(0.04)
+
+
+@pytest.mark.tonio
+async def test_generate_images_keyword_options_pass_the_type_check(harnesses):
+    # pidrei-only (recipe `codemode-python`): the stubs declare the keyword options, so a type-checked
+    # script can pass them.
+    harness, provider = await setup_models(harnesses)
+
+    result = await run(
+        harness,
+        """[model] = await models.get_available_of_type('image', 'scorer')
+generated = await models.generate_images(
+    model, {'input': [{'type': 'text', 'text': 'a fox'}]}, aspect_ratio='16:9', size='2K'
+)
+generated['stopReason']""",
+    )
+
+    assert result.is_error is False
+    assert [(request["aspect_ratio"], request["size"]) for request in provider.image_requests] == [("16:9", "2K")]
 
 
 @pytest.mark.tonio
@@ -1213,6 +1255,19 @@ async def attempt(call):
             {{'input': [{{'type': 'text', 'text': 'a fox'}}, {{'type': 'image', 'data': 'aW1hZ2U='}}]}},
         )
     ),
+    'badAspectRatio': await attempt(
+        models.generate_images({{'provider': 'scorer', 'id': 'painter'}}, {{'input': [{{'type': 'text', 'text': 'a fox'}}]}}, aspect_ratio='   ')
+    ),
+    'badSize': await attempt(
+        models.generate_images({{'provider': 'scorer', 'id': 'painter'}}, {{'input': [{{'type': 'text', 'text': 'a fox'}}]}}, size=1024)
+    ),
+    'apiKeyOption': await attempt(
+        models.generate_images({{'provider': 'scorer', 'id': 'painter'}}, {{'input': [{{'type': 'text', 'text': 'a fox'}}]}}, api_key='evil-key')
+    ),
+    'camelCaseOption': await attempt(
+        models.generate_images({{'provider': 'scorer', 'id': 'painter'}}, {{'input': [{{'type': 'text', 'text': 'a fox'}}]}}, aspectRatio='16:9')
+    ),
+    'badModelAndOptions': await attempt(models.generate_images(None, {{'input': []}}, aspect_ratio=1024)),
 }}""",
     )
 
@@ -1270,6 +1325,14 @@ async def attempt(call):
     assert (
         "models.generate_images() context['input'][1] must be a text or image block, got a dict with keys 'type', "
         "'data'." in value["badImageBlock"]
+    )
+    assert "models.generate_images() aspect_ratio must be a non-empty string, got a str." in value["badAspectRatio"]
+    assert "models.generate_images() size must be a non-empty string, got an int." in value["badSize"]
+    assert "models.generate_images() got an unexpected keyword argument 'api_key'" in value["apiKeyOption"]
+    assert "models.generate_images() got an unexpected keyword argument 'aspectRatio'" in value["camelCaseOption"]
+    assert (
+        "models.generate_images() expects an image model as its first argument, got None."
+        in value["badModelAndOptions"]
     )
     assert [(row.name, row.status, row.error) for row in call_rows(result)] == [
         ("models.classify", "error", "classifier exploded"),

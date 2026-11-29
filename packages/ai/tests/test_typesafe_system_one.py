@@ -1,7 +1,7 @@
 """Mirror of pi's typesafe-system-one.test.ts.
 
 pi injects `options.fetch`; here the one POST is stubbed at
-`classifier_shared._ClassifierClient` (tests/system_one_helpers.py). pi's
+`json_request._JsonRequestClient` (tests/system_one_helpers.py). pi's
 "preserves prototype-sensitive question IDs" case is JS-only (`__proto__` on a
 plain object); a Python dict has no prototype, so it is not mirrored.
 """

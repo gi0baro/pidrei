@@ -26,6 +26,11 @@ def combine_usage(first: Usage, second: Usage) -> Usage:
             if first.reasoning is not None or second.reasoning is not None
             else None
         ),
+        image_output=(
+            (first.image_output or 0) + (second.image_output or 0)
+            if first.image_output is not None or second.image_output is not None
+            else None
+        ),
         total_tokens=first.total_tokens + second.total_tokens,
         cost=UsageCost(
             input=first.cost.input + second.cost.input,
