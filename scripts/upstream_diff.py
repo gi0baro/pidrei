@@ -1430,6 +1430,18 @@ DIVERGED: dict[str, tuple[tuple[str, str], ...]] = {
             ),
         ),
     ),
+    # Program resume (1.7.0.0), built like the status reporter.
+    "packages/coding-agent/src/modes/interactive/program-resume-reporter.ts": (
+        (
+            "tui-island",
+            (
+                "called under the UI state lock and outside it, so `reported` "
+                "has its own thread lock, held while it writes with "
+                "write_sync; the command comes from the session manager's "
+                "has_session_file(), not a filesystem check"
+            ),
+        ),
+    ),
     # Session list (1.6.0 port): every setSessions call applies, in call order.
     "packages/coding-agent/src/modes/interactive/components/session-selector.ts": (
         (
@@ -1558,17 +1570,17 @@ DIVERGED: dict[str, tuple[tuple[str, str], ...]] = {
         ("no-telemetry", "PIDREI_ATTRIBUTION and the pidrei User-Agent; NVIDIA origin is PiDrei by the casing rule"),
     ),
     "packages/coding-agent/src/core/client-identity.ts": (
-        ("no-telemetry", "gated by enableProviderAttribution / PIDREI_PROVIDER_ATTRIBUTION, not install telemetry"),
+        ("no-telemetry", "the mechanism ports 1:1 (attribution is unconditional since 1.7.0); the values are PiDrei's"),
     ),
     # Configuration schemas (1.2.0.0): PiDrei's settings set, schema URLs and the
     # runtime key-id anchor (recipe `config-schemas`).
     "packages/coding-agent/src/core/settings-schema.ts": (
-        ("no-telemetry", "no enableAnalytics/trackingId; enableInstallTelemetry is enableProviderAttribution"),
+        ("no-telemetry", "no enableAnalytics/trackingId"),
         ("config-schemas", "PiDrei's settings: no npmCommand, no markdown.mermaid; codemode.typeCheck"),
         ("no-extension-changelog", "no extensionChangelogVersions setting"),
     ),
     "packages/coding-agent/src/core/settings-defaults.ts": (
-        ("no-telemetry", "no enableAnalytics; enableInstallTelemetry is enableProviderAttribution"),
+        ("no-telemetry", "no enableAnalytics"),
         ("config-schemas", "PiDrei's settings: no markdown.mermaid; codemode.typeCheck"),
     ),
     "packages/coding-agent/src/core/key-id-schema.ts": (
@@ -1812,13 +1824,6 @@ DIVERGED: dict[str, tuple[tuple[str, str], ...]] = {
             "scrollbar-cell-shortcuts",
             "_replace_scrollbar_cell measures common rows from their end (utils.measure_line_end) before pi's "
             "walk; the shortcuts must give replaceScrollbarCell's exact output",
-        ),
-    ),
-    "packages/coding-agent/src/core/cache-warmer.ts": (
-        (
-            "warm-identity",
-            "warm requests resolve the client identity when sent (CacheWarmer's get_identity); pi replays the "
-            "warmed request's identity",
         ),
     ),
     # pi-schema's rules over jsonschema (1.5.0.0): the walk, coercion and

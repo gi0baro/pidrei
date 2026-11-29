@@ -2624,7 +2624,8 @@
       "contextWindow": 1048576,
       "maxTokens": 128000,
       "compat": {
-        "supportsStrictMode": true
+        "supportsStrictMode": true,
+        "supportsReasoningReplay": false
       },
       "inputLimits": {
         "images": {
@@ -2658,8 +2659,18 @@
       },
       "contextWindow": 1048576,
       "maxTokens": 1048576,
+      "thinkingLevelMap": {
+        "off": "none",
+        "minimal": null,
+        "low": "low",
+        "medium": "medium",
+        "high": "high",
+        "xhigh": "xhigh",
+        "max": "max"
+      },
       "compat": {
-        "supportsStrictMode": true
+        "supportsStrictMode": true,
+        "supportsReasoningReplay": false
       },
       "inputLimits": {
         "images": {
@@ -3229,6 +3240,15 @@
       },
       "contextWindow": 1000000,
       "maxTokens": 128000,
+      "thinkingLevelMap": {
+        "off": null,
+        "minimal": null,
+        "low": "low",
+        "medium": "medium",
+        "high": "high",
+        "xhigh": "xhigh",
+        "max": "max"
+      },
       "compat": {
         "supportsStrictMode": true
       },
@@ -3463,7 +3483,8 @@
       "contextWindow": 1048576,
       "maxTokens": 128000,
       "compat": {
-        "supportsStrictMode": true
+        "supportsStrictMode": true,
+        "supportsReasoningReplay": false
       },
       "inputLimits": {
         "images": {
@@ -3497,8 +3518,18 @@
       },
       "contextWindow": 1048576,
       "maxTokens": 1048576,
+      "thinkingLevelMap": {
+        "off": "none",
+        "minimal": null,
+        "low": "low",
+        "medium": "medium",
+        "high": "high",
+        "xhigh": "xhigh",
+        "max": "max"
+      },
       "compat": {
-        "supportsStrictMode": true
+        "supportsStrictMode": true,
+        "supportsReasoningReplay": false
       },
       "inputLimits": {
         "images": {
@@ -6374,7 +6405,8 @@
       "contextWindow": 1048576,
       "maxTokens": 128000,
       "compat": {
-        "supportsStrictMode": true
+        "supportsStrictMode": true,
+        "supportsReasoningReplay": false
       },
       "inputLimits": {
         "images": {
@@ -6408,8 +6440,18 @@
       },
       "contextWindow": 1048576,
       "maxTokens": 1048576,
+      "thinkingLevelMap": {
+        "off": "none",
+        "minimal": null,
+        "low": "low",
+        "medium": "medium",
+        "high": "high",
+        "xhigh": "xhigh",
+        "max": "max"
+      },
       "compat": {
-        "supportsStrictMode": true
+        "supportsStrictMode": true,
+        "supportsReasoningReplay": false
       },
       "inputLimits": {
         "images": {
@@ -7019,6 +7061,15 @@
       },
       "contextWindow": 1000000,
       "maxTokens": 128000,
+      "thinkingLevelMap": {
+        "off": null,
+        "minimal": null,
+        "low": "low",
+        "medium": "medium",
+        "high": "high",
+        "xhigh": "xhigh",
+        "max": "max"
+      },
       "compat": {
         "supportsStrictMode": true
       },

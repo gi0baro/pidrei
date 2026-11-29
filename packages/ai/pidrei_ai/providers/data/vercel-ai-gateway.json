@@ -3652,9 +3652,9 @@
         "allowEmptySignature": true
       },
       "cost": {
-        "input": 0.0,
-        "output": 0.0,
-        "cacheRead": 0.0,
+        "input": 1.0,
+        "output": 5.2,
+        "cacheRead": 0.2,
         "cacheWrite": 0.0
       },
       "contextWindow": 1000000,
@@ -8709,7 +8709,7 @@
         "cacheWrite": 0.0
       },
       "contextWindow": 1048576,
-      "maxTokens": 131072,
+      "maxTokens": 1048576,
       "inputLimits": {
         "images": {
           "resize": {
@@ -9788,7 +9788,7 @@
     },
     "chat:tencent/hy4-flash": {
       "id": "tencent/hy4-flash",
-      "name": "Tencent Hy4 Flash",
+      "name": "Hy4 Flash",
       "api": "anthropic-messages",
       "baseUrl": "https://ai-gateway.vercel.sh",
       "provider": "vercel-ai-gateway",
@@ -10826,6 +10826,24 @@
       "type": "classifier",
       "id": "nace-ai/drex-max-v1.1",
       "name": "Drex Max v1.1",
+      "api": "typesafe-system-one",
+      "provider": "vercel-ai-gateway",
+      "baseUrl": "https://ai-gateway.vercel.sh/typesafe/v1",
+      "input": [
+        "text"
+      ],
+      "cost": {
+        "input": 0.03,
+        "output": 0.0,
+        "cacheRead": 0,
+        "cacheWrite": 0
+      },
+      "contextWindow": 262144
+    },
+    "classifier:nace-ai/drex-max-v1.2": {
+      "type": "classifier",
+      "id": "nace-ai/drex-max-v1.2",
+      "name": "Drex Max v1.2",
       "api": "typesafe-system-one",
       "provider": "vercel-ai-gateway",
       "baseUrl": "https://ai-gateway.vercel.sh/typesafe/v1",

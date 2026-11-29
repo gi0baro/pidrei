@@ -1937,10 +1937,10 @@
       "provider": "openrouter",
       "reasoning": true,
       "thinkingLevelMap": {
-        "off": null,
+        "off": "none",
         "minimal": null,
-        "low": null,
-        "medium": null,
+        "low": "low",
+        "medium": "medium",
         "high": "high",
         "xhigh": null,
         "max": null
@@ -2366,13 +2366,13 @@
         "text"
       ],
       "cost": {
-        "input": 0.571,
-        "output": 2.286,
+        "input": 0.5,
+        "output": 2.18,
         "cacheRead": 0,
         "cacheWrite": 0
       },
-      "contextWindow": 128000,
-      "maxTokens": 32000,
+      "contextWindow": 163840,
+      "maxTokens": 147456,
       "compat": {
         "thinkingFormat": "openrouter",
         "supportsStrictMode": true,
@@ -2511,7 +2511,7 @@
       ],
       "cost": {
         "input": 0.0456,
-        "output": 0.3,
+        "output": 0.27,
         "cacheRead": 0.035,
         "cacheWrite": 0
       },
@@ -2581,13 +2581,13 @@
         "image"
       ],
       "cost": {
-        "input": 0.44,
-        "output": 1.32,
-        "cacheRead": 0.028,
+        "input": 0.2156,
+        "output": 0.6468,
+        "cacheRead": 0.00686,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
-      "maxTokens": 393216,
+      "maxTokens": 262144,
       "compat": {
         "thinkingFormat": "openrouter",
         "supportsStrictMode": true,
@@ -2626,9 +2626,9 @@
         "text"
       ],
       "cost": {
-        "input": 0.659204,
-        "output": 1.5722,
-        "cacheRead": 0.21,
+        "input": 0.89,
+        "output": 1.5069,
+        "cacheRead": 0.2,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
@@ -2661,13 +2661,13 @@
         "text"
       ],
       "cost": {
-        "input": 0.111,
-        "output": 4.44,
-        "cacheRead": 0.097,
+        "input": 0.0999,
+        "output": 5.0,
+        "cacheRead": 0.0999,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
-      "maxTokens": 943718,
+      "maxTokens": 393216,
       "compat": {
         "thinkingFormat": "openrouter",
         "supportsStrictMode": true,
@@ -2697,13 +2697,13 @@
         "image"
       ],
       "cost": {
-        "input": 0.0507,
-        "output": 0.2028,
-        "cacheRead": 0.001014,
+        "input": 0.051,
+        "output": 0.567,
+        "cacheRead": 0.018,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
-      "maxTokens": 393216,
+      "maxTokens": 943718,
       "compat": {
         "thinkingFormat": "openrouter",
         "supportsStrictMode": true,
@@ -4474,9 +4474,9 @@
         "image"
       ],
       "cost": {
-        "input": 0.0765,
-        "output": 0.255,
-        "cacheRead": 0.0425,
+        "input": 0.0675,
+        "output": 0.225,
+        "cacheRead": 0.0375,
         "cacheWrite": 0
       },
       "contextWindow": 262144,
@@ -4750,10 +4750,10 @@
         "sendSessionAffinityHeaders": true
       }
     },
-    "chat:inclusionai/ling-3.2-flash:free": {
+    "chat:inclusionai/ling-3.2-flash": {
       "type": "chat",
-      "id": "inclusionai/ling-3.2-flash:free",
-      "name": "inclusionAI: Ling 3.2 Flash (free)",
+      "id": "inclusionai/ling-3.2-flash",
+      "name": "inclusionAI: Ling 3.2 Flash",
       "api": "openai-completions",
       "baseUrl": "https://openrouter.ai/api/v1",
       "provider": "openrouter",
@@ -4763,13 +4763,49 @@
         "image"
       ],
       "cost": {
-        "input": 0.0,
-        "output": 0.0,
-        "cacheRead": 0,
+        "input": 0.3,
+        "output": 0.9,
+        "cacheRead": 0.06,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
       "maxTokens": 262144,
+      "compat": {
+        "thinkingFormat": "openrouter",
+        "supportsStrictMode": true,
+        "sendSessionAffinityHeaders": true
+      },
+      "inputLimits": {
+        "images": {
+          "resize": {
+            "maxWidth": 2000,
+            "maxHeight": 2000,
+            "maxBytes": 4718592,
+            "jpegQuality": 80
+          }
+        }
+      }
+    },
+    "chat:inclusionai/lingsante-3.1-air-vl": {
+      "type": "chat",
+      "id": "inclusionai/lingsante-3.1-air-vl",
+      "name": "inclusionAI: LingSante 3.1 Air VL",
+      "api": "openai-completions",
+      "baseUrl": "https://openrouter.ai/api/v1",
+      "provider": "openrouter",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0.06,
+        "output": 0.18,
+        "cacheRead": 0.012,
+        "cacheWrite": 0
+      },
+      "contextWindow": 131072,
+      "maxTokens": 32768,
       "compat": {
         "thinkingFormat": "openrouter",
         "supportsStrictMode": true,
@@ -4957,13 +4993,13 @@
         "text"
       ],
       "cost": {
-        "input": 0.71,
-        "output": 0.71,
-        "cacheRead": 0.71,
+        "input": 0.59,
+        "output": 0.79,
+        "cacheRead": 0.295,
         "cacheWrite": 0
       },
-      "contextWindow": 128000,
-      "maxTokens": 115200,
+      "contextWindow": 131072,
+      "maxTokens": 32768,
       "compat": {
         "thinkingFormat": "openrouter",
         "supportsStrictMode": true,
@@ -5109,13 +5145,13 @@
         "image"
       ],
       "cost": {
-        "input": 0.35,
-        "output": 1.5,
+        "input": 0.3,
+        "output": 1.2,
         "cacheRead": 0.04,
         "cacheWrite": 0
       },
       "contextWindow": 131072,
-      "maxTokens": 117964,
+      "maxTokens": 16384,
       "compat": {
         "thinkingFormat": "openrouter",
         "supportsStrictMode": true,
@@ -5970,6 +6006,42 @@
         }
       }
     },
+    "chat:mistralai/mistral-large-2512:batch": {
+      "type": "chat",
+      "id": "mistralai/mistral-large-2512:batch",
+      "name": "Mistral: Mistral Large 3 2512 (batch)",
+      "api": "openai-completions",
+      "baseUrl": "https://openrouter.ai/api/v1",
+      "provider": "openrouter",
+      "reasoning": false,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0.25,
+        "output": 0.75,
+        "cacheRead": 0.025,
+        "cacheWrite": 0
+      },
+      "contextWindow": 262144,
+      "maxTokens": 209715,
+      "compat": {
+        "thinkingFormat": "openrouter",
+        "supportsStrictMode": true,
+        "sendSessionAffinityHeaders": true
+      },
+      "inputLimits": {
+        "images": {
+          "resize": {
+            "maxWidth": 2000,
+            "maxHeight": 2000,
+            "maxBytes": 4718592,
+            "jpegQuality": 80
+          }
+        }
+      }
+    },
     "chat:mistralai/mistral-large-4-0": {
       "type": "chat",
       "id": "mistralai/mistral-large-4-0",
@@ -6367,6 +6439,31 @@
         "sendSessionAffinityHeaders": true
       }
     },
+    "chat:moonshotai/kimi-k2-0905": {
+      "type": "chat",
+      "id": "moonshotai/kimi-k2-0905",
+      "name": "MoonshotAI: Kimi K2 0905",
+      "api": "openai-completions",
+      "baseUrl": "https://openrouter.ai/api/v1",
+      "provider": "openrouter",
+      "reasoning": false,
+      "input": [
+        "text"
+      ],
+      "cost": {
+        "input": 0.6,
+        "output": 2.5,
+        "cacheRead": 0,
+        "cacheWrite": 0
+      },
+      "contextWindow": 262144,
+      "maxTokens": 98304,
+      "compat": {
+        "thinkingFormat": "openrouter",
+        "supportsStrictMode": true,
+        "sendSessionAffinityHeaders": true
+      }
+    },
     "chat:moonshotai/kimi-k2.5": {
       "type": "chat",
       "id": "moonshotai/kimi-k2.5",
@@ -6546,9 +6643,9 @@
         "image"
       ],
       "cost": {
-        "input": 0.2403,
-        "output": 8.4023,
-        "cacheRead": 0.2,
+        "input": 0.253,
+        "output": 8.8,
+        "cacheRead": 0.18,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
@@ -6891,12 +6988,12 @@
       ],
       "cost": {
         "input": 0.5,
-        "output": 2.2,
+        "output": 2.15,
         "cacheRead": 0.1,
         "cacheWrite": 0
       },
       "contextWindow": 262144,
-      "maxTokens": 16384,
+      "maxTokens": 235929,
       "compat": {
         "thinkingFormat": "openrouter",
         "supportsStrictMode": true,
@@ -6949,9 +7046,9 @@
         "text"
       ],
       "cost": {
-        "input": 0.07,
+        "input": 0.05,
         "output": 0.2,
-        "cacheRead": 0.04,
+        "cacheRead": 0.01,
         "cacheWrite": 0
       },
       "contextWindow": 262144,
@@ -7001,12 +7098,12 @@
       ],
       "cost": {
         "input": 0.15,
-        "output": 0.47,
+        "output": 0.45,
         "cacheRead": 0.02,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
-      "maxTokens": 943718,
+      "maxTokens": 131072,
       "compat": {
         "thinkingFormat": "openrouter",
         "supportsStrictMode": true,
@@ -11529,13 +11626,13 @@
         "text"
       ],
       "cost": {
-        "input": 0.03,
-        "output": 0.13,
-        "cacheRead": 0.03,
+        "input": 0.075,
+        "output": 0.3,
+        "cacheRead": 0.0375,
         "cacheWrite": 0
       },
       "contextWindow": 131072,
-      "maxTokens": 117964,
+      "maxTokens": 65536,
       "compat": {
         "thinkingFormat": "openrouter",
         "supportsStrictMode": true,
@@ -12010,7 +12107,7 @@
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
-      "maxTokens": 131072,
+      "maxTokens": 943718,
       "compat": {
         "thinkingFormat": "openrouter",
         "supportsStrictMode": true,
@@ -12055,7 +12152,7 @@
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
-      "maxTokens": 131072,
+      "maxTokens": 943718,
       "compat": {
         "thinkingFormat": "openrouter",
         "supportsStrictMode": true,
@@ -12301,34 +12398,6 @@
       },
       "contextWindow": 131072,
       "maxTokens": 117964,
-      "compat": {
-        "thinkingFormat": "openrouter",
-        "supportsStrictMode": true,
-        "sendSessionAffinityHeaders": true
-      }
-    },
-    "chat:qwen/qwen3-235b-a22b-thinking-2507": {
-      "type": "chat",
-      "id": "qwen/qwen3-235b-a22b-thinking-2507",
-      "name": "Qwen: Qwen3 235B A22B Thinking 2507",
-      "api": "openai-completions",
-      "baseUrl": "https://openrouter.ai/api/v1",
-      "provider": "openrouter",
-      "reasoning": true,
-      "thinkingLevelMap": {
-        "off": null
-      },
-      "input": [
-        "text"
-      ],
-      "cost": {
-        "input": 0.45,
-        "output": 3.5,
-        "cacheRead": 0,
-        "cacheWrite": 0
-      },
-      "contextWindow": 128000,
-      "maxTokens": 16384,
       "compat": {
         "thinkingFormat": "openrouter",
         "supportsStrictMode": true,
@@ -12816,13 +12885,13 @@
         "image"
       ],
       "cost": {
-        "input": 0.17,
-        "output": 0.25,
-        "cacheRead": 0,
+        "input": 0.078,
+        "output": 0.114,
+        "cacheRead": 0.07,
         "cacheWrite": 0
       },
       "contextWindow": 262144,
-      "maxTokens": 235929,
+      "maxTokens": 40960,
       "compat": {
         "thinkingFormat": "openrouter",
         "supportsStrictMode": true,
@@ -13311,8 +13380,8 @@
         "cacheRead": 0.25,
         "cacheWrite": 0
       },
-      "contextWindow": 262144,
-      "maxTokens": 65536,
+      "contextWindow": 1000000,
+      "maxTokens": 900000,
       "compat": {
         "thinkingFormat": "openrouter",
         "supportsStrictMode": true,
@@ -13341,13 +13410,13 @@
         "image"
       ],
       "cost": {
-        "input": 0.035,
-        "output": 1.5,
-        "cacheRead": 0.0175,
+        "input": 0.06,
+        "output": 1.96,
+        "cacheRead": 0.059,
         "cacheWrite": 0
       },
       "contextWindow": 262144,
-      "maxTokens": 131072,
+      "maxTokens": 235929,
       "compat": {
         "thinkingFormat": "openrouter",
         "supportsStrictMode": true,
@@ -13755,13 +13824,13 @@
         "text"
       ],
       "cost": {
-        "input": 0.25,
+        "input": 0.3,
         "output": 1.0,
-        "cacheRead": 0.05,
+        "cacheRead": 0.04,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
-      "maxTokens": 131072,
+      "maxTokens": 943718,
       "compat": {
         "thinkingFormat": "openrouter",
         "supportsStrictMode": true,
@@ -14163,9 +14232,9 @@
         "text"
       ],
       "cost": {
-        "input": 0.0825,
-        "output": 0.33,
-        "cacheRead": 0.020625,
+        "input": 0.132,
+        "output": 0.528,
+        "cacheRead": 0.033,
         "cacheWrite": 0
       },
       "contextWindow": 262144,
@@ -14278,9 +14347,9 @@
         "text"
       ],
       "cost": {
-        "input": 0.7506,
-        "output": 2.2509,
-        "cacheRead": 0.0378,
+        "input": 0.834,
+        "output": 2.501,
+        "cacheRead": 0.042,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
@@ -14358,9 +14427,9 @@
         "image"
       ],
       "cost": {
-        "input": 0.075,
-        "output": 0.3,
-        "cacheRead": 0.015,
+        "input": 0.06,
+        "output": 0.24,
+        "cacheRead": 0.012,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
@@ -14403,8 +14472,8 @@
         "image"
       ],
       "cost": {
-        "input": 0.3,
-        "output": 1.0,
+        "input": 0.15,
+        "output": 0.5,
         "cacheRead": 0.03,
         "cacheWrite": 0
       },
@@ -15548,9 +15617,9 @@
         "text"
       ],
       "cost": {
-        "input": 0.62,
-        "output": 2.42,
-        "cacheRead": 0.14,
+        "input": 0.007,
+        "output": 6.8,
+        "cacheRead": 0.006,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
@@ -15651,13 +15720,13 @@
         "image"
       ],
       "cost": {
-        "input": 0.12,
-        "output": 0.38,
-        "cacheRead": 0.02,
+        "input": 0.15,
+        "output": 0.5,
+        "cacheRead": 0.03,
         "cacheWrite": 0
       },
-      "contextWindow": 1048576,
-      "maxTokens": 943718,
+      "contextWindow": 1048575,
+      "maxTokens": 943717,
       "compat": {
         "thinkingFormat": "openrouter",
         "supportsStrictMode": true,
@@ -16139,9 +16208,9 @@
         "image"
       ],
       "cost": {
-        "input": 0.1824,
-        "output": 11.0055,
-        "cacheRead": 0.18,
+        "input": 0.1453,
+        "output": 12.2894,
+        "cacheRead": 0.14,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
@@ -16576,7 +16645,8 @@
         "input": 0.0,
         "output": 0.0,
         "cacheRead": 0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 9.820359
       },
       "inputLimits": {
         "images": {
@@ -16607,7 +16677,8 @@
         "input": 0.0,
         "output": 0.0,
         "cacheRead": 0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 1.916168
       },
       "inputLimits": {
         "images": {
@@ -16638,7 +16709,8 @@
         "input": 0.0,
         "output": 0.0,
         "cacheRead": 0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 14.648438
       },
       "inputLimits": {
         "images": {
@@ -16669,7 +16741,8 @@
         "input": 0.0,
         "output": 0.0,
         "cacheRead": 0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 3.417969
       },
       "inputLimits": {
         "images": {
@@ -16700,7 +16773,8 @@
         "input": 0.0,
         "output": 0.0,
         "cacheRead": 0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 17.089844
       },
       "inputLimits": {
         "images": {
@@ -16731,7 +16805,8 @@
         "input": 0.0,
         "output": 0.0,
         "cacheRead": 0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 7.324219
       },
       "inputLimits": {
         "images": {
@@ -16762,7 +16837,8 @@
         "input": 0.0,
         "output": 0.0,
         "cacheRead": 0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 9.580838
       },
       "inputLimits": {
         "images": {
@@ -16793,7 +16869,8 @@
         "input": 0.0,
         "output": 0.0,
         "cacheRead": 0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 4.311377
       },
       "inputLimits": {
         "images": {
@@ -16824,7 +16901,8 @@
         "input": 0.0,
         "output": 0.0,
         "cacheRead": 0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 8.383234
       },
       "inputLimits": {
         "images": {
@@ -16855,7 +16933,8 @@
         "input": 0.0,
         "output": 0.0,
         "cacheRead": 0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 10.778443
       },
       "inputLimits": {
         "images": {
@@ -16886,7 +16965,8 @@
         "input": 0.0,
         "output": 0.0,
         "cacheRead": 0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 4.790419
       },
       "inputLimits": {
         "images": {
@@ -16918,7 +16998,8 @@
         "input": 0.3,
         "output": 2.5,
         "cacheRead": 0.03,
-        "cacheWrite": 0.083333
+        "cacheWrite": 0.083333,
+        "imageOutput": 30.0
       },
       "inputLimits": {
         "images": {
@@ -16950,7 +17031,8 @@
         "input": 2.0,
         "output": 12.0,
         "cacheRead": 0.2,
-        "cacheWrite": 0.375
+        "cacheWrite": 0.375,
+        "imageOutput": 120.0
       },
       "inputLimits": {
         "images": {
@@ -16982,7 +17064,8 @@
         "input": 2.0,
         "output": 12.0,
         "cacheRead": 0.2,
-        "cacheWrite": 0.375
+        "cacheWrite": 0.375,
+        "imageOutput": 120.0
       },
       "inputLimits": {
         "images": {
@@ -17014,7 +17097,8 @@
         "input": 0.5,
         "output": 3.0,
         "cacheRead": 0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 60.0
       },
       "inputLimits": {
         "images": {
@@ -17046,7 +17130,8 @@
         "input": 0.5,
         "output": 3.0,
         "cacheRead": 0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 60.0
       },
       "inputLimits": {
         "images": {
@@ -17078,7 +17163,8 @@
         "input": 0.25,
         "output": 1.5,
         "cacheRead": 0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 30.0
       },
       "inputLimits": {
         "images": {
@@ -17110,7 +17196,8 @@
         "input": 1.5,
         "output": 7.5,
         "cacheRead": 0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 30.0
       },
       "inputLimits": {
         "images": {
@@ -17141,7 +17228,8 @@
         "input": 0.0,
         "output": 0.0,
         "cacheRead": 0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 14.371257
       },
       "inputLimits": {
         "images": {
@@ -17172,7 +17260,8 @@
         "input": 0.0,
         "output": 0.0,
         "cacheRead": 0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 14.371257
       },
       "inputLimits": {
         "images": {
@@ -17203,7 +17292,8 @@
         "input": 0.0,
         "output": 0.0,
         "cacheRead": 0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 7.185629
       },
       "inputLimits": {
         "images": {
@@ -17234,7 +17324,8 @@
         "input": 0.0,
         "output": 0.0,
         "cacheRead": 0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 3.592814
       },
       "inputLimits": {
         "images": {
@@ -17265,69 +17356,8 @@
         "input": 0.0,
         "output": 0.0,
         "cacheRead": 0,
-        "cacheWrite": 0
-      },
-      "inputLimits": {
-        "images": {
-          "resize": {
-            "maxWidth": 2000,
-            "maxHeight": 2000,
-            "maxBytes": 4718592,
-            "jpegQuality": 80
-          }
-        }
-      }
-    },
-    "image:microsoft/mai-image-2.5": {
-      "type": "image",
-      "id": "microsoft/mai-image-2.5",
-      "name": "Microsoft AI: MAI-Image-2.5",
-      "api": "openrouter-images",
-      "provider": "openrouter",
-      "baseUrl": "https://openrouter.ai/api/v1",
-      "input": [
-        "text",
-        "image"
-      ],
-      "output": [
-        "image"
-      ],
-      "cost": {
-        "input": 5.0,
-        "output": 0.0,
-        "cacheRead": 0,
-        "cacheWrite": 0
-      },
-      "inputLimits": {
-        "images": {
-          "resize": {
-            "maxWidth": 2000,
-            "maxHeight": 2000,
-            "maxBytes": 4718592,
-            "jpegQuality": 80
-          }
-        }
-      }
-    },
-    "image:microsoft/mai-image-2.5-pro": {
-      "type": "image",
-      "id": "microsoft/mai-image-2.5-pro",
-      "name": "Microsoft AI: MAI-Image-2.5 Pro",
-      "api": "openrouter-images",
-      "provider": "openrouter",
-      "baseUrl": "https://openrouter.ai/api/v1",
-      "input": [
-        "text",
-        "image"
-      ],
-      "output": [
-        "image"
-      ],
-      "cost": {
-        "input": 5.0,
-        "output": 0.0,
-        "cacheRead": 0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 2.39521
       },
       "inputLimits": {
         "images": {
@@ -17358,7 +17388,8 @@
         "input": 5.0,
         "output": 0.0,
         "cacheRead": 0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 38.0
       },
       "inputLimits": {
         "images": {
@@ -17389,7 +17420,8 @@
         "input": 1.75,
         "output": 0.0,
         "cacheRead": 0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 19.0
       },
       "inputLimits": {
         "images": {
@@ -17420,7 +17452,8 @@
         "input": 5.0,
         "output": 0.0,
         "cacheRead": 0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 34.0
       },
       "inputLimits": {
         "images": {
@@ -17451,7 +17484,8 @@
         "input": 1.75,
         "output": 0.0,
         "cacheRead": 0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 10.0
       },
       "inputLimits": {
         "images": {
@@ -17482,7 +17516,8 @@
         "input": 2.3,
         "output": 0.0,
         "cacheRead": 0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 3.8
       },
       "inputLimits": {
         "images": {
@@ -17513,7 +17548,8 @@
         "input": 2.3,
         "output": 0.0,
         "cacheRead": 0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 7.6
       },
       "inputLimits": {
         "images": {
@@ -17545,7 +17581,8 @@
         "input": 10.0,
         "output": 10.0,
         "cacheRead": 1.25,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 40.0
       },
       "inputLimits": {
         "images": {
@@ -17577,7 +17614,8 @@
         "input": 2.5,
         "output": 2.0,
         "cacheRead": 0.25,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 8.0
       },
       "inputLimits": {
         "images": {
@@ -17609,7 +17647,8 @@
         "input": 8.0,
         "output": 15.0,
         "cacheRead": 2.0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 30.0
       },
       "inputLimits": {
         "images": {
@@ -17640,7 +17679,8 @@
         "input": 10.0,
         "output": 10.0,
         "cacheRead": 1.25,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 40.0
       },
       "inputLimits": {
         "images": {
@@ -17671,7 +17711,8 @@
         "input": 2.5,
         "output": 2.5,
         "cacheRead": 0.25,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 8.0
       },
       "inputLimits": {
         "images": {
@@ -17702,7 +17743,8 @@
         "input": 8.0,
         "output": 8.0,
         "cacheRead": 2.0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 30.0
       },
       "inputLimits": {
         "images": {
@@ -17733,7 +17775,8 @@
         "input": 8.0,
         "output": 8.0,
         "cacheRead": 2.0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 30.0
       },
       "inputLimits": {
         "images": {
@@ -17764,7 +17807,8 @@
         "input": 8.0,
         "output": 8.0,
         "cacheRead": 2.0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 30.0
       },
       "inputLimits": {
         "images": {
@@ -17795,7 +17839,8 @@
         "input": 8.0,
         "output": 8.0,
         "cacheRead": 2.0,
-        "cacheWrite": 10.0
+        "cacheWrite": 10.0,
+        "imageOutput": 30.0
       },
       "inputLimits": {
         "images": {
@@ -17826,7 +17871,8 @@
         "input": 8.0,
         "output": 8.0,
         "cacheRead": 2.0,
-        "cacheWrite": 10.0
+        "cacheWrite": 10.0,
+        "imageOutput": 30.0
       },
       "inputLimits": {
         "images": {
@@ -17953,7 +17999,8 @@
         "input": 0.0,
         "output": 0.0,
         "cacheRead": 0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 11.017964
       },
       "inputLimits": {
         "images": {
@@ -17984,7 +18031,8 @@
         "input": 0.0,
         "output": 0.0,
         "cacheRead": 0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 4.407186
       },
       "inputLimits": {
         "images": {
@@ -18015,7 +18063,8 @@
         "input": 0.0,
         "output": 0.0,
         "cacheRead": 0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 7.185629
       },
       "inputLimits": {
         "images": {
@@ -18046,7 +18095,8 @@
         "input": 0.0,
         "output": 0.0,
         "cacheRead": 0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 9.580838
       },
       "inputLimits": {
         "images": {
@@ -18077,7 +18127,8 @@
         "input": 0.0,
         "output": 0.0,
         "cacheRead": 0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 9.580838
       },
       "inputLimits": {
         "images": {
@@ -18108,7 +18159,8 @@
         "input": 0.0,
         "output": 0.0,
         "cacheRead": 0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 9.580838
       },
       "inputLimits": {
         "images": {
@@ -18139,7 +18191,8 @@
         "input": 0.0,
         "output": 0.0,
         "cacheRead": 0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 59.88024
       },
       "inputLimits": {
         "images": {
@@ -18170,7 +18223,8 @@
         "input": 0.0,
         "output": 0.0,
         "cacheRead": 0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 71.856287
       },
       "inputLimits": {
         "images": {
@@ -18201,7 +18255,8 @@
         "input": 0.0,
         "output": 0.0,
         "cacheRead": 0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 8.383234
       },
       "inputLimits": {
         "images": {
@@ -18232,7 +18287,8 @@
         "input": 0.0,
         "output": 0.0,
         "cacheRead": 0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 23.952096
       },
       "inputLimits": {
         "images": {
@@ -18263,7 +18319,8 @@
         "input": 0.0,
         "output": 0.0,
         "cacheRead": 0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 28.742515
       },
       "inputLimits": {
         "images": {
@@ -18294,7 +18351,8 @@
         "input": 0.0,
         "output": 0.0,
         "cacheRead": 0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 11.976048
       },
       "inputLimits": {
         "images": {
@@ -18325,7 +18383,8 @@
         "input": 0.0,
         "output": 0.0,
         "cacheRead": 0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 19.161677
       },
       "inputLimits": {
         "images": {
@@ -18356,7 +18415,8 @@
         "input": 0.0,
         "output": 0.0,
         "cacheRead": 0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 8.383234
       },
       "inputLimits": {
         "images": {
@@ -18386,7 +18446,8 @@
         "input": 0.0,
         "output": 0.0,
         "cacheRead": 0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 1.676647
       }
     },
     "image:recraft/recraft-v4.1-flash-v2": {
@@ -18406,27 +18467,8 @@
         "input": 0.0,
         "output": 0.0,
         "cacheRead": 0,
-        "cacheWrite": 0
-      }
-    },
-    "image:recraft/recraft-v4.1-flash-v2:free": {
-      "type": "image",
-      "id": "recraft/recraft-v4.1-flash-v2:free",
-      "name": "Recraft: Recraft V4.1 Flash V2 (free)",
-      "api": "openrouter-images",
-      "provider": "openrouter",
-      "baseUrl": "https://openrouter.ai/api/v1",
-      "input": [
-        "text"
-      ],
-      "output": [
-        "image"
-      ],
-      "cost": {
-        "input": 0.0,
-        "output": 0.0,
-        "cacheRead": 0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 1.676647
       }
     },
     "image:recraft/recraft-v4.1-pro": {
@@ -18447,7 +18489,8 @@
         "input": 0.0,
         "output": 0.0,
         "cacheRead": 0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 50.299401
       },
       "inputLimits": {
         "images": {
@@ -18478,7 +18521,8 @@
         "input": 0.0,
         "output": 0.0,
         "cacheRead": 0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 71.856287
       },
       "inputLimits": {
         "images": {
@@ -18509,7 +18553,8 @@
         "input": 0.0,
         "output": 0.0,
         "cacheRead": 0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 8.383234
       },
       "inputLimits": {
         "images": {
@@ -18540,7 +18585,8 @@
         "input": 0.0,
         "output": 0.0,
         "cacheRead": 0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 50.299401
       },
       "inputLimits": {
         "images": {
@@ -18571,7 +18617,8 @@
         "input": 0.0,
         "output": 0.0,
         "cacheRead": 0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 19.161677
       },
       "inputLimits": {
         "images": {
@@ -18602,7 +18649,8 @@
         "input": 0.0,
         "output": 0.0,
         "cacheRead": 0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 4.790419
       },
       "inputLimits": {
         "images": {
@@ -18633,7 +18681,8 @@
         "input": 0.0,
         "output": 0.0,
         "cacheRead": 0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 35.928144
       },
       "inputLimits": {
         "images": {
@@ -18664,7 +18713,8 @@
         "input": 0.0,
         "output": 0.0,
         "cacheRead": 0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 4.550898
       },
       "inputLimits": {
         "images": {
@@ -18695,7 +18745,8 @@
         "input": 0.0,
         "output": 0.0,
         "cacheRead": 0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 31.137725
       },
       "inputLimits": {
         "images": {
@@ -18726,7 +18777,8 @@
         "input": 0.0,
         "output": 0.0,
         "cacheRead": 0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 31.137725
       },
       "inputLimits": {
         "images": {
@@ -18757,7 +18809,8 @@
         "input": 0.0,
         "output": 0.0,
         "cacheRead": 0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 1.6
       },
       "inputLimits": {
         "images": {
@@ -18787,7 +18840,8 @@
         "input": 0.0,
         "output": 0.0,
         "cacheRead": 0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 1.6
       }
     },
     "image:x-ai/grok-imagine-image-2.0": {
@@ -18808,7 +18862,8 @@
         "input": 0.0,
         "output": 0.0,
         "cacheRead": 0,
-        "cacheWrite": 0
+        "cacheWrite": 0,
+        "imageOutput": 9.580838
       },
       "inputLimits": {
         "images": {
@@ -18823,6 +18878,28 @@
     }
   },
   "typesafe-system-one": {
+    "classifier:antdigital/lingdt-decision-fast-1.0:free": {
+      "type": "classifier",
+      "id": "antdigital/lingdt-decision-fast-1.0:free",
+      "name": "Ant Digital: LingDT Decision Fast 1.0 (free)",
+      "api": "typesafe-system-one",
+      "provider": "openrouter",
+      "baseUrl": "https://openrouter.ai/api/v1",
+      "input": [
+        "text"
+      ],
+      "cost": {
+        "input": 0.0,
+        "output": 0.0,
+        "cacheRead": 0,
+        "cacheWrite": 0
+      },
+      "contextWindow": 32768,
+      "compat": {
+        "imageInput": "state-image-urls",
+        "sendImageOptInHeader": false
+      }
+    },
     "classifier:baseten/bison-1": {
       "type": "classifier",
       "id": "baseten/bison-1",

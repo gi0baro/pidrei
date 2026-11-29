@@ -229,11 +229,6 @@
       "description": "Show the condensed changelog after update; use /changelog for the full changelog.",
       "default": false
     },
-    "enableProviderAttribution": {
-      "type": "boolean",
-      "description": "Identify PiDrei to providers that credit the calling app (OpenRouter, NVIDIA, opencode).",
-      "default": true
-    },
     "packages": {
       "type": "array",
       "items": {
@@ -738,11 +733,6 @@
     "showCacheMissNotices": {
       "type": "boolean",
       "description": "Legacy setting migrated to notices.",
-      "deprecated": true
-    },
-    "enableInstallTelemetry": {
-      "type": "boolean",
-      "description": "Legacy setting migrated to enableProviderAttribution.",
       "deprecated": true
     }
   },

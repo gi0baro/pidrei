@@ -6,6 +6,121 @@ so `0.82.0.1` would be a PiDrei fix on top of the same Pi 0.82.0.
 
 ## [Unreleased]
 
+## [1.7.0.0] - 2026-11-29
+
+Tracks [Pi 1.7.0](https://github.com/earendil-works/pi/releases/tag/v1.7.0).
+
+### Added
+
+- Program resume through the
+  [Program Resume Protocol (OSC 7577)](https://www.superlogical.com/rex/docs/build/program-resume):
+  in terminals that set `OSC7577_TOKEN`, interactive mode reports the command
+  that reopens the current session, such as `pidrei --session <id>`, so the
+  terminal can bring it back after it restarts. The command repeats the
+  restriction and resource flags pidrei was started with (`--tools`,
+  `--no-extensions`, `-e`, `--skill`, `--system-prompt` and similar), as
+  typed, so a session cannot come back with other tools or instructions than
+  it had. pidrei removes the token from the environment of every process it
+  starts. See [Program resume](docs/environment-variables.md#program-resume).
+- `--agent-dir <dir>`, the command-line form of `PIDREI_CODING_AGENT_DIR`. It
+  works with subcommands too (`pidrei --agent-dir <dir> install <source>`).
+  The resume command printed on exit and reported through OSC 7577 includes it
+  when the config directory is not `~/.pidrei/agent`.
+- Codemode `models.generate_images()` takes `aspect_ratio` and `size` keyword
+  options, sent to the provider unchanged.
+- `pidrei_ai`: `aspect_ratio` and `size` on `ImagesOptions`, which
+  `openrouter-images` forwards as OpenRouter's `image_config`.
+- `pidrei_ai`: `Usage.image_output`, the image output tokens as a subset of
+  `output` (`imageOutput` in session files), set by `openrouter-images` when
+  OpenRouter reports the split.
+- `cost.imageOutput` for models that generate images, in `models.json` and
+  model overrides. Image output tokens are priced at it and the rest of the
+  output at `cost.output`; when the provider gives no split, all output uses
+  the image rate.
+- `compat.supportsReasoningReplay` for `bedrock-converse-stream` models in
+  `models.json`. When `false`, reasoning from earlier assistant messages is
+  not sent back.
+- `pidrei_tui`: `format_program_resume()`, `format_program_resume_clear()`
+  and `take_program_resume_token()`, and `Editor.confirm_autocomplete()`, so
+  an editor subclass can apply the selected autocomplete suggestion the way
+  `tui.select.confirm` does.
+
+### Changed
+
+- GitHub Copilot keeps the prompt cache when the thinking level changes on
+  supported Claude 5.x and GPT-6 models, and when tools change on supported
+  Claude 5.x models. Copilot Claude models now support cache warming, and
+  GPT-5.3 Codex and the MAI-Code models receive system messages sent during
+  a conversation in place, where they take effect.
+- Ant Ling loads its models from models.dev: Ling 3.0 Tiny, 3.0 Flash, 3.0
+  Flash VL, 3.1 Flash and 3.2 Flash replace the retired Ling 2.6 and Ring 2.6
+  models, and thinking is either off or high. The default model is
+  `Ling-3.1-flash`. `thinkingFormat: "ant-ling"` in `models.json` is still
+  accepted, as a deprecated alias for `"deepseek"`.
+- An invalid `models.json` is shown as a warning instead of an error in
+  interactive mode, and `--list-models` prints it as
+  `Warning: models.json error: ...`.
+- Model catalog regenerated from models.dev.
+
+### Removed
+
+- **Breaking:** the provider attribution switch: the
+  `enableProviderAttribution` setting, its row in `/settings`, the
+  `PIDREI_PROVIDER_ATTRIBUTION` environment variable, and
+  `SettingsManager.get_enable_provider_attribution()` /
+  `set_enable_provider_attribution()`. Pi removed the setting it came from
+  together with its install telemetry. The attribution headers for
+  OpenRouter, NVIDIA and OpenCode can no longer be turned off; a leftover
+  setting is ignored.
+
+### Fixed
+
+- Print, JSON and RPC modes report an invalid `models.json`. A typo such as
+  `"contextWindow": "32000"` showed up only as `Model "..." not found` or
+  `No API key found`. `create_agent_session_services()` returns the error as
+  a warning in its diagnostics, so every mode and SDK runtimes report it.
+- Key hints that named the wrong keybinding or a fixed key: the extension
+  editor and the session rename name `tui.input.submit`, `/hotkeys` names
+  `tui.select.cancel` for cancelling autocomplete, and the settings list and
+  submenu, the `/config` selector, the session selector and the fullscreen
+  copy setting follow remapped keys.
+- The hint of a running `!` command names the configured `app.interrupt`
+  key, the one that cancels it.
+- `app.message.followUp` (Alt+Enter) with an autocomplete menu open applies
+  the selected suggestion, as Enter does, instead of queuing the half-typed
+  text: a completed command name is queued, other completions are inserted
+  without queuing.
+- `!!` commands no longer count toward the context estimate. The model never
+  sees their output, so large outputs do not trigger an early compaction or
+  crowd out recent history.
+- Kitty images no longer disappear in Konsole: image IDs fit a signed 32-bit
+  integer.
+- Regular mode no longer clears the screen and the scrollback when an
+  appended Kitty image reaches past the bottom of the screen.
+- Amazon Bedrock Kimi K3.1 and GLM 5.3 follow the selected thinking level;
+  they always reasoned at `max`. Bedrock models outside the Claude and GPT
+  families send `reasoning_effort` whenever their thinking level map has the
+  selected level. Kimi K3 and K3.1 no longer send earlier reasoning back to
+  Bedrock, which could make later turns fail.
+- GitHub Copilot models on the `openai-completions` API keep their reasoning
+  state between turns: Copilot's `reasoning_opaque` is stored on the thinking
+  block and sent back with the reasoning text.
+- Codemode image generation no longer reports success when OpenRouter
+  returned no choices, an error, or an unsuccessful finish reason. Image
+  usage includes reasoning tokens, image tokens are priced at the model's
+  image output rate instead of the text rate, and OpenRouter's reported cost
+  is used when it gives one.
+
+### Not ported
+
+- Pi's `pi-image` API and Radius image generation and catalog models: Radius
+  is not ported.
+- Pi's removal of its install telemetry (`/api/report-install`,
+  `PI_TELEMETRY`): pidrei never had it.
+- Pi's Windows fix for Ctrl+Break, its `/bug` hint wording and its `/llama`
+  fix: pidrei is POSIX-only and has neither `/bug` nor the llama.cpp
+  extension.
+
 ## [1.6.1.1] - 2026-11-27
 
 ### Changed
