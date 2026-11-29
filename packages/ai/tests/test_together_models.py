@@ -35,32 +35,15 @@ def test_registers_default_kimi_k3_via_openai_completions():
     )
 
 
-def test_models_together_reasoning_controls_from_the_together_api_surface():
-    gpt_oss = get_builtin_model("together", "openai/gpt-oss-120b")
-    assert gpt_oss is not None
-    assert gpt_oss.thinking_level_map == {
-        "off": None,
-        "minimal": None,
-        "low": "low",
-        "medium": "medium",
-        "high": "high",
-        "max": None,
-        "xhigh": None,
-    }
-    assert gpt_oss.compat.supports_reasoning_effort is True
-    assert gpt_oss.compat.thinking_format == "openai"
-
-    deepseek_v4 = get_builtin_model("together", "deepseek-ai/DeepSeek-V4-Pro-0813")
-    assert deepseek_v4 is not None
-    assert deepseek_v4.thinking_level_map == {
-        "minimal": None,
-        "low": None,
-        "medium": None,
-        "high": "high",
-        "xhigh": None,
-    }
-    assert deepseek_v4.compat.supports_reasoning_effort is True
-    assert deepseek_v4.compat.thinking_format == "together"
+def test_gives_every_together_reasoning_model_the_together_thinking_toggle():
+    for model_id in ("deepseek-ai/DeepSeek-V4.1-Flash", "zai-org/GLM-5.3"):
+        model = get_builtin_model("together", model_id)
+        assert model is not None, model_id
+        assert model.reasoning is True, model_id
+        assert model.thinking_level_map == {"minimal": None, "low": None, "medium": None}, model_id
+        # pi's `toMatchObject`: a subset check.
+        assert model.compat.supports_reasoning_effort is False, model_id
+        assert model.compat.thinking_format == "together", model_id
 
 
 @pytest.mark.tonio

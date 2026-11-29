@@ -6,7 +6,7 @@ import tonio.colored as tonio
 from punkreq.tonio import Client
 
 from catalog.reasoning import get_effort_thinking_level_map
-from pidrei_ai.providers.openrouter_api import openrouter_cost
+from pidrei_ai.providers.openrouter_api import openrouter_cost, openrouter_image_cost
 
 
 OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models"
@@ -105,7 +105,7 @@ def build_openrouter_catalog(
                 "baseUrl": "https://openrouter.ai/api/v1",
                 "input": model_input or ["text"],
                 "output": output,
-                "cost": openrouter_cost(model.get("pricing")),
+                "cost": openrouter_image_cost(model.get("pricing")),
             }
         )
 

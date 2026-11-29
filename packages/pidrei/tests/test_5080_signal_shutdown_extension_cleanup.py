@@ -85,6 +85,8 @@ def create_session_manager(session_file: str | None = None) -> SimpleNamespace:
     return SimpleNamespace(
         is_persisted=lambda: session_file is not None,
         get_session_file=lambda: session_file,
+        # The session manager's record of the file, which the resume hint asks in place of pi's `existsSync`.
+        has_session_file=lambda: session_file is not None,
         get_session_id=lambda: "test-session",
         get_session_dir=lambda: "/tmp/pidrei-sessions",
         uses_default_session_dir=lambda: True,
@@ -116,6 +118,8 @@ def create_context(order: list[str], session_manager=None) -> SimpleNamespace:
         stop=stop,
         session_manager=session_manager if session_manager is not None else create_session_manager(),
         _emergency_terminal_exit=lambda: None,
+        # No OSC 7577 token: pi's `programResume` is undefined on its stand-in.
+        _program_resume=None,
     )
 
 

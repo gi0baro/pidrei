@@ -300,7 +300,10 @@ MODELS_SIGNATURES: Mapping[str, str] = {
     "models.get_available_of_type": "(type: ModelType, provider: str | None = None) -> list[ModelInfo]",
     "models.get_model_of_type": "(type: ModelType, provider: str, id: str) -> ModelInfo | None",
     "models.classify": "(model: ModelRef, context: ClassifierContext) -> ClassifierResult",
-    "models.generate_images": "(model: ModelRef, context: ImagesContext) -> ImagesResult",
+    "models.generate_images": (
+        "(model: ModelRef, context: ImagesContext, aspect_ratio: str | None = None, size: str | None = None) "
+        "-> ImagesResult"
+    ),
 }
 
 

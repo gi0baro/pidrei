@@ -32,6 +32,8 @@ class OpenRouterPricing(TypedDict, total=False):
     completion: str
     input_cache_read: str
     input_cache_write: str
+    # Image output tokens; `completion` then prices the text and reasoning output of the same response.
+    image_output: str
     overrides: list[OpenRouterPricingOverride]
 
 
@@ -89,3 +91,15 @@ def openrouter_cost(pricing: OpenRouterPricing | None) -> dict[str, Any]:
         and "utc_days" not in override
     ]
     return {**base, "tiers": tiers} if tiers else base
+
+
+def openrouter_image_cost(pricing: OpenRouterPricing | None) -> dict[str, Any]:
+    """`openrouter_cost` for image models, adding `image_output` as `imageOutput`. Image tokens often cost
+    10x or more the `completion` rate that the same response's text and reasoning tokens cost."""
+    cost = openrouter_cost(pricing)
+    # pi tests `=== undefined`: a field present as JSON null still counts as given.
+    return (
+        cost
+        if pricing is None or "image_output" not in pricing
+        else {**cost, "imageOutput": _per_million(pricing["image_output"], cost["output"])}
+    )

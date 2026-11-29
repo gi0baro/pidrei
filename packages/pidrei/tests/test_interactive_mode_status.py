@@ -216,6 +216,7 @@ class TestPendingUserBashOutput:
             session=SimpleNamespace(get_steering_messages=lambda: ["steer"], get_follow_up_messages=list),
             _footer=SimpleNamespace(invalidate=noop),
             _program_status=SimpleNamespace(handle_event=noop),
+            _program_resume=None,
             ui=SimpleNamespace(request_render=lambda force=False: None, state_lock=threading.RLock()),
             show_status=noop,
             # pi's `checkShutdownRequested` mock: the spawned flow is recorded, not run.

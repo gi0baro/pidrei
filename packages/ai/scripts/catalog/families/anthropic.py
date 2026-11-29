@@ -35,7 +35,7 @@ _MID_CONVO_SYSTEM_SONNET_HAIKU_RE = re.compile(r"^claude-(?:sonnet|haiku)-5[.-]5
 _MID_CONVO_SYSTEM_FABLE_RE = re.compile(r"^claude-(?:fable|mythos)-5(?:[.-][12])?(?:-\d{8})?$")
 
 
-def supports_claude_mid_convo_system_messages(model_id: str) -> bool:
+def supports_claude_mid_convo_changes(model_id: str) -> bool:
     """Models that accept system messages and tool changes after the conversation starts."""
     return bool(
         _MID_CONVO_SYSTEM_OPUS_RE.search(model_id)

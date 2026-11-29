@@ -1,7 +1,7 @@
 """Mirror of pi's cloudflare-workers-ai-system-one.test.ts.
 
 pi injects `options.fetch`; here the one POST is stubbed at
-`classifier_shared._ClassifierClient` (tests/system_one_helpers.py).
+`json_request._JsonRequestClient` (tests/system_one_helpers.py).
 """
 
 from dataclasses import replace

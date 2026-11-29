@@ -11,6 +11,7 @@ import contextlib
 import os
 import re
 import threading
+import types
 
 import pytest
 import tonio.colored as tonio
@@ -18,6 +19,7 @@ import tonio.colored as tonio
 from pidrei_tui import ImageConversions, terminal_image
 from pidrei_tui.components.image import Image
 from pidrei_tui.terminal_image import (
+    allocate_image_id,
     crop_kitty_image_line,
     delete_all_kitty_images,
     delete_all_kitty_placements,
@@ -567,6 +569,19 @@ def test_detects_truecolor_from_direct_color_term_values():
 def test_includes_the_decoded_payload_size_in_osc_1337_metadata():
     sequence = encode_iterm2("AAAA", width=2, height="auto")
     assert sequence == "\x1b]1337;File=inline=1;size=3;width=2;height=auto:AAAA\x07"
+
+
+# Kitty image IDs
+# #12548: Konsole parses keys as signed 32-bit integers and reads larger IDs as 0.
+
+
+def test_allocates_ids_that_fit_a_signed_32_bit_integer(monkeypatch):
+    # pi mocks `Math.random` at both ends of its range; `allocate_image_id` draws with `random.randint`, so the
+    # stand-in returns the upper bound, then the lower one.
+    monkeypatch.setattr(terminal_image, "random", types.SimpleNamespace(randint=lambda low, high: high))
+    assert allocate_image_id() == 0x7FFFFFFF
+    monkeypatch.setattr(terminal_image, "random", types.SimpleNamespace(randint=lambda low, high: low))
+    assert allocate_image_id() == 1
 
 
 # Kitty image cursor movement

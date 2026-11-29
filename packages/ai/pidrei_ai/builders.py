@@ -113,6 +113,7 @@ class UsageBuilder:
     cache_write: int = 0
     cache_write_1h: int | None = None
     reasoning: int | None = None
+    image_output: int | None = None
     total_tokens: int = 0
     cost: UsageCostBuilder = field(default_factory=UsageCostBuilder)
 
@@ -125,6 +126,7 @@ class UsageBuilder:
             cache_write=self.cache_write,
             cache_write_1h=self.cache_write_1h,
             reasoning=self.reasoning,
+            image_output=self.image_output,
             total_tokens=self.total_tokens,
             cost=cost.freeze() if isinstance(cost, UsageCostBuilder) else cost,
         )

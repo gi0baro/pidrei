@@ -126,6 +126,7 @@ def parse_cost(raw: dict[str, Any]) -> ModelCost:
         output=raw.get("output", 0),
         cache_read=raw.get("cacheRead", 0),
         cache_write=raw.get("cacheWrite", 0),
+        image_output=raw.get("imageOutput"),
         tiers=tiers or None,
     )
 

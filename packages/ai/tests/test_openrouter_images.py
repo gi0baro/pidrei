@@ -23,16 +23,19 @@ from pidrei_utils.cancel import CancelToken
 
 
 last_params: list[dict] = []
+# pi's `mockState.nextResponse`: the response the next request gets instead of RESPONSE.
+next_response: list[dict] = []
 
 RESPONSE = {
     "id": "img-1",
     "usage": {"prompt_tokens": 12, "completion_tokens": 34, "prompt_tokens_details": {"cached_tokens": 0}},
     "choices": [
         {
+            "finish_reason": "stop",
             "message": {
                 "content": "Here is your image.",
                 "images": [{"image_url": "data:image/png;base64,ZmFrZS1wbmc="}],
-            }
+            },
         }
     ],
 }
@@ -46,7 +49,8 @@ class _FakeClient:
         if cancel is not None and cancel.cancelled:
             raise RuntimeError("Request aborted")
         last_params.append(params)
-        return RESPONSE, ProviderResponse(status=200, headers={})
+        response = next_response[-1] if next_response else RESPONSE
+        return response, ProviderResponse(status=200, headers={})
 
 
 @contextlib.contextmanager
@@ -62,9 +66,15 @@ def _stubbed_client():
 @pytest.fixture(autouse=True)
 def _reset():
     last_params.clear()
+    next_response.clear()
 
 
-def make_model(id: str, output: list[str], headers: dict | None = None) -> ImageModel:
+def _respond_with(response: dict) -> None:
+    next_response.clear()
+    next_response.append(response)
+
+
+def make_model(id: str, output: list[str], headers: dict | None = None, cost: ModelCost | None = None) -> ImageModel:
     return ImageModel(
         id=id,
         name=id,
@@ -73,7 +83,7 @@ def make_model(id: str, output: list[str], headers: dict | None = None) -> Image
         base_url="https://openrouter.ai/api/v1",
         input=["text", "image"],
         output=output,
-        cost=ModelCost(input=0.015, output=0.03),
+        cost=cost if cost is not None else ModelCost(input=0.015, output=0.03),
         headers=headers,
     )
 
@@ -140,6 +150,188 @@ async def test_image_only_models_ask_for_the_image_modality_alone():
         await generate_images(model, make_context(), ImagesOptions(api_key="test"))
 
     assert last_params[0]["modalities"] == ["image"]
+    assert "image_config" not in last_params[0]
+
+
+@pytest.mark.tonio
+async def test_maps_aspect_ratio_and_size_options_to_openrouter_image_config():
+    model = make_model(
+        "google/gemini-2.5-flash-image",
+        ["image", "text"],
+        cost=ModelCost(input=0.3, output=2.5, cache_read=0.03, cache_write=0.083333),
+    )
+    context = ImagesContext(input=[TextContent(text="A landscape")])
+
+    with _stubbed_client():
+        output = await generate_images(model, context, ImagesOptions(api_key="test", aspect_ratio="16:9", size="2K"))
+
+    assert output.stop_reason == "stop"
+    assert last_params[0]["image_config"] == {"aspect_ratio": "16:9", "image_size": "2K"}
+
+
+GPT_5_IMAGE_COST = ModelCost(input=10, output=10, cache_read=1.25, cache_write=0)
+
+
+def _compass_rose() -> ImagesContext:
+    return ImagesContext(input=[TextContent(text="A compass rose")])
+
+
+@pytest.mark.tonio
+async def test_returns_stop_reason_error_and_preserves_reported_zero_cost_on_openrouter_finish_reason_error():
+    _respond_with(
+        {
+            "id": "gen-err-1",
+            "usage": {
+                "prompt_tokens": 12,
+                "completion_tokens": 556,
+                "cost": 0,
+                "is_byok": False,
+                "cost_details": {
+                    "upstream_inference_cost": 0.00568,
+                    "upstream_inference_prompt_cost": 0.00012,
+                    "upstream_inference_completions_cost": 0.00556,
+                },
+            },
+            "choices": [
+                {
+                    "finish_reason": "error",
+                    "native_finish_reason": None,
+                    "message": {"role": "assistant", "content": None},
+                }
+            ],
+        }
+    )
+    model = make_model("openai/gpt-5-image", ["image", "text"], cost=GPT_5_IMAGE_COST)
+
+    with _stubbed_client():
+        output = await generate_images(model, _compass_rose(), ImagesOptions(api_key="test"))
+
+    assert output.stop_reason == "error"
+    assert output.error_message == "Provider finish_reason: error"
+    assert output.output == []
+    assert output.response_id == "gen-err-1"
+    assert output.usage is not None
+    assert output.usage.cost.total == 0
+    assert output.usage.cost.total_from_provider is True
+
+
+@pytest.mark.tonio
+async def test_returns_stop_reason_error_when_openrouter_returns_no_choices_or_a_choice_error():
+    model = make_model("openai/gpt-5-image", ["image", "text"], cost=GPT_5_IMAGE_COST)
+
+    _respond_with({"id": "gen-empty", "error": {"message": None, "code": None}, "choices": []})
+    with _stubbed_client():
+        empty = await generate_images(model, _compass_rose(), ImagesOptions(api_key="test"))
+    assert empty.stop_reason == "error"
+    assert empty.error_message == "Provider returned no choices"
+
+    _respond_with(
+        {
+            "id": "gen-choice-err",
+            "error": {"code": 503, "message": "Top-level error"},
+            "choices": [
+                {
+                    "finish_reason": "error",
+                    "error": {"message": "   ", "code": ""},
+                    "message": {"role": "assistant", "content": None},
+                }
+            ],
+        }
+    )
+    with _stubbed_client():
+        fallback_err = await generate_images(model, _compass_rose(), ImagesOptions(api_key="test"))
+    assert fallback_err.stop_reason == "error"
+    assert fallback_err.error_message == "Top-level error"
+
+    _respond_with(
+        {
+            "id": "gen-native-reason",
+            "choices": [
+                {
+                    "finish_reason": "error",
+                    "native_finish_reason": "IMAGE_SAFETY",
+                    "message": {"role": "assistant", "content": None},
+                }
+            ],
+        }
+    )
+    with _stubbed_client():
+        native_reason = await generate_images(model, _compass_rose(), ImagesOptions(api_key="test"))
+    assert native_reason.stop_reason == "error"
+    assert native_reason.error_message == "Provider finish_reason: error (native_finish_reason: IMAGE_SAFETY)"
+
+
+@pytest.mark.tonio
+async def test_applies_openrouter_reported_usage_cost_on_successful_image_generation():
+    _respond_with(
+        {
+            "id": "gen-ok-1",
+            "usage": {
+                "prompt_tokens": 15,
+                "completion_tokens": 1290,
+                "cost": 0.042,
+                "is_byok": False,
+                "cost_details": None,
+            },
+            "choices": [
+                {
+                    "finish_reason": "stop",
+                    "message": {"content": None, "images": [{"image_url": "data:image/png;base64,ZmFrZS1wbmc="}]},
+                }
+            ],
+        }
+    )
+    model = make_model(
+        "google/gemini-2.5-flash-image",
+        ["image", "text"],
+        cost=ModelCost(input=0.3, output=2.5, cache_read=0.03, cache_write=0.083333),
+    )
+
+    with _stubbed_client():
+        output = await generate_images(model, _compass_rose(), ImagesOptions(api_key="test"))
+
+    assert output.stop_reason == "stop"
+    assert output.usage is not None
+    assert output.usage.cost.total == 0.042
+    assert output.usage.cost.total_from_provider is True
+    assert output.usage.reasoning == 0
+    assert output.usage.image_output is None
+
+
+@pytest.mark.tonio
+async def test_reports_reasoning_and_image_tokens_as_subsets_of_output_tokens():
+    _respond_with(
+        {
+            "id": "gen-reasoning-1",
+            "usage": {
+                "prompt_tokens": 15,
+                "completion_tokens": 2290,
+                "completion_tokens_details": {"reasoning_tokens": 1000, "image_tokens": 1120},
+            },
+            "choices": [
+                {
+                    "finish_reason": "stop",
+                    "message": {"content": None, "images": [{"image_url": "data:image/png;base64,ZmFrZS1wbmc="}]},
+                }
+            ],
+        }
+    )
+    model = make_model(
+        "google/gemini-3-pro-image",
+        ["image", "text"],
+        cost=ModelCost(input=2, output=12, image_output=120, cache_read=0.2, cache_write=0.375),
+    )
+
+    with _stubbed_client():
+        output = await generate_images(model, _compass_rose(), ImagesOptions(api_key="test"))
+
+    assert output.usage is not None
+    assert output.usage.output == 2290
+    assert output.usage.reasoning == 1000
+    assert output.usage.image_output == 1120
+    # Without a reported cost, 1120 image tokens cost $120/M and the other 1170 output tokens $12/M.
+    assert output.usage.cost.output == pytest.approx((1120 * 120 + 1170 * 12) / 1_000_000, abs=5e-10)
+    assert output.usage.cost.total_from_provider is False
 
 
 @pytest.mark.tonio

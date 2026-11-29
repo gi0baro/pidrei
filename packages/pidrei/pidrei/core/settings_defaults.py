@@ -1,9 +1,8 @@
 """Mirror of pi coding-agent src/core/settings-defaults.ts.
 
 Runtime defaults shared by settings accessors and the published JSON Schema.
-PiDrei's keys: no analytics or install telemetry (recipe `no-telemetry`;
-`enableProviderAttribution` replaces `enableInstallTelemetry`), no Mermaid
-rendering, and codemode's `typeCheck`.
+PiDrei's keys: no analytics (recipe `no-telemetry`), no Mermaid rendering,
+and codemode's `typeCheck`.
 """
 
 from types import MappingProxyType
@@ -43,7 +42,6 @@ SETTINGS_DEFAULTS = _frozen(
         "quietStartup": False,
         "defaultProjectTrust": "ask",
         "collapseChangelog": False,
-        "enableProviderAttribution": True,
         "enableSkillCommands": True,
         "terminal": {
             "showImages": True,

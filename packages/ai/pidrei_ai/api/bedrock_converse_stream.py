@@ -74,6 +74,7 @@ from pidrei_ai.registry import calculate_cost
 from pidrei_ai.types import (
     AssistantMessage,
     AssistantMessageDiagnostic,
+    BedrockCompat,
     CacheRetention,
     DiagnosticErrorInfo,
     DoneEvent,
@@ -269,6 +270,8 @@ def stream(
         response_request_id: str | None = None
 
         try:
+            compat = model.compat if isinstance(model.compat, BedrockCompat) else None
+            supports_strict_mode = bool(compat.supports_strict_mode) if compat is not None else False
             client = BedrockRuntimeClient(config)
             observed_raw_response = False
 
@@ -296,7 +299,7 @@ def stream(
                 tool_config, has_preferred_strict_tools = convert_tool_config(
                     get_current_tools(normalized_context.messages),
                     opts.tool_choice,
-                    bool(getattr(model.compat, "supports_strict_mode", None)),
+                    supports_strict_mode,
                     disable_preferred_strict_tools,
                 )
                 command_input: dict[str, Any] = {
@@ -1016,6 +1019,8 @@ def convert_messages(
                         }
                     )
                 elif c.type == "thinking":
+                    if isinstance(model.compat, BedrockCompat) and model.compat.supports_reasoning_replay is False:
+                        continue
                     # Encrypted reasoning is opaque: replay the stored payload as the
                     # `redactedContent` member instead of lowering it to reasoning text.
                     if c.redacted:
@@ -1197,7 +1202,25 @@ def _is_gov_cloud_bedrock_target(model: Model, options: BedrockOptions) -> bool:
 
 
 def build_additional_model_request_fields(model: Model, options: BedrockOptions) -> dict[str, Any] | None:
-    if not options.reasoning or not model.reasoning:
+    if not model.reasoning:
+        return None
+
+    candidates = _get_model_match_candidates(model.id, model.name)
+
+    is_openai_gpt = any("gpt-" in s for s in candidates)
+
+    if not _is_anthropic_claude_model(model) and not is_openai_gpt:
+        # Other families (Kimi K3, GLM 5.3) take a flat reasoning_effort. Converse forwards it without
+        # validating it, so send only values the model's thinkingLevelMap lists. Off is sent too:
+        # without a value, models such as Kimi K3.1 reason at max.
+        # Nova and Grok also land here but have no thinkingLevelMap in the catalog, so they send
+        # nothing: Nova 2 takes effort as reasoningConfig.maxReasoningEffort, and Grok documents
+        # no effort field for Converse.
+        # pi's `options.reasoning ?? "off"`: the level is a non-empty string or None.
+        effort = (model.thinking_level_map or {}).get(options.reasoning if options.reasoning is not None else "off")
+        return {"reasoning_effort": effort} if isinstance(effort, str) else None
+
+    if not options.reasoning:
         return None
 
     if _is_anthropic_claude_model(model):
@@ -1248,16 +1271,11 @@ def build_additional_model_request_fields(model: Model, options: BedrockOptions)
             result["anthropic_beta"] = ["interleaved-thinking-2025-05-14"]
         return result
 
-    candidates = _get_model_match_candidates(model.id, model.name)
-
     if any("gpt-oss" in s for s in candidates):
         return {"reasoning_effort": _OPENAI_GPT_OSS_EFFORT[options.reasoning]}
 
-    if any("gpt-" in s for s in candidates):
-        mapped = (model.thinking_level_map or {}).get(options.reasoning)
-        return {"reasoning": {"effort": mapped if isinstance(mapped, str) else _OPENAI_GPT_EFFORT[options.reasoning]}}
-
-    return None
+    mapped = (model.thinking_level_map or {}).get(options.reasoning)
+    return {"reasoning": {"effort": mapped if isinstance(mapped, str) else _OPENAI_GPT_EFFORT[options.reasoning]}}
 
 
 # OpenAI GPT models (GPT-5.x, GPT-6) take a nested `reasoning.effort` and reject `minimal`.

@@ -500,6 +500,7 @@ async def test_a_session_swap_and_the_rebinds_first_block_are_one_hold():
         _needs_project_trust_warning=needs_project_trust_warning,
         _unsubscribe=lambda: steps.append(("unsubscribe", lock.current)),
         _program_status=SimpleNamespace(reset=_noop),
+        _program_resume=None,
         _apply_runtime_settings=lambda resolved: steps.append(("settings", resolved["cwd"], lock.current)) or False,
         render_current_session_state=lambda trust_warning: steps.append(("render", trust_warning, lock.current)),
         _subscribe_to_agent=lambda: steps.append(("subscribe", lock.current)),
@@ -551,7 +552,7 @@ def test_a_bash_command_submitted_while_another_starts_gets_the_busy_warning():
     InteractiveMode._handle_editor_submit(fake, "!second")
 
     assert flows == ["first"]
-    assert warnings == ["A bash command is already running. Press Esc to cancel it first."]
+    assert warnings == ["A bash command is already running. Press escape to cancel it first."]
     assert editor_texts == ["!second"]
 
 

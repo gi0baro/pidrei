@@ -1,7 +1,7 @@
 """Mirror of pi's openai-decisions.test.ts.
 
 pi injects `options.fetch`; here the one POST is stubbed at
-`classifier_shared._ClassifierClient` (tests/system_one_helpers.py). pi's
+`json_request._JsonRequestClient` (tests/system_one_helpers.py). pi's
 "preserves prototype-sensitive question IDs in answers" case is JS-only
 (`__proto__` on a plain object); a Python dict has no prototype, so it is not
 mirrored.
@@ -298,7 +298,7 @@ class _FailingBodyResponse:
 
 # #12376. pi's case is in pi-classifier.test.ts (the pi-decision adapter, not ported); it specifies
 # `post_classifier_request`, shared with this adapter. Driven through the `fetch` option, so the real
-# `_ClassifierClient` runs.
+# `_JsonRequestClient` runs.
 @pytest.mark.tonio
 async def test_reports_an_error_response_to_on_response_even_when_its_body_fails():
     responses = []

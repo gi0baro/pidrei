@@ -326,13 +326,14 @@ def strip_image_sequences(line: str) -> str:
 
 
 def allocate_image_id() -> int:
-    """Generate a random image ID for Kitty graphics protocol.
+    """Generate a random image ID in [1, 0x7fffffff] for Kitty graphics protocol.
 
     Uses random IDs to avoid collisions between different module instances
     (e.g., main app vs extensions).
     """
-    # Use random ID in range [1, 0xffffffff] to avoid collisions
-    return random.randint(1, 0xFFFFFFFE)  # noqa: S311
+    # Konsole parses Kitty graphics keys as signed 32-bit integers. Larger IDs read as 0, so the image
+    # is never stored and `d=I` deletes every such placement (#12548).
+    return random.randint(1, 0x7FFFFFFF)  # noqa: S311
 
 
 def encode_kitty(

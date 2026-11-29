@@ -23,6 +23,7 @@ import functools
 import math
 import re
 from dataclasses import replace
+from typing import Literal
 
 import grapheme as grapheme_lib
 import tonio.colored as tonio
@@ -721,57 +722,13 @@ class Editor:
                 return
 
             if kb.matches(data, "tui.input.tab"):
-                selected = self._autocomplete_list.get_selected_item()
-                if selected is not None and self._autocomplete_provider is not None:
-                    self._push_undo_snapshot()
-                    self._last_action = None
-                    result = self._autocomplete_provider.apply_completion(
-                        self._state["lines"],
-                        self._state["cursorLine"],
-                        self._state["cursorCol"],
-                        selected,
-                        self._autocomplete_prefix,
-                    )
-                    self._state["lines"] = result["lines"]
-                    self._state["cursorLine"] = result["cursorLine"]
-                    self._set_cursor_col(result["cursorCol"])
-                    self._cancel_autocomplete()
-                    if self.on_change:
-                        self.on_change(self.get_text())
+                if self._apply_selected_completion() and self.on_change:
+                    self.on_change(self.get_text())
                 return
 
-            if kb.matches(data, "tui.select.confirm"):
-                selected = self._autocomplete_list.get_selected_item()
-                if selected is not None and self._autocomplete_provider is not None:
-                    # Enter runs a slash command only from the command-name menu. Path and argument menus can also
-                    # have a "/" prefix ("look at /tmp/fi", "/open /tm"), so the prefix alone does not identify the
-                    # menu. Read the context before applying the completion: the completed "/model " already
-                    # contains a space.
-                    before_cursor = self._current_line()[: self._state["cursorCol"]]
-                    submits_command = self._autocomplete_prefix.startswith("/") and (
-                        self._is_in_slash_command_name_context(before_cursor)
-                    )
-                    self._push_undo_snapshot()
-                    self._last_action = None
-                    result = self._autocomplete_provider.apply_completion(
-                        self._state["lines"],
-                        self._state["cursorLine"],
-                        self._state["cursorCol"],
-                        selected,
-                        self._autocomplete_prefix,
-                    )
-                    self._state["lines"] = result["lines"]
-                    self._state["cursorLine"] = result["cursorLine"]
-                    self._set_cursor_col(result["cursorCol"])
-
-                    if submits_command:
-                        self._cancel_autocomplete()
-                        # Fall through to submit
-                    else:
-                        self._cancel_autocomplete()
-                        if self.on_change:
-                            self.on_change(self.get_text())
-                        return
+            # "submit" or "none": fall through to submit
+            if kb.matches(data, "tui.select.confirm") and self.confirm_autocomplete() == "applied":
+                return
 
         # Tab - trigger completion
         if kb.matches(data, "tui.input.tab") and not self._autocomplete_state:
@@ -2310,6 +2267,51 @@ class Editor:
     def _cancel_autocomplete(self) -> None:
         self._cancel_autocomplete_request()
         self._clear_autocomplete_ui()
+
+    def confirm_autocomplete(self) -> Literal["none", "applied", "submit"]:
+        """Apply the currently selected autocomplete suggestion.
+
+        Returns "none" if no completion was applied, "applied" if inserted without submitting,
+        or "submit" if a slash command name was completed and should be submitted.
+        """
+        # Enter runs a slash command only from the command-name menu. Path and argument menus can also have a
+        # "/" prefix ("look at /tmp/fi", "/open /tm"), so the prefix alone does not identify the menu. Read the
+        # context before applying the completion: the completed "/model " already contains a space.
+        before_cursor = self._current_line()[: self._state["cursorCol"]]
+        submits_command = self._autocomplete_prefix.startswith("/") and self._is_in_slash_command_name_context(
+            before_cursor
+        )
+        if not self._apply_selected_completion():
+            return "none"
+
+        if submits_command:
+            return "submit"
+        if self.on_change:
+            self.on_change(self.get_text())
+        return "applied"
+
+    def _apply_selected_completion(self) -> bool:
+        """Insert the selected autocomplete suggestion and close the menu. Returns False if nothing was selected."""
+        if not self._autocomplete_state or self._autocomplete_list is None or self._autocomplete_provider is None:
+            return False
+        selected = self._autocomplete_list.get_selected_item()
+        if selected is None:
+            return False
+
+        self._push_undo_snapshot()
+        self._last_action = None
+        result = self._autocomplete_provider.apply_completion(
+            self._state["lines"],
+            self._state["cursorLine"],
+            self._state["cursorCol"],
+            selected,
+            self._autocomplete_prefix,
+        )
+        self._state["lines"] = result["lines"]
+        self._state["cursorLine"] = result["cursorLine"]
+        self._set_cursor_col(result["cursorCol"])
+        self._cancel_autocomplete()
+        return True
 
     def is_showing_autocomplete(self) -> bool:
         return self._autocomplete_state is not None

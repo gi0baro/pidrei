@@ -53,7 +53,8 @@ changed file:
 - **noise**: lockfiles, changelogs, CI, test-runner configs, READMEs, Pi's
   internal design docs. A `package.json` of a ported package is noise plus a
   summary line; check those commits for new runtime dependencies (usually
-  JS-only).
+  JS-only). Pi's `LICENSE` is noise too, but a change to its copyright line
+  is mirrored at close-out (§4).
 - **merges** are skipped: every commit a merge brings in is listed
   individually.
 
@@ -222,7 +223,11 @@ In order:
 3. **Upstream ref**: set `UPSTREAM_VERSION` in
    `packages/pidrei/pidrei/upstream.py` to the Pi version, then
    `make upstream-bump REF=<one-past-tag sha>`. The bump is ancestry-checked
-   and rewrites `.last_upstream_ref` and `UPSTREAM_REF`.
+   and rewrites `.last_upstream_ref` and `UPSTREAM_REF`. When the range
+   changed the copyright line of Pi's `LICENSE`, replace the Pi line of
+   PiDrei's `LICENSE` and of the eight `packages/*/LICENSE` copies the same
+   way, keeping its `(Pi, <url>)` suffix: each PiDrei release carries the
+   notice of the Pi release it ports (ruled for 1.7.0).
 4. **CHANGELOG** (`packages/pidrei/pidrei/CHANGELOG.md`): a new
    `## [X.Y.Z.0] - <date>` section opening with
    `Tracks [Pi X.Y.Z](https://github.com/earendil-works/pi/releases/tag/vX.Y.Z).`
@@ -346,7 +351,12 @@ Each has entries in the classifier's dropped tables, with the reason.
   opt-in, so PiDrei has none. Upstream hunks to it, to
   `shouldRunFirstTimeSetup`/`showFirstTimeSetup` and to their wiring are
   skipped.
-- **Radius**: provider, presence and session sharing.
+- **Radius**: provider, presence and session sharing, and the adapters only
+  it uses: `pi-messages`, `pi-decision` (Pi 1.6.1) and `pi-image` (Pi 1.7.0).
+  `types.py` keeps their API literals. Code Pi shares between such an
+  adapter and a ported one still ports (`json-request.ts`'s
+  `postJsonRequest`, which the classifiers use); what only the adapters call
+  (`parsePiUsage`) does not.
 - **The llama.cpp extension**, and its consumers (llama.cpp classify).
 - **The 3D easter eggs** (`armin-3d`/`easter-egg-3d`: the 3D Armin of
   `/arminsayshi` and the 3D pi logo) and the animated header logo
@@ -864,6 +874,32 @@ untouched: component diffs port 1:1. What diverges:
     until support is confirmed, and `stop()` clears it. Their "answered
     once" claim is made in the key callback (the prefix of Pi's
     `void finish()`), which then spawns the teardown.
+- **Program resume** (OSC 7577, Pi 1.7.0):
+  - `ProgramResumeReporter` (`modes/interactive/program_resume_reporter.py`)
+    is built like the status reporter: it is called under the UI state lock
+    (session events, the session rebind) and outside it (init, shutdown, the
+    resume after a suspend), so `reported` has its own thread lock, and it
+    writes with `terminal.write_sync()` while holding it. `reported` is the
+    command value, compared with `==`, where Pi compares its JSON. Lock
+    order: UI state lock, then the reporter's lock, then the session
+    manager's (the command getter reads it).
+  - The command is built without filesystem I/O. Pi's `getResumeArgs()`
+    checks `fs.existsSync(sessionFile)`; here `_get_resume_args()` asks
+    `SessionManager.has_session_file()`, the manager's own record of having
+    opened or written the file. The exit hint (`format_resume_command`) uses
+    the same function, so it is synchronous. The difference to keep: a
+    session file deleted from outside while the session runs still gets a
+    command.
+  - Pi's "first prompt written" timing holds: the session calls its
+    listeners, then awaits the persist, and the next event is delivered only
+    after it, so the reply's `message_start` sees the file.
+  - `_main` applies `--agent-dir` and takes `OSC7577_TOKEN` out of
+    `os.environ` first thing, before anything reads the agent dir or starts
+    a process. `config.get_agent_dir()` reads the environment on every call;
+    never cache it at import.
+  - A hunk to `getResumeArgs()` or `getProgramResumeCommand()` ports into
+    the synchronous functions; a new reporter call site goes beside Pi's,
+    inside the hold it finds there.
 - **Exit**: Pi 1.4.0's restore of terminal modes when the process exits
   without `stop()` (`9df819de`, a `process.on("exit")` handler in
   `terminal.ts`, `tui.ts`, `tui-alt-screen.ts`) is not ported. Every PiDrei
@@ -979,21 +1015,19 @@ are skipped. A new upstream consumer of those settings (a privacy command, an
 analytics sink) is a telemetry feature: drop it the same way.
 
 The settings schema and defaults (`core/settings_schema.py`,
-`settings_defaults.py`) have no `enableAnalytics` or `trackingId`. Pi's
-`enableInstallTelemetry` (an install ping) is PiDrei's
-`enableProviderAttribution`, which only gates the attribution headers sent
-to providers that credit the calling app; the settings manager migrates the
-old key. Upstream hunks to the analytics keys are skipped; one to
-`enableInstallTelemetry` lands on `enableProviderAttribution` only if it
-concerns attribution.
+`settings_defaults.py`) have no `enableAnalytics` or `trackingId`; upstream
+hunks to the analytics keys are skipped. Pi 1.7.0 removed its install ping
+with `enableInstallTelemetry` and `PI_TELEMETRY` (`484da3a8`). PiDrei never
+had the ping. It had kept that setting's other half, the switch for provider
+attribution headers, as `enableProviderAttribution`; that went with Pi's
+(ruled for 1.7.0), so a leftover key in a user's file is ignored.
 
 **Client identity** (Pi 1.4.0, `adc5fa9f`/`04a93bad`). The mechanism ports:
 `pidrei_ai/utils/identity.py` (`ClientIdentity`, the merge, the User-Agent
 and attribution headers each adapter applies below provider, model and
 request headers), `Agent.identity`, and `core/client_identity.py`, which
-builds the session's identity with `PIDREI_ATTRIBUTION` when
-`enableProviderAttribution` (and `PIDREI_PROVIDER_ATTRIBUTION`) allow it,
-where Pi gates on install telemetry. The values stay PiDrei's: attribution
+builds the session's identity with `PIDREI_ATTRIBUTION`, always, as Pi does
+since 1.7.0 (there is no opt-out). The values stay PiDrei's: attribution
 name `pidrei`, URL `https://github.com/gi0baro/pidrei`, categories
 `["cli-agent"]`, NVIDIA billing origin `PiDrei` (the project's casing rule;
 Pi's upper-case-first rule applies to any other name), User-Agent
@@ -1140,9 +1174,13 @@ machinery and the text that shows JavaScript do not.
 - **Behaviour changes port**, re-expressed in Python: a new global, option,
   limit, error case or result shape lands in `pidrei_codemode` and the
   extension. Script API names are snake_case with keyword options
-  (`searchTools(q, { limit })` is `search_tools(q, limit=...)`); keys inside
+  (`searchTools(q, { limit })` is `search_tools(q, limit=...)`,
+  `generateImages(model, context, { aspectRatio, size })` is
+  `generate_images(model, context, aspect_ratio=..., size=...)`); keys inside
   data keep their wire spelling (`stopReason`, `mimeType`,
-  `structuredContent`).
+  `structuredContent`). The extension's `_bind` refuses a keyword the global
+  does not take, which is Pi's check for unknown option keys; Pi's checks on
+  an option's value port, and `None` means the option was not given.
 - **Model-visible text is PiDrei's own** here (the `AGENTS.md` exemption):
   the description, prompt snippet and guideline, the declarations, the errors
   scripts see, and `docs/codemode.md`. Keep Pi's new wording wherever it does
@@ -1470,22 +1508,6 @@ in front of the segmenter (`_graphemes_of`), with unchanged output.
 - **Tests**: every shortcut branch fails an existing or added `test_layout.py`
   case when broken. After a change, compare the shortcuts with the walk on
   real and fuzzed rows, byte for byte.
-
-### `warm-identity` (`coding-agent/src/core/cache-warmer.ts`)
-
-Pi resolves the client identity when a session request is built
-(`getClientIdentity` in `sdk.ts`) and the cache warmer replays that request's
-options, identity included. Turning provider attribution off then keeps it on
-warm requests until the next real request, or for up to an hour. PiDrei honours
-the opt-out at once:
-
-- `CacheWarmer` takes `get_identity` (after `get_mode`); `sdk.py` passes
-  `get_client_identity(settings_manager)`. Each warm request replaces the
-  replayed options' `identity` with its result.
-- **Upstream diffs**: hunks that change what the warmer replays port normally;
-  the identity is still re-resolved on top of them.
-- **Tests**: `test_refreshes_send_the_current_client_identity` changes the
-  identity between two refreshes.
 
 ### `schema-on-jsonschema` (`schema/src/explain.ts`, `coerce.ts`, `validator.ts`, `types.ts`, `checks.ts`, `ai/src/utils/validation.ts`)
 

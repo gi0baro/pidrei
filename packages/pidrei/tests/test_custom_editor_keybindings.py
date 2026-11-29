@@ -1,6 +1,8 @@
 """Mirror of pi coding-agent test/custom-editor-keybindings.test.ts."""
 
+import re
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -11,6 +13,8 @@ from pidrei.modes.interactive.components.custom_editor import CustomEditor
 from pidrei.modes.interactive.theme import get_editor_theme, init_theme
 from pidrei_tui import Editor, set_keybindings
 from pidrei_tui.tui_main_screen import TuiMainScreen
+
+from .ui_timer_helpers import manual_ui_timers
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tui" / "tests"))
@@ -110,3 +114,135 @@ async def test_pages_an_open_autocomplete_menu_before_pasting_an_image_with_the_
 
     editor.handle_input("\x16")  # Ctrl+V with autocomplete closed pastes again
     assert pastes == 1
+
+
+# CustomEditor follow-up autocomplete confirmation
+
+
+class _AutocompleteRequests:
+    """Every autocomplete request the editor spawns, each with an Event set once it has finished, its apply
+    included. pi waits for the menu with `vi.waitFor`; here `settle()` waits for every request started so far.
+    """
+
+    def __init__(self, monkeypatch) -> None:
+        self._lock = threading.Lock()
+        self._done: list = []
+        run_request = Editor._run_autocomplete_request
+
+        def tracked_request(editor, *args, **kwargs):
+            request = run_request(editor, *args, **kwargs)
+            done = tonio.Event()
+            with self._lock:
+                self._done.append(done)
+
+            async def run() -> None:
+                try:
+                    await request
+                finally:
+                    done.set()
+
+            return run()
+
+        monkeypatch.setattr(Editor, "_run_autocomplete_request", tracked_request)
+
+    async def settle(self) -> None:
+        with self._lock:
+            pending = list(self._done)
+        assert pending, "no autocomplete request started"
+        for done in pending:
+            await done.wait(5)
+            assert done.is_set(), "an autocomplete request never finished"
+
+
+@pytest.mark.tonio
+async def test_completes_a_suggested_slash_command_before_running_follow_up_on_alt_enter(monkeypatch):
+    keybindings = KeybindingsManager.in_memory({"app.message.followUp": "alt+enter"})
+    set_keybindings(keybindings)
+    requests = _AutocompleteRequests(monkeypatch)
+    editor = CustomEditor(TuiMainScreen(VirtualTerminal()), get_editor_theme(), keybindings)
+    follow_ups: list[str] = []
+
+    def on_follow_up() -> None:
+        follow_ups.append(editor.get_text().strip())
+        editor.set_text("")
+
+    editor.on_action("app.message.followUp", on_follow_up)
+
+    class Provider:
+        async def get_suggestions(self, lines, cursor_line, cursor_col, _options):
+            prefix = (lines[cursor_line] if cursor_line < len(lines) else "")[:cursor_col]
+            if not prefix.startswith("/"):
+                return None
+            return {"items": [{"value": "proof", "label": "proof"}], "prefix": prefix}
+
+        def apply_completion(self, lines, cursor_line, _cursor_col, item, _prefix):
+            return {
+                "lines": [f"/{item['value']} " if index == cursor_line else line for index, line in enumerate(lines)],
+                "cursorLine": cursor_line,
+                "cursorCol": len(item["value"]) + 2,
+            }
+
+    editor.set_autocomplete_provider(Provider())
+
+    for ch in "/pro":
+        editor.handle_input(ch)
+    await requests.settle()
+    assert editor.is_showing_autocomplete() is True
+
+    editor.handle_input("\x1b\r")  # Alt+Enter
+
+    assert editor.is_showing_autocomplete() is False
+    assert follow_ups == ["/proof"]
+
+
+@pytest.mark.tonio
+async def test_applies_non_command_autocomplete_without_submitting_follow_up_on_alt_enter(monkeypatch):
+    keybindings = KeybindingsManager.in_memory({"app.message.followUp": "alt+enter"})
+    set_keybindings(keybindings)
+    requests = _AutocompleteRequests(monkeypatch)
+    editor = CustomEditor(TuiMainScreen(VirtualTerminal()), get_editor_theme(), keybindings)
+    follow_ups: list[str] = []
+
+    def on_follow_up() -> None:
+        follow_ups.append(editor.get_text().strip())
+        editor.set_text("")
+
+    editor.on_action("app.message.followUp", on_follow_up)
+
+    class Provider:
+        async def get_suggestions(self, lines, cursor_line, cursor_col, _options):
+            before_cursor = (lines[cursor_line] if cursor_line < len(lines) else "")[:cursor_col]
+            match = re.search(r"@\S*$", before_cursor)
+            if not match:
+                return None
+            return {"items": [{"value": "@src/foo.ts", "label": "src/foo.ts"}], "prefix": match[0]}
+
+        def apply_completion(self, lines, cursor_line, cursor_col, item, prefix):
+            line = lines[cursor_line] if cursor_line < len(lines) else ""
+            nxt = f"{line[: cursor_col - len(prefix)]}{item['value']} {line[cursor_col:]}"
+            return {
+                "lines": [nxt if index == cursor_line else entry for index, entry in enumerate(lines)],
+                "cursorLine": cursor_line,
+                "cursorCol": cursor_col - len(prefix) + len(item["value"]) + 1,
+            }
+
+    editor.set_autocomplete_provider(Provider())
+
+    # pi waits out the `@` debounce on real timers; here the test fires it.
+    with manual_ui_timers() as timers:
+        for ch in "check @src/fo":
+            editor.handle_input(ch)
+        for _delay_ms, cancelled, fire in timers.scheduled:
+            if not cancelled.is_set():
+                fire()
+    await requests.settle()
+    assert editor.is_showing_autocomplete() is True
+
+    editor.handle_input("\x1b\r")  # Alt+Enter confirms the file completion first
+
+    assert editor.is_showing_autocomplete() is False
+    assert editor.get_text() == "check @src/foo.ts "
+    assert follow_ups == []
+
+    editor.handle_input("\x1b\r")  # Second Alt+Enter submits the follow-up
+    assert follow_ups == ["check @src/foo.ts"]

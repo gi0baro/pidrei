@@ -23,6 +23,7 @@ from pidrei_ai.types import (
     ImageContent,
     JsonSchemaConstrainedSampling,
     TextContent,
+    ThinkingContent,
     Tool,
     ToolCall,
     ToolResultMessage,
@@ -414,3 +415,61 @@ async def test_skips_assistant_messages_with_only_unknown_content_blocks():
     payload = await capture_payload(Context(messages=[assistant([UnknownContent()])]))
 
     assert len(payload["messages"]) == 0
+
+
+# --- reasoning replay ---------------------------------------------------------
+
+
+def tool_turn(model) -> list:
+    return [
+        UserMessage(content="Read the file", timestamp=1),
+        AssistantMessage(
+            content=[
+                ThinkingContent(thinking="I should read it."),
+                ToolCall(id="tool-1", name="read", arguments={"path": "a.txt"}),
+            ],
+            api="bedrock-converse-stream",
+            provider="amazon-bedrock",
+            model=model.id,
+            usage=Usage(),
+            stop_reason="toolUse",
+            timestamp=1,
+        ),
+        ToolResultMessage(
+            tool_call_id="tool-1",
+            tool_name="read",
+            content=[TextContent(text="hello")],
+            is_error=False,
+            timestamp=1,
+        ),
+    ]
+
+
+def assistant_content(payload: dict) -> list:
+    return payload["messages"][1]["content"]
+
+
+@pytest.mark.tonio
+async def test_sends_earlier_reasoning_back_by_default():
+    # pi's `{ ...novaModel, reasoning: true }`.
+    model = replace(BASE_MODEL, id="amazon.nova-lite-v1:0", name="Nova Lite", reasoning=True, compat=None)
+
+    payload = await capture_payload(Context(messages=tool_turn(model)), model)
+
+    assert assistant_content(payload) == [
+        {"reasoningContent": {"reasoningText": {"text": "I should read it."}}},
+        {"toolUse": {"toolUseId": "tool-1", "name": "read", "input": {"path": "a.txt"}}},
+    ]
+
+
+@pytest.mark.tonio
+async def test_drops_earlier_reasoning_for_kimi_k3_models():
+    for model_id in ("global.moonshotai.kimi-k3", "us.moonshotai.kimi-k3.1"):
+        model = get_builtin_model("amazon-bedrock", model_id)
+        assert model.compat is not None and model.compat.supports_reasoning_replay is False, model_id
+
+        payload = await capture_payload(Context(messages=tool_turn(model)), model)
+
+        assert assistant_content(payload) == [
+            {"toolUse": {"toolUseId": "tool-1", "name": "read", "input": {"path": "a.txt"}}},
+        ], model_id

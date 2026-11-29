@@ -54,7 +54,6 @@ INDIVIDUAL_TEXT_MODELS = [
     "qwen3.7-plus",
     "qwen3.8-flash",
     "qwen3.8-max",
-    # pi: "qwen4-max-preview"; models.dev renamed it (see the generator's allowlist).
     "qwen4-max",
 ]
 
@@ -217,11 +216,15 @@ def test_exposes_qwen_reasoning_effort_levels(provider, model_id):
     model = get_builtin_model(provider, model_id)
     assert model is not None, f"Missing model: {provider}/{model_id}"
 
+    # Deviation: pi 1.7.0 expects `low` for glm-5.3 only. models.dev added the `low` effort to
+    # the two dated DeepSeek V4 models after pi's catalog was built (seen 2026-11-29), and pi's
+    # main branch has not caught up. Back to pi's `model_id == "glm-5.3"` once it does.
+    models_with_low_effort = ("glm-5.3", "deepseek-v4-flash-0731", "deepseek-v4-pro-0813")
     _assert_matches(
         model.thinking_level_map,
         {
             "minimal": None,
-            "low": "low" if model_id == "glm-5.3" else None,
+            "low": "low" if model_id in models_with_low_effort else None,
             "medium": None,
             "high": "high",
             "xhigh": None,

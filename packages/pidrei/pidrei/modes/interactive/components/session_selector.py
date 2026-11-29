@@ -516,14 +516,15 @@ class SessionList:
                     empty_message = f"  No named sessions found. Press {toggle_key} to show all."
                 else:
                     empty_message = (
-                        f"  No named sessions in current folder. Press {toggle_key} to show all, or Tab to view all."
+                        f"  No named sessions in current folder. Press {toggle_key} to show all, "
+                        f"or {key_text('tui.input.tab')} to view all."
                     )
             elif self._show_cwd:
                 # "All" scope - no sessions anywhere that match filter
                 empty_message = "  No sessions found"
             else:
                 # "Current folder" scope - hint to try "all"
-                empty_message = "  No sessions in current folder. Press Tab to view all."
+                empty_message = f"  No sessions in current folder. Press {key_text('tui.input.tab')} to view all."
             lines.append(theme.fg("muted", truncate_to_width(empty_message, width, "…")))
             return lines
 
@@ -979,7 +980,7 @@ class SessionSelectorComponent(Container):
             Text(
                 theme.fg(
                     "muted",
-                    f"{key_text('tui.select.confirm')} to save · {key_text('tui.select.cancel')} to cancel",
+                    f"{key_text('tui.input.submit')} to save · {key_text('tui.select.cancel')} to cancel",
                 ),
                 1,
                 0,

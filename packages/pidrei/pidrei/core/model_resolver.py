@@ -21,7 +21,7 @@ from .defaults import DEFAULT_THINKING_LEVEL
 # Default chat model IDs for providers with built-in chat models.
 DEFAULT_MODEL_PER_PROVIDER: dict[str, str] = {
     "amazon-bedrock": "us.anthropic.claude-opus-5-5",
-    "ant-ling": "Ring-2.6-1T",
+    "ant-ling": "Ling-3.1-flash",
     "anthropic": "claude-opus-5-5",
     "openai": "gpt-6.2-sol",
     "azure": "gpt-6.2-sol",
@@ -51,10 +51,6 @@ DEFAULT_MODEL_PER_PROVIDER: dict[str, str] = {
     "opencode-go": "kimi-k3.1-pro",
     "kimi-coding": "kimi-for-coding",
     "meta": "muse-spark-1.3",
-    # Deviation: pi still names `@cf/moonshotai/kimi-k2.7-code` for both, which
-    # models.dev dropped from Workers AI on 2026-11-25, after pi 1.6.1's catalog
-    # was built; a default that resolves to nothing is worse than a one-id
-    # drift. Follow pi's pick once it has one.
     "cloudflare-workers-ai": "@cf/zai-org/glm-5.3",
     "cloudflare-ai-gateway": "workers-ai/@cf/zai-org/glm-5.3",
     "qwen-token-plan": "qwen3.8-max",

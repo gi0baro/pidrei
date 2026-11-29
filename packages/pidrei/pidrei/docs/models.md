@@ -347,18 +347,18 @@ images from a prompt and optional input images. Like decision models, they
 do not appear in `/model`; the model reaches them through the
 [`codemode`](cli.md#enable-codemode) tool. Scripts list them with
 `models.get_available_of_type("image")` and call
-`models.generate_images(model, {"input": ...})`. The result's `output` holds
-base64 image blocks, which `image()` attaches to the `codemode` result so the
-model sees them:
+`models.generate_images(model, {"input": ...}, aspect_ratio=None, size=None)`.
+The result's `output` holds base64 image blocks, which `image()` attaches to
+the `codemode` result so the model sees them:
 
 ```python
 painter = await models.get_model_of_type("image", "openrouter", "google/gemini-2.5-flash-image")
 assert painter is not None
 result = await models.generate_images(
     painter,
-    {
-        "input": [{"type": "text", "text": "A red fox in the snow, watercolor"}],
-    },
+    {"input": [{"type": "text", "text": "A red fox in the snow, watercolor"}]},
+    aspect_ratio="16:9",
+    size="2K",
 )
 if result["stopReason"] != "stop":
     text(result.get("errorMessage"))

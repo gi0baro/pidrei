@@ -132,9 +132,19 @@ class CustomEditor(Editor):
             super().handle_input(data)
             return
 
+        # Follow-up submit (Alt+Enter) - apply the selected autocomplete suggestion just like Enter does
+        follow_up_handler = self.action_handlers.get("app.message.followUp")
+        if follow_up_handler is not None and self._keybindings.matches(data, "app.message.followUp"):
+            if self.confirm_autocomplete() == "applied":
+                return
+            follow_up_handler()
+            return
+
         # Check all other app actions
         for action, handler in list(self.action_handlers.items()):
-            if action not in ("app.interrupt", "app.exit") and self._keybindings.matches(data, action):
+            if action not in ("app.interrupt", "app.exit", "app.message.followUp") and self._keybindings.matches(
+                data, action
+            ):
                 handler()
                 return
 

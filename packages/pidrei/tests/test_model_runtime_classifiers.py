@@ -1,7 +1,7 @@
 """Mirror of pi coding-agent test/model-runtime-classifiers.test.ts.
 
 pi passes `options.fetch`; here the System One POST is stubbed at
-`classifier_shared._ClassifierClient`.
+`json_request._JsonRequestClient`.
 """
 
 import contextlib
@@ -12,7 +12,7 @@ import pytest
 
 from pidrei.core.auth_storage import AuthStorage
 from pidrei.core.model_runtime import ModelRuntime
-from pidrei_ai.api import classifier_shared
+from pidrei_ai.api import json_request
 from pidrei_ai.models_store import InMemoryModelsStore
 from pidrei_ai.types import (
     ClassifierBoolAnswer,
@@ -63,12 +63,12 @@ def _stub_system_one(body):
             await on_response(ProviderResponse(status=200, headers={}))
             return 200, {}, json.dumps(body)
 
-    original = classifier_shared._ClassifierClient
-    classifier_shared._ClassifierClient = _StubClient
+    original = json_request._JsonRequestClient
+    json_request._JsonRequestClient = _StubClient
     try:
         yield requests
     finally:
-        classifier_shared._ClassifierClient = original
+        json_request._JsonRequestClient = original
 
 
 async def _create_runtime(tmp_path=None, models_json: dict | None = None) -> ModelRuntime:

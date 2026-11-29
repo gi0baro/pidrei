@@ -60,6 +60,15 @@ from .keys import (
 from .latex import render_latex
 from .oklab import oklab_to_okhsl_lightness
 
+# Program resume reporting (OSC 7577)
+from .program_resume import (
+    ProgramResumeCommand,
+    ProgramResumeSender,
+    format_program_resume,
+    format_program_resume_clear,
+    take_program_resume_token,
+)
+
 # Program status reporting (OSC 7501)
 from .program_status import ProgramStatus, format_program_status
 from .stdin_buffer import StdinBuffer
@@ -154,6 +163,8 @@ __all__ = [
     "OklchColorValue",
     "OverlayHandle",
     "ProcessTerminal",
+    "ProgramResumeCommand",
+    "ProgramResumeSender",
     "ProgramStatus",
     "RgbColorValue",
     "ScrollView",
@@ -187,6 +198,8 @@ __all__ = [
     "encode_iterm2",
     "encode_kitty",
     "foreground_ansi",
+    "format_program_resume",
+    "format_program_resume_clear",
     "format_program_status",
     "fuzzy_filter",
     "fuzzy_match",
@@ -238,6 +251,7 @@ __all__ = [
     "strip_terminal_sequences",
     "style_text",
     "style_text_with_ansi",
+    "take_program_resume_token",
     "truncate_to_width",
     "visible_width",
     "word_wrap_line",

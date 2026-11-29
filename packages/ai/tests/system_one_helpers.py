@@ -1,6 +1,6 @@
 """Stub for classifier requests (pi's tests pass a `fetch` option instead).
 
-`stub_system_one(handler)` swaps `classifier_shared._ClassifierClient` — the one
+`stub_system_one(handler)` swaps `json_request._JsonRequestClient` — the one
 POST every System One transport and the OpenAI Decisions API make — for a
 client that records each request
 and answers with `await handler(request)`, a `(status, headers, body)` triple.
@@ -14,7 +14,7 @@ from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass
 from typing import Any
 
-from pidrei_ai.api import classifier_shared
+from pidrei_ai.api import json_request
 from pidrei_ai.types import ProviderResponse
 from pidrei_utils.cancel import CancelToken
 
@@ -59,9 +59,9 @@ def stub_system_one(handler: Handler) -> Iterator[list[SystemOneRequest]]:
             await on_response(ProviderResponse(status=status, headers=response_headers))
             return status, response_headers, body
 
-    original = classifier_shared._ClassifierClient
-    classifier_shared._ClassifierClient = _StubClient
+    original = json_request._JsonRequestClient
+    json_request._JsonRequestClient = _StubClient
     try:
         yield requests
     finally:
-        classifier_shared._ClassifierClient = original
+        json_request._JsonRequestClient = original

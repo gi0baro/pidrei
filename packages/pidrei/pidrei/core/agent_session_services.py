@@ -173,6 +173,13 @@ async def create_agent_session_services(options: CreateAgentSessionServicesOptio
     from .model_runtime import ModelsRefreshOptions
 
     await model_runtime.refresh(ModelsRefreshOptions(allow_network=False))
+    # A warning, like invalid settings: the runtime keeps working without the file's models, and an error would
+    # make the CLI exit.
+    models_json_error = model_runtime.get_error()
+    if models_json_error:
+        diagnostics.append(
+            AgentSessionRuntimeDiagnostic(type="warning", message=f"models.json error: {models_json_error}")
+        )
     diagnostics.extend(_apply_extension_flag_values(resource_loader, options.extension_flag_values))
 
     return AgentSessionServices(

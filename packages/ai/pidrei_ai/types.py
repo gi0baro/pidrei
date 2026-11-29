@@ -41,7 +41,7 @@ type KnownApi = Literal[
 ]
 type Api = str  # KnownApi or any custom string
 
-type KnownImageApi = Literal["openrouter-images"]
+type KnownImageApi = Literal["openrouter-images", "pi-image"]
 type ImageApi = str  # KnownImageApi or any custom string
 
 type KnownClassifierApi = Literal[
@@ -218,6 +218,10 @@ class Usage:
     # Reasoning/thinking tokens when the provider reports them; a subset of `output`.
     # Set (possibly 0) by providers that expose a breakdown, None by providers that don't.
     reasoning: int | None = None
+    # Image output tokens, when the provider reports them. This is a subset of `output`,
+    # like `reasoning`; the rest of `output` is text and reasoning. None for providers
+    # that don't report the split.
+    image_output: int | None = None
     total_tokens: int = 0
     cost: UsageCost = field(default_factory=UsageCost)
 
@@ -626,6 +630,9 @@ class BedrockCompat:
     """Compatibility settings for Amazon Bedrock models."""
 
     supports_strict_mode: bool | None = None  # default False
+    # Whether the model accepts reasoning blocks from earlier assistant messages. When False,
+    # earlier reasoning is not sent back. Default True.
+    supports_reasoning_replay: bool | None = None
 
 
 @dataclass(slots=True)
@@ -693,6 +700,9 @@ class ModelCost:
     output: float = 0.0
     cache_read: float = 0.0
     cache_write: float = 0.0
+    # Image output rate, for models that generate images: image output tokens use it and the
+    # rest of output (text and reasoning) uses `output`. None means image tokens cost `output`.
+    image_output: float | None = None
     # Request-wide pricing tiers; the highest matching input threshold applies to the full request.
     tiers: list[ModelCostTier] | None = None
 
@@ -1136,6 +1146,11 @@ class AssistantImages:
 
 @dataclass(slots=True)
 class ImagesOptions(ProviderRequestOptions):
+    # Desired aspect ratio, e.g. "1:1", "16:9", "4:3", "9:16". Sent to the provider unchanged; supported values
+    # depend on the model.
+    aspect_ratio: str | None = None
+    # Desired resolution, e.g. "1K", "2K", "4K". Sent to the provider unchanged; supported values depend on the model.
+    size: str | None = None
     metadata: dict[str, Any] | None = None
 
 

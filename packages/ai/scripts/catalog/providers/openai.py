@@ -138,6 +138,11 @@ def _finalize(model: ChatModel, _ctx: ProviderContext) -> None:
     # https://developers.openai.com/api/docs/guides/prompt-caching
     if model["cost"]["cacheWrite"] > 0:
         merge_compat(model, {"supportsExplicitPromptCacheMode": True})
+    # No `promptCache`, so PiDrei does not warm OpenAI prompt caches. Before GPT-5.6, caching is best
+    # effort with no fixed lifetime and no write charge: a refresh has no expiry to time and little
+    # to save. From GPT-5.6, entries live 30 minutes (12 hours with `ttl: "12h"`, at twice the write
+    # price). That outlasts PiDrei's 30-minute idle warming window, and every real request renews the
+    # entry, so warming does not look worth it. Decided from the documented lifetimes, not measured.
     if model["id"] in OPENAI_MID_CONVO_EFFORT_MODEL_IDS:
         merge_compat(model, {"supportsMidConvoEffort": True})
     with_input_limits(model, {"maxRequestBytes": 512 * 1024 * 1024, "images": {"maxPerRequest": 1500}})

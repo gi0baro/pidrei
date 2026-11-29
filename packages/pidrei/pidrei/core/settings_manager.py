@@ -428,13 +428,6 @@ class SettingsManager:
             settings["steeringMode"] = settings["queueMode"]
             del settings["queueMode"]
 
-        # Migrate enableInstallTelemetry -> enableProviderAttribution. pi's key
-        # named an install ping that Phase 7 step 1 removed; the toggle now
-        # gates provider attribution headers only.
-        if "enableInstallTelemetry" in settings and "enableProviderAttribution" not in settings:
-            settings["enableProviderAttribution"] = settings["enableInstallTelemetry"]
-        settings.pop("enableInstallTelemetry", None)
-
         # Migrate legacy websockets boolean -> transport enum
         if "transport" not in settings and isinstance(settings.get("websockets"), bool):
             settings["transport"] = "websocket" if settings["websockets"] else "sse"
@@ -1030,13 +1023,6 @@ class SettingsManager:
 
     def set_collapse_changelog(self, collapse: bool) -> None:
         self._set_global("collapseChangelog", collapse)
-
-    def get_enable_provider_attribution(self) -> bool:
-        enabled = self._settings.get("enableProviderAttribution")
-        return enabled if enabled is not None else SETTINGS_DEFAULTS["enableProviderAttribution"]
-
-    def set_enable_provider_attribution(self, enabled: bool) -> None:
-        self._set_global("enableProviderAttribution", enabled)
 
     def get_or_create_device_id(self) -> str:
         """Stable ID of this installation, e.g. sent to OpenAI as its agent host

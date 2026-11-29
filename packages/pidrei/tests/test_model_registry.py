@@ -1015,12 +1015,15 @@ class TestModelOverrides:
     async def test_model_override_can_change_cost_fields_partially(self, registry_env):
         _tmp, models_json_path, auth_storage = registry_env
         first_id = ANTHROPIC_IDS[0]
-        write_models_json(models_json_path, {"anthropic": {"modelOverrides": {first_id: {"cost": {"input": 99}}}}})
+        write_models_json(
+            models_json_path, {"anthropic": {"modelOverrides": {first_id: {"cost": {"input": 99, "imageOutput": 60}}}}}
+        )
 
         registry = await create_model_registry(auth_storage, models_json_path)
         model = next(entry for entry in models_for_provider(registry, "anthropic") if entry.id == first_id)
 
         assert model.cost.input == 99
+        assert model.cost.image_output == 60
         assert model.cost.output > 0
 
     @pytest.mark.tonio

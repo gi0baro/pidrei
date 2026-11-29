@@ -273,6 +273,30 @@ def _check_images_context(context: Any) -> ImagesContext:
     return ImagesContext(input=checked)
 
 
+_IMAGES_OPTIONS_SHAPE = "aspect_ratio=<str>, size=<str>"
+
+
+def _check_images_options(aspect_ratio: Any, size: Any) -> dict[str, str]:
+    """Check a script's image generation keyword options; None means not given.
+    Unknown keywords already fail in `_bind`, so typos and request fields such as
+    `api_key` never pass silently."""
+
+    def fail(problem: str) -> ValueError:
+        return ValueError(
+            f"models.generate_images() {problem}. Expected options: {_IMAGES_OPTIONS_SHAPE}. "
+            f'See "Generate images" in {CODEMODE_DOCS_PATH}.'
+        )
+
+    checked: dict[str, str] = {}
+    for name, value in (("aspect_ratio", aspect_ratio), ("size", size)):
+        if value is None:
+            continue
+        if not isinstance(value, str) or len(value.strip()) == 0:
+            raise fail(f"{name} must be a non-empty string, got {_describe_value(value)}")
+        checked[name] = value.strip()
+    return checked
+
+
 def _bind(name: str, args: Sequence[Any], kwargs: Mapping[str, Any], parameters: Sequence[str]) -> dict[str, Any]:
     """The arguments a global was called with, by parameter name (only those
     given), with Python's errors for arguments it does not take."""
@@ -905,14 +929,19 @@ def _create_model_globals(registry: Any, tool_call_id: str, cancel: Any, state: 
         )
 
     async def generate_images(args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
-        bound = _bind("models.generate_images", args, kwargs, ("model", "context"))
+        bound = _bind("models.generate_images", args, kwargs, ("model", "context", "aspect_ratio", "size"))
 
-        async def run(resolved: AnyModel, context: ImagesContext) -> Any:
-            result = await registry.generate_images(resolved, context, ImagesOptions(cancel=cancel))
+        def check(context: Any) -> tuple[ImagesContext, dict[str, str]]:
+            # The context first, then the options, as pi checks them.
+            return _check_images_context(context), _check_images_options(bound.get("aspect_ratio"), bound.get("size"))
+
+        async def run(resolved: AnyModel, checked: tuple[ImagesContext, dict[str, str]]) -> Any:
+            context, options = checked
+            result = await registry.generate_images(resolved, context, ImagesOptions(**options, cancel=cancel))
             state.add_generated_images(sum(1 for block in result.output if block.type == "image"))
             return result
 
-        return await run_model_call("models.generate_images", "image", bound, _check_images_context, run)
+        return await run_model_call("models.generate_images", "image", bound, check, run)
 
     implementations = {
         "models.get_models_of_type": get_models_of_type,

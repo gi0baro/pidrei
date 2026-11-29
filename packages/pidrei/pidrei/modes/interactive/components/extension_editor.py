@@ -1,7 +1,7 @@
 """Mirror of pi coding-agent src/modes/interactive/components/extension-editor.ts.
 
-Multi-line editor component for extensions. Supports Ctrl+G for external
-editor.
+Multi-line editor component for extensions. Supports the app.editor.external
+keybinding for an external editor.
 """
 
 import functools
@@ -63,7 +63,7 @@ class ExtensionEditorComponent(Container):
 
         # Add hint
         hint = (
-            key_hint("tui.select.confirm", "submit")
+            key_hint("tui.input.submit", "submit")
             + "  "
             + key_hint("tui.input.newLine", "newline")
             + "  "

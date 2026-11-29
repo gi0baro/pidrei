@@ -211,6 +211,7 @@ def apply_model_override(model: Model, override: dict[str, Any]) -> Model:
             output=_nn(override_cost.get("output"), model.cost.output),
             cache_read=_nn(override_cost.get("cacheRead"), model.cost.cache_read),
             cache_write=_nn(override_cost.get("cacheWrite"), model.cost.cache_write),
+            image_output=_nn(override_cost.get("imageOutput"), model.cost.image_output),
             tiers=cost_tiers_from_list(tiers_raw) if tiers_raw is not None else model.cost.tiers,
         )
     else:

@@ -74,9 +74,10 @@ async def capture_payload(model: Model, reasoning: str | None = None) -> dict:
     return captured["payload"]
 
 
-def test_keeps_both_glm_52_endpoints_text_only():
+def test_keeps_glm_52_text_only():
+    # pi 1.7.0 also asserts `zai-org/GLM-5.2-Fast`, which Baseten's listing dropped after that
+    # release was built; this is the case as pi fixed it on its main branch (`1ee6281d5`).
     assert get_builtin_model("baseten", "zai-org/GLM-5.2").input == ["text"]
-    assert get_builtin_model("baseten", "zai-org/GLM-5.2-Fast").input == ["text"]
 
 
 @pytest.mark.tonio

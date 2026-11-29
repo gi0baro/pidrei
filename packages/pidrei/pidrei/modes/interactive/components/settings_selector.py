@@ -592,13 +592,6 @@ class SettingsSelectorComponent(Container):
                 "values": ["true", "header", "false"],
             },
             {
-                "id": "provider-attribution",
-                "label": "Provider attribution",
-                "description": "Identify pidrei to providers that credit the calling app (OpenRouter, NVIDIA, opencode)",
-                "currentValue": "true" if config["enableProviderAttribution"] else "false",
-                "values": ["true", "false"],
-            },
-            {
                 "id": "default-project-trust",
                 "label": "Default project trust",
                 "description": "Fallback behavior when no extension or saved trust decision decides project trust",
@@ -666,7 +659,10 @@ class SettingsSelectorComponent(Container):
             {
                 "id": "fullscreen-copy-on-select",
                 "label": "Fullscreen copy on select",
-                "description": "Automatically copy selected text in fullscreen mode; disable to copy selections with Ctrl+X",
+                "description": (
+                    "Automatically copy selected text in fullscreen mode; disable to copy selections with "
+                    f"{key_display_text('app.message.copy')}"
+                ),
                 "currentValue": "true" if config["fullscreenCopyOnSelect"] else "false",
                 "values": ["true", "false"],
             },
@@ -868,8 +864,6 @@ class SettingsSelectorComponent(Container):
                 callbacks["onCollapseChangelogChange"](new_value == "true")
             elif item_id == "quiet-startup":
                 callbacks["onQuietStartupChange"]("header" if new_value == "header" else new_value == "true")
-            elif item_id == "provider-attribution":
-                callbacks["onEnableProviderAttributionChange"](new_value == "true")
             elif item_id == "default-project-trust":
                 default_project_trust = DEFAULT_PROJECT_TRUST_BY_LABEL.get(new_value)
                 if default_project_trust:

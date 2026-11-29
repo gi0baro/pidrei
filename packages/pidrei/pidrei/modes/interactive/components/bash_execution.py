@@ -74,7 +74,7 @@ class BashExecutionComponent(Container):
             ui,
             lambda spinner: theme.fg(color_key, spinner),
             lambda text: theme.fg("muted", text),
-            f"Running... ({key_text('tui.select.cancel')} to cancel)",  # Plain text for loader
+            f"Running... ({key_text('app.interrupt')} to cancel)",  # Plain text for loader
         )
 
         # Bottom border

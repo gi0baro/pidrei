@@ -169,6 +169,7 @@ def cost_from_dict(raw: dict[str, Any]) -> ModelCost:
         output=raw["output"],
         cache_read=raw["cacheRead"],
         cache_write=raw["cacheWrite"],
+        image_output=raw.get("imageOutput"),
         tiers=tiers,
     )
 
@@ -180,6 +181,8 @@ def _cost_to_dict(cost: ModelCost) -> dict[str, Any]:
         "cacheRead": cost.cache_read,
         "cacheWrite": cost.cache_write,
     }
+    if cost.image_output is not None:
+        raw["imageOutput"] = cost.image_output
     if cost.tiers is not None:
         raw["tiers"] = [
             {

@@ -158,3 +158,26 @@ def test_keeps_the_selection_when_a_cursor_key_leaves_the_query_unchanged():
     submenu.handle_input(ENTER)
 
     assert selected == ["dark-green"]
+
+
+# select submenu hint
+
+
+@pytest.fixture
+def _restore_keybindings():
+    yield
+    set_keybindings(KeybindingsManager.in_memory())
+
+
+def test_names_the_configured_select_keys(_restore_keybindings):
+    set_keybindings(KeybindingsManager.in_memory({"tui.select.confirm": "ctrl+y", "tui.select.cancel": "ctrl+q"}))
+    submenu = SelectSubmenu(
+        "Theme",
+        "",
+        [{"value": "dark", "label": "dark"}],
+        "dark",
+        lambda _value: None,
+        lambda: None,
+    )
+
+    assert "ctrl+y to select · ctrl+q to go back" in "\n".join(submenu.render(120))

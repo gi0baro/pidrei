@@ -24,8 +24,9 @@ from typing import Any
 
 import tonio.colored as tonio
 
-from pidrei_tui import set_capability_overrides
+from pidrei_tui import set_capability_overrides, take_program_resume_token
 
+from .cli.agent_dir_arg import AgentDirArgError, apply_agent_dir_arg
 from .cli.args import Args, normalize_session_name, parse_args, print_help
 from .cli.auth_check import (
     AuthCheckResult,
@@ -619,6 +620,17 @@ async def _main(
     signal_dispatcher: SignalDispatcher | None = None,
 ) -> None:
     reset_timings()
+    # First, before anything reads the agent dir, and before subcommands are recognized so the flag works with them.
+    # Modules have already loaded at this point: a value they cached from get_agent_dir() at load ignores the flag.
+    agent_dir_arg = apply_agent_dir_arg(args)
+    if isinstance(agent_dir_arg, AgentDirArgError):
+        write_stderr(red(f"Error: {agent_dir_arg.message}") + "\n")
+        raise SystemExit(1)
+    args = agent_dir_arg.args
+    # Taken in every mode, before anything starts a child process: pidrei reports its own resume command, and
+    # shells, editors and extension processes it starts must not replace it or register commands that later
+    # run with the user's rights (OSC 7577).
+    program_resume_token = take_program_resume_token()
     # Commands and startup selectors can load user-authored themes before runtime creation.
     set_theme_json_validator(validate_theme_json)
     extension_factories = [*builtin_extensions(), *(extension_factories or [])]
@@ -1051,6 +1063,8 @@ async def _main(
                 "verbose": parsed.verbose,
                 "tuiMode": parsed.tui_mode,
                 "initialThemeSetting": parsed.use_theme,
+                "programResumeToken": program_resume_token,
+                "programResumeFlags": parsed.resume_flags,
             },
             signal_dispatcher=signal_dispatcher,
         )

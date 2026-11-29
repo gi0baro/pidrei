@@ -316,8 +316,7 @@ transient failures — those take the normal retry path.
 
 pidrei identifies itself to providers that credit the calling application
 (OpenRouter's leaderboard, NVIDIA's billing origin). A custom provider gets no
-attribution headers unless it adds its own via `headers`. Users can disable
-attribution entirely with `PIDREI_PROVIDER_ATTRIBUTION=0`.
+attribution headers unless it adds its own via `headers`.
 
 ## Testing
 

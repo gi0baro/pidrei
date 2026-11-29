@@ -1213,8 +1213,13 @@ def calculate_cost(model: AnyModel, usage: UsageBuilder) -> UsageCostBuilder:
     # Anthropic charges 2x base input for 1h cache writes.
     long_write = usage.cache_write_1h or 0
     short_write = usage.cache_write - long_write
+    # Image models price image tokens at `image_output` and the rest of output at `output`. Without the
+    # provider's split, all output counts as image tokens: the image price never undercharges.
+    image_rate = model.cost.image_output
+    reported_image_tokens = usage.image_output if usage.image_output is not None else usage.output
+    image_tokens = 0 if image_rate is None else min(usage.output, reported_image_tokens)
     usage.cost.input = (rates_input / 1_000_000) * usage.input
-    usage.cost.output = (rates_output / 1_000_000) * usage.output
+    usage.cost.output = (rates_output * (usage.output - image_tokens) + (image_rate or 0) * image_tokens) / 1_000_000
     usage.cost.cache_read = (rates_cache_read / 1_000_000) * usage.cache_read
     usage.cost.cache_write = (rates_cache_write * short_write + rates_input * 2 * long_write) / 1_000_000
     usage.cost.total = usage.cost.input + usage.cost.output + usage.cost.cache_read + usage.cost.cache_write

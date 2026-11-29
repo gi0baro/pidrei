@@ -4,8 +4,7 @@ List available models with optional fuzzy search.
 """
 
 from ..core.auth_guidance import format_no_models_available_message
-from ..core.output_guard import write_stderr, write_stdout
-from ..utils.colors import yellow
+from ..core.output_guard import write_stdout
 from ..utils.fuzzy import fuzzy_filter
 
 
@@ -23,10 +22,6 @@ def format_token_count(count: int) -> str:
 async def list_models(model_runtime, search_pattern: str | None = None, cancel=None) -> None:
     """List available models, optionally filtered by search pattern."""
     from pidrei_ai.auth.types import AuthOperationOptions
-
-    load_error = model_runtime.get_error()
-    if load_error:
-        write_stderr(yellow(f"Warning: errors loading models.json:\n{load_error}") + "\n")
 
     models = list(await model_runtime.get_available(None, AuthOperationOptions(cancel=cancel)))
 
