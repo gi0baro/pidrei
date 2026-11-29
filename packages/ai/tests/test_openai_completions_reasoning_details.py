@@ -11,6 +11,7 @@ import pytest
 
 from pidrei_ai.api.openai_completions import OpenAICompletionsOptions, stream as stream_completions
 from pidrei_ai.types import AssistantMessage, Context, Model, ModelCost, TextContent, ThinkingContent, Tool
+from pidrei_ai.utils.schema.checks import json_stringify
 from tests.test_openai_completions import FakeResponse, chunk_body
 
 
@@ -115,7 +116,7 @@ async def test_preserves_reasoning_details_in_the_thinking_signature():
     assistant_message = await run_stream(client)
 
     thinking = thinking_block(assistant_message)
-    assert (thinking.thinking, thinking.thinking_signature) == ("", json.dumps([REASONING_DETAIL]))
+    assert (thinking.thinking, thinking.thinking_signature) == ("", json_stringify([REASONING_DETAIL]))
     tool_call = next(block for block in assistant_message.content if block.type == "toolCall")
     assert (tool_call.id, tool_call.name, tool_call.arguments) == ("call_1", "read", {"path": "README.md"})
     assert tool_call.thought_signature is None
@@ -167,7 +168,7 @@ async def test_preserves_signed_text_and_summary_reasoning_details_in_their_orig
     expected = [SIGNED_REASONING_TEXT_DETAIL, REASONING_DETAIL, REASONING_SUMMARY_DETAIL]
     thinking = thinking_block(assistant_message)
     assert thinking.thinking == SIGNED_REASONING_TEXT_DETAIL["text"]
-    assert thinking.thinking_signature == json.dumps(expected)
+    assert thinking.thinking_signature == json_stringify(expected)
 
     await run_stream(client, [assistant_message])
 
@@ -235,7 +236,7 @@ async def test_merges_consecutive_text_and_summary_reasoning_details_deltas_befo
 
     assistant_message = await run_stream(client)
     thinking = thinking_block(assistant_message)
-    assert (thinking.thinking, thinking.thinking_signature) == ("", json.dumps(expected))
+    assert (thinking.thinking, thinking.thinking_signature) == ("", json_stringify(expected))
 
     await run_stream(client, [assistant_message])
 

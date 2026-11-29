@@ -29,6 +29,17 @@ from pidrei_ai.api.constrained_sampling import (
     resolve_json_schema_strict_sampling,
 )
 from pidrei_ai.api.github_copilot_headers import build_copilot_dynamic_headers, has_copilot_vision_input
+from pidrei_ai.api.openai_completions_reasoning import (
+    OPENAI_COMPLETIONS_REASONING_FIELDS,
+    CompletionsThinkingSignature,
+    OpenAICompletionsReasoningField,
+    OpenAIReasoningDetail,
+    append_openai_reasoning_detail,
+    decode_legacy_tool_call_reasoning_detail,
+    decode_thinking_signature,
+    encode_thinking_signature,
+    is_openai_reasoning_detail,
+)
 from pidrei_ai.api.openai_prompt_cache import clamp_openai_prompt_cache_key
 from pidrei_ai.api.simple_options import (
     build_base_options,
@@ -64,10 +75,12 @@ from pidrei_ai.types import (
     TextEndEvent,
     TextStartEvent,
     ThinkingBudgets,
+    ThinkingContent,
     ThinkingDeltaEvent,
     ThinkingEndEvent,
     ThinkingStartEvent,
     Tool,
+    ToolCall,
     ToolCallDeltaEvent,
     ToolCallEndEvent,
     ToolCallStartEvent,
@@ -292,14 +305,12 @@ def detect_compat(model: Model) -> _ResolvedCompat:
     is_openai = provider == "openai" or "api.openai.com" in base_url
     cache_control_format = "anthropic" if provider == "openrouter" and model.id.startswith("anthropic/") else None
 
-    if is_deepseek:
+    if is_deepseek or is_ant_ling:
         thinking_format = "deepseek"
     elif is_zai:
         thinking_format = "zai"
     elif is_together:
         thinking_format = "together"
-    elif is_ant_ling:
-        thinking_format = "ant-ling"
     elif is_openrouter:
         thinking_format = "openrouter"
     else:
@@ -380,7 +391,11 @@ def get_compat(model: Model) -> _ResolvedCompat:
             compat.requires_reasoning_content_on_assistant_messages,
             detected.requires_reasoning_content_on_assistant_messages,
         ),
-        thinking_format=pick(compat.thinking_format, detected.thinking_format),
+        thinking_format=(
+            "deepseek"
+            if compat.thinking_format == "ant-ling"
+            else pick(compat.thinking_format, detected.thinking_format)
+        ),
         # pi quirk: explicit-compat models fall back to {} here, not to `detected`.
         open_router_routing=dict(compat.open_router_routing) if compat.open_router_routing is not None else {},
         vercel_gateway_routing=(
@@ -449,102 +464,6 @@ def _has_tool_history(messages: list[Message]) -> bool:
         if msg.role == "assistant" and any(block.type == "toolCall" for block in msg.content):
             return True
     return False
-
-
-# Assistant-message fields an OpenAI-compatible server accepts reasoning text in.
-OPENAI_COMPLETIONS_REASONING_FIELDS = ("reasoning", "reasoning_content", "reasoning_text")
-
-
-def _has_valid_common_reasoning_detail_fields(detail: dict) -> bool:
-    return (
-        (detail.get("id") is None or isinstance(detail["id"], str))
-        and ("format" not in detail or isinstance(detail["format"], str))
-        and ("index" not in detail or isinstance(detail["index"], (int, float)))
-    )
-
-
-def _is_openai_reasoning_detail(detail: Any) -> bool:
-    """pi's `OpenAIReasoningDetail` union: a summary, an encrypted payload, or reasoning text."""
-    if not isinstance(detail, dict) or not _has_valid_common_reasoning_detail_fields(detail):
-        return False
-    match detail.get("type"):
-        case "reasoning.summary":
-            return isinstance(detail.get("summary"), str)
-        case "reasoning.encrypted":
-            return isinstance(detail.get("data"), str)
-        case "reasoning.text":
-            return isinstance(detail.get("text"), str) and (
-                detail.get("signature") is None or isinstance(detail["signature"], str)
-            )
-        case _:
-            return False
-
-
-def _parse_openai_reasoning_details(signature: str | None) -> list[Any] | None:
-    """Decode a thinking signature that carries a whole `reasoning_details` sequence."""
-    if not signature:
-        return None
-    try:
-        parsed = json.loads(signature)
-    except ValueError:
-        return None
-    if isinstance(parsed, list) and parsed and all(_is_openai_reasoning_detail(detail) for detail in parsed):
-        return parsed
-    return None
-
-
-def _parse_legacy_encrypted_reasoning_detail(signature: str | None) -> dict[str, Any] | None:
-    """Decode a single encrypted detail left on a tool call by sessions from before
-    the whole sequence moved into the thinking signature."""
-    if not signature:
-        return None
-    try:
-        parsed = json.loads(signature)
-    except ValueError:
-        return None
-    if (
-        _is_openai_reasoning_detail(parsed)
-        and parsed.get("type") == "reasoning.encrypted"
-        and isinstance(parsed.get("id"), str)
-        and len(parsed["id"]) > 0
-        and len(parsed["data"]) > 0
-    ):
-        return parsed
-    return None
-
-
-def _fill_missing_common_reasoning_detail_fields(target: dict, source: dict) -> None:
-    # pi: `target.id ??= source.id; target.format ||= source.format; target.index ??= source.index`
-    # (an absent JS property is dropped by JSON.stringify, so only real values are copied).
-    if target.get("id") is None and source.get("id") is not None:
-        target["id"] = source["id"]
-    if not target.get("format") and source.get("format") is not None:
-        target["format"] = source["format"]
-    if target.get("index") is None and source.get("index") is not None:
-        target["index"] = source["index"]
-
-
-def _append_openai_reasoning_detail(details: list, detail: dict) -> None:
-    last_detail = details[-1] if details else None
-    if (
-        detail.get("type") == "reasoning.text"
-        and last_detail is not None
-        and last_detail.get("type") == "reasoning.text"
-    ):
-        last_detail["text"] += detail["text"]
-        if not last_detail.get("signature") and detail.get("signature") is not None:
-            last_detail["signature"] = detail["signature"]
-        _fill_missing_common_reasoning_detail_fields(last_detail, detail)
-        return
-    if (
-        detail.get("type") == "reasoning.summary"
-        and last_detail is not None
-        and last_detail.get("type") == "reasoning.summary"
-    ):
-        last_detail["summary"] += detail["summary"]
-        _fill_missing_common_reasoning_detail_fields(last_detail, detail)
-        return
-    details.append({**detail})
 
 
 def _resolve_cache_retention(cache_retention: CacheRetention | None, env: ProviderEnv | None) -> CacheRetention:
@@ -926,22 +845,7 @@ def convert_messages(
 
             thinking_blocks = [block for block in msg.content if block.type == "thinking"]
             tool_calls = [block for block in msg.content if block.type == "toolCall"]
-            signed_reasoning_details = next(
-                (
-                    details
-                    for details in (
-                        _parse_openai_reasoning_details(block.thinking_signature) for block in thinking_blocks
-                    )
-                    if details is not None
-                ),
-                None,
-            )
-            legacy_reasoning_details = [
-                detail
-                for detail in (_parse_legacy_encrypted_reasoning_detail(tc.thought_signature) for tc in tool_calls)
-                if detail is not None
-            ]
-            preserved_reasoning_details = signed_reasoning_details or legacy_reasoning_details or None
+            reasoning_replay = _resolve_reasoning_replay(thinking_blocks, tool_calls)
 
             non_empty_thinking = [block for block in thinking_blocks if block.thinking.strip()]
             if non_empty_thinking:
@@ -956,12 +860,13 @@ def convert_messages(
                         assistant_msg["content"] = assistant_text
 
                     # reasoning_details is the structured alternative to a raw reasoning field.
-                    if not preserved_reasoning_details:
-                        signature = non_empty_thinking[0].thinking_signature
-                        if model.provider == "opencode-go" and signature == "reasoning":
-                            signature = "reasoning_content"
-                        if signature in OPENAI_COMPLETIONS_REASONING_FIELDS:
-                            assistant_msg[signature] = "\n".join(block.thinking for block in non_empty_thinking)
+                    if reasoning_replay is None or reasoning_replay["kind"] != "details":
+                        # pi's `reasoningReplay?.field`: an opaque replay with no field has none.
+                        field = reasoning_replay.get("field") if reasoning_replay is not None else None
+                        if model.provider == "opencode-go" and field == "reasoning":
+                            field = "reasoning_content"
+                        if field:
+                            assistant_msg[field] = "\n".join(block.thinking for block in non_empty_thinking)
             elif assistant_text:
                 assistant_msg["content"] = assistant_text
 
@@ -992,8 +897,10 @@ def convert_messages(
                         )
                 assistant_msg["tool_calls"] = converted_calls
 
-            if preserved_reasoning_details:
-                assistant_msg["reasoning_details"] = preserved_reasoning_details
+            if reasoning_replay is not None and reasoning_replay["kind"] == "details":
+                assistant_msg["reasoning_details"] = reasoning_replay["details"]
+            elif reasoning_replay is not None and reasoning_replay["kind"] == "opaque":
+                assistant_msg["reasoning_opaque"] = reasoning_replay["opaque"]
 
             if (
                 compat.requires_reasoning_content_on_assistant_messages
@@ -1067,6 +974,38 @@ def convert_messages(
         i += 1
 
     return params
+
+
+def _resolve_reasoning_replay(
+    thinking_blocks: list[ThinkingContent], tool_calls: list[ToolCall]
+) -> CompletionsThinkingSignature | None:
+    """The reasoning replay data of one assistant message: the first `reasoning_details` (or, for older sessions,
+    the encrypted details on its tool calls), else the latest Copilot `reasoning_opaque`, else the reasoning field
+    of the first thinking block with text."""
+    signatures = [decode_thinking_signature(block.thinking_signature) for block in thinking_blocks]
+    details = next((signature for signature in signatures if signature and signature["kind"] == "details"), None)
+    if details:
+        return details
+    legacy_details = [
+        detail
+        for detail in (
+            decode_legacy_tool_call_reasoning_detail(tool_call.thought_signature) for tool_call in tool_calls
+        )
+        if detail is not None
+    ]
+    if legacy_details:
+        return {"kind": "details", "details": legacy_details}
+    opaque = next(
+        (signature for signature in reversed(signatures) if signature and signature["kind"] == "opaque"), None
+    )
+    if opaque:
+        return opaque
+    # pi indexes with `findIndex`, whose -1 reads `undefined`; no block with text means no field.
+    first_with_text = next(
+        (signature for block, signature in zip(thinking_blocks, signatures, strict=True) if block.thinking.strip()),
+        None,
+    )
+    return first_with_text if first_with_text and first_with_text["kind"] == "field" else None
 
 
 def build_params(
@@ -1187,10 +1126,6 @@ def build_params(
         elif _off_is_not_null(model):
             off_value = mapping.get("off")
             params["reasoning"] = {"effort": off_value if off_value is not None else "none"}
-    elif compat.thinking_format == "ant-ling" and model.reasoning and effort:
-        mapped = mapping.get(effort)
-        if isinstance(mapped, str):
-            params["reasoning"] = {"effort": mapped}
     elif compat.thinking_format == "together" and model.reasoning:
         params["reasoning"] = {"enabled": bool(effort)}
         if effort and compat.supports_reasoning_effort:
@@ -1287,16 +1222,33 @@ def stream(
     )
     out_stream.partial = output
 
-    # `reasoning_details` are replay metadata, not user-visible stream deltas.
+    # `reasoning_details` and `reasoning_opaque` are replay metadata, not user-visible stream deltas.
     # Keep them in memory during streaming and serialize once when the block is finalized.
-    streamed_reasoning_details: list[dict] | None = None
+    streamed_reasoning_details: list[OpenAIReasoningDetail] | None = None
+    streamed_reasoning_field: OpenAICompletionsReasoningField | None = None
+    # Copilot sends one opaque value per reasoning segment; like its VS Code client, the latest one is
+    # replayed with the concatenated reasoning text.
+    streamed_reasoning_opaque: str | None = None
 
-    def apply_streamed_reasoning_details(block: ThinkingContentBuilder) -> None:
+    # Without either, the block keeps the reasoning field name it was created with.
+    def apply_streamed_replay_data(block: ThinkingContentBuilder) -> None:
         if streamed_reasoning_details is not None:
-            block.thinking_signature = json.dumps(streamed_reasoning_details)
+            block.thinking_signature = encode_thinking_signature(
+                {"kind": "details", "details": streamed_reasoning_details}
+            )
+        elif streamed_reasoning_opaque is not None:
+            # pi passes `field: streamedReasoningField`, undefined when no text came; the key is left out then.
+            if streamed_reasoning_field is not None:
+                block.thinking_signature = encode_thinking_signature(
+                    {"kind": "opaque", "field": streamed_reasoning_field, "opaque": streamed_reasoning_opaque}
+                )
+            else:
+                block.thinking_signature = encode_thinking_signature(
+                    {"kind": "opaque", "opaque": streamed_reasoning_opaque}
+                )
 
     async def _run() -> None:
-        nonlocal streamed_reasoning_details
+        nonlocal streamed_reasoning_details, streamed_reasoning_field, streamed_reasoning_opaque
         try:
             compat = get_compat(model)
             grammar_tool_input_properties = create_grammar_tool_input_properties(
@@ -1370,7 +1322,7 @@ def stream(
                 if block.type == "text":
                     out_stream.push(TextEndEvent(content_index=index, content=block.text, partial=output))
                 elif block.type == "thinking":
-                    apply_streamed_reasoning_details(block)
+                    apply_streamed_replay_data(block)
                     out_stream.push(ThinkingEndEvent(content_index=index, content=block.thinking, partial=output))
                 elif block.type == "toolCall":
                     entry = tool_scratch(block)
@@ -1500,8 +1452,8 @@ def stream(
                     # Reasoning may arrive in reasoning_content (llama.cpp),
                     # reasoning, or reasoning_text; use the first non-empty
                     # field to avoid duplication.
-                    found_reasoning_field = None
-                    for field_name in ("reasoning_content", "reasoning", "reasoning_text"):
+                    found_reasoning_field: OpenAICompletionsReasoningField | None = None
+                    for field_name in OPENAI_COMPLETIONS_REASONING_FIELDS:
                         value = delta.get(field_name)
                         if isinstance(value, str) and value:
                             found_reasoning_field = field_name
@@ -1514,6 +1466,7 @@ def stream(
                             if model.provider == "opencode-go" and found_reasoning_field == "reasoning"
                             else found_reasoning_field
                         )
+                        streamed_reasoning_field = thinking_signature
                         block = ensure_thinking_block(thinking_signature)
                         block.thinking += reasoning_delta
                         out_stream.push(
@@ -1522,18 +1475,20 @@ def stream(
                             )
                         )
 
+                    reasoning_opaque = delta.get("reasoning_opaque")
+                    if isinstance(reasoning_opaque, str) and reasoning_opaque:
+                        ensure_thinking_block("")
+                        streamed_reasoning_opaque = reasoning_opaque
+
                     reasoning_details = delta.get("reasoning_details")
                     if isinstance(reasoning_details, list):
                         for detail in reasoning_details:
-                            if not _is_openai_reasoning_detail(detail):
+                            if not is_openai_reasoning_detail(detail):
                                 continue
                             ensure_thinking_block("")
                             if streamed_reasoning_details is None:
                                 streamed_reasoning_details = []
-                            # Keep provider replay data in the existing signature slot. OpenRouter streams
-                            # reasoning_details as deltas: consecutive text/summary deltas are merged into
-                            # logical entries, while encrypted entries remain opaque and discrete.
-                            _append_openai_reasoning_detail(streamed_reasoning_details, detail)
+                            append_openai_reasoning_detail(streamed_reasoning_details, detail)
 
                     content = delta.get("content")
                     if content is not None and len(content) > 0:
@@ -1595,7 +1550,7 @@ def stream(
         except Exception as error:
             for block in output.content:
                 if block.type == "thinking":
-                    apply_streamed_reasoning_details(block)
+                    apply_streamed_replay_data(block)
             output.stop_reason = "aborted" if opts.cancel is not None and opts.cancel.cancelled else "error"
             output.error_message = format_provider_error(normalize_provider_error(error))
             # OpenRouter attaches extra info in error.metadata.raw; append it

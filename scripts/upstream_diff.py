@@ -884,6 +884,24 @@ DROPPED_PREFIXES += (
     ("packages/coding-agent/src/modes/interactive/components/first-time-setup.ts", _FIRST_TIME_SETUP_REASON),
     ("packages/coding-agent/test/first-time-setup", _FIRST_TIME_SETUP_REASON),
 )
+# 1.7.0 additions (1.7.0 delta port).
+_PI_IMAGE_REASON = (
+    "pi-image adapter not ported: its only consumer is the unported radius provider "
+    "(1.7.0 delta port; types.py keeps the api literal only)"
+)
+DROPPED_PREFIXES += (
+    # `39bfcfca`; the prefix also covers the `.lazy.ts` shim. The same commit
+    # moves `postClassifierRequest`'s body into `json-request.ts`, which is
+    # ported (`api/json_request.py`) without `parsePiUsage`: only this adapter
+    # and pi-decision call it.
+    ("packages/ai/src/api/pi-image", _PI_IMAGE_REASON),
+    ("packages/ai/test/pi-image.test.ts", _PI_IMAGE_REASON),
+    # `d3f8d754`: the interactive-mode.ts hunk is a win32 branch (per-hunk skip)
+    (
+        "packages/coding-agent/test/suite/regressions/12133-sigbreak-shutdown.test.ts",
+        "Windows Ctrl+Break (SIGBREAK) shutdown, not ported (POSIX-only; 1.7.0 delta port)",
+    ),
+)
 #: The radius provider (pi's own gateway) is the documented provider drop;
 #: its files carry "radius" in the basename wherever they sit.
 DROPPED_BASENAME_RE = re.compile(r"radius")
@@ -2163,6 +2181,10 @@ NOISE_BASENAMES = {
     # pi's Nix flake (1.0.2): packaging of pi itself
     "flake.nix",
     "flake.lock",
+    # pi's MIT notice. Nothing to port, but a change to its copyright line is
+    # mirrored by hand in pidrei's LICENSE and the packages' copies at
+    # close-out (1.7.0: the holder became Earendil Inc.)
+    "LICENSE",
 }
 NOISE_PREFIXES = (
     ".github/",

@@ -545,7 +545,7 @@ class TestDefaultModelSelection:
         assert DEFAULT_MODEL_PER_PROVIDER["minimax"] == "MiniMax-M3"
         assert DEFAULT_MODEL_PER_PROVIDER["minimax-cn"] == "MiniMax-M3"
         assert DEFAULT_MODEL_PER_PROVIDER["cerebras"] == "gpt-oss-120b"
-        assert DEFAULT_MODEL_PER_PROVIDER["ant-ling"] == "Ring-2.6-1T"
+        assert DEFAULT_MODEL_PER_PROVIDER["ant-ling"] == "Ling-3.1-flash"
 
     def test_builtin_chat_providers_have_defaults_in_their_generated_catalogs(self):
         for provider in get_builtin_providers():

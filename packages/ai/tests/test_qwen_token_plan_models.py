@@ -54,7 +54,6 @@ INDIVIDUAL_TEXT_MODELS = [
     "qwen3.7-plus",
     "qwen3.8-flash",
     "qwen3.8-max",
-    # pi: "qwen4-max-preview"; models.dev renamed it (see the generator's allowlist).
     "qwen4-max",
 ]
 

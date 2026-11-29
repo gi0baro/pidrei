@@ -13,9 +13,15 @@ from catalog.define import (
     merge_thinking,
     models_dev_models,
 )
-from catalog.families.anthropic import CLAUDE_55_THINKING_LEVELS, supports_claude_mid_convo_system_messages
+from catalog.families.anthropic import (
+    CLAUDE_55_THINKING_LEVELS,
+    enable_claude_mid_convo_effort,
+    supports_claude_mid_convo_changes,
+    supports_claude_mid_convo_effort,
+)
 from catalog.families.openai import (
     OPENAI_DECISIONS_COST,
+    OPENAI_MID_CONVO_EFFORT_MODEL_IDS,
     enable_openai_grammar_tools,
     enable_openai_mid_convo_system_messages,
     openai_standard_cost,
@@ -52,6 +58,18 @@ _EAGER_TOOL_INPUT_STREAMING_UNSUPPORTED_MODEL_IDS = frozenset(
         "claude-haiku-4.5",
         "claude-sonnet-4",
         "claude-sonnet-4.5",
+    }
+)
+
+# Copilot-served Responses models outside OpenAI's verified list that follow a developer message sent
+# mid-conversation and keep the prompt cache with it; folded into the leading prompt, the flash models
+# and gpt-5.3-codex ignored it (#12316, checked 2026-11-25).
+_MID_CONVO_SYSTEM_MESSAGE_MODEL_IDS = frozenset(
+    {
+        "gpt-5.3-codex",
+        "mai-code-1.1-flash",
+        "mai-code-2",
+        "mai-code-2-flash",
     }
 )
 
@@ -169,10 +187,16 @@ def _finalize(model: ChatModel, _ctx: ProviderContext) -> None:
     if override is not None:
         merge_thinking(model, override)
     if model["api"] == "anthropic-messages":
-        # Copilot forwards mid-conversation system messages but rejects
-        # `tool_addition`/`tool_removal` blocks, so tool changes stay top-level.
-        if supports_claude_mid_convo_system_messages(model["id"]):
-            merge_compat(model, {"supportsMidConvoSystemMessages": True})
+        # Copilot forwards per-message `output_config` effort, mid-conversation system messages, and
+        # `tool_addition`/`tool_removal` blocks with their betas (#12316, checked 2026-11-23 on
+        # Opus, Sonnet, and Haiku 5.5).
+        if supports_claude_mid_convo_effort(model["id"]):
+            enable_claude_mid_convo_effort(model)
+        if supports_claude_mid_convo_changes(model["id"]):
+            merge_compat(model, {"supportsMidConvoSystemMessages": True, "supportsMidConvoToolChanges": True})
+        # Copilot keeps Anthropic's cache lifetimes: a default entry was hit after 270 s and missed
+        # after 330 s, a `ttl: "1h"` entry was hit after 420 s (#12316, checked 2026-11-23).
+        model["promptCache"] = {"short": 300, "long": 3600}
         if model["id"] in _EAGER_TOOL_INPUT_STREAMING_UNSUPPORTED_MODEL_IDS:
             merge_compat(model, {"supportsEagerToolInputStreaming": False})
     # Copilot forwards Kimi K3's system text but silently drops its tool-bearing message.
@@ -181,7 +205,13 @@ def _finalize(model: ChatModel, _ctx: ProviderContext) -> None:
     # Copilot passes mid-conversation developer messages and `additional_tools`
     # through to OpenAI unchanged; tool search is not verified through it.
     enable_openai_mid_convo_system_messages(model, proxy=True)
+    if model["api"] == "openai-responses" and model["id"] in _MID_CONVO_SYSTEM_MESSAGE_MODEL_IDS:
+        merge_compat(model, {"supportsMidConvoSystemMessages": True})
     enable_openai_grammar_tools(model)
+    # Copilot applies `configuration_update` effort items and keeps the prompt cache across
+    # effort changes, which a changed `reasoning.effort` drops (#12316, checked 2026-11-23).
+    if model["api"] == "openai-responses" and model["id"] in OPENAI_MID_CONVO_EFFORT_MODEL_IDS:
+        merge_compat(model, {"supportsMidConvoEffort": True})
 
 
 PROVIDER = ProviderDefinition(

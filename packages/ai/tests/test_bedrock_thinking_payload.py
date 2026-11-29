@@ -14,6 +14,7 @@ import pytest
 from pidrei_ai.api import bedrock_converse_stream as bedrock
 from pidrei_ai.api.bedrock_converse_stream import BedrockOptions, stream as stream_bedrock
 from pidrei_ai.providers.all import get_builtin_model
+from pidrei_ai.registry import get_supported_thinking_levels
 from pidrei_ai.types import Context, TranscriptContext, UserMessage
 from pidrei_ai.utils.transcript import normalize_context
 
@@ -337,3 +338,71 @@ async def test_sends_no_reasoning_fields_when_reasoning_is_off():
 
     assert captured
     assert captured[0]["additionalModelRequestFields"] is None
+
+
+# --- flat reasoning_effort ------------------------------------------------------
+
+
+async def capture_off_payload(model) -> dict[str, Any]:
+    captured: list[dict] = []
+
+    async def on_payload(payload, _model):
+        captured.append(payload)
+        raise PayloadCaptured
+
+    with _stubbed_client():
+        stream = stream_bedrock(model, make_context(), BedrockOptions(on_payload=on_payload))
+        async for event in stream:
+            if event.type == "error":
+                break
+
+    assert captured, "Expected Bedrock payload to be captured before request abort"
+    return captured[0]
+
+
+# Regression for pi #12462: levels came from the generic default and no effort was sent.
+@pytest.mark.parametrize(
+    ("model_id", "levels"),
+    [
+        ("global.moonshotai.kimi-k3.1", ["off", "low", "medium", "high", "xhigh", "max"]),
+        ("us.moonshotai.kimi-k3.1", ["off", "low", "medium", "high", "xhigh", "max"]),
+        # GLM 5.3 always reasons and rejects none.
+        ("global.zai.glm-5.3", ["low", "medium", "high", "xhigh", "max"]),
+    ],
+)
+def test_offers_the_models_dev_effort_levels_for(model_id, levels):
+    assert get_supported_thinking_levels(get_builtin_model("amazon-bedrock", model_id)) == levels
+
+
+@pytest.mark.tonio
+@pytest.mark.parametrize("reasoning", ["low", "medium", "high", "xhigh", "max"])
+async def test_sends_reasoning_as_flat_reasoning_effort(reasoning):
+    for model_id in ("global.moonshotai.kimi-k3.1", "global.zai.glm-5.3"):
+        payload = await capture_payload(
+            get_builtin_model("amazon-bedrock", model_id), BedrockOptions(reasoning=reasoning)
+        )
+
+        assert payload["additionalModelRequestFields"] == {"reasoning_effort": reasoning}, model_id
+
+
+@pytest.mark.tonio
+async def test_sends_reasoning_effort_none_when_reasoning_is_off_and_the_model_maps_off():
+    payload = await capture_off_payload(get_builtin_model("amazon-bedrock", "us.moonshotai.kimi-k3.1"))
+
+    assert payload["additionalModelRequestFields"] == {"reasoning_effort": "none"}
+
+
+@pytest.mark.tonio
+async def test_sends_no_reasoning_effort_when_reasoning_is_off_and_the_model_hides_off():
+    payload = await capture_off_payload(get_builtin_model("amazon-bedrock", "us.zai.glm-5.3"))
+
+    assert payload["additionalModelRequestFields"] is None
+
+
+@pytest.mark.tonio
+async def test_sends_no_reasoning_effort_when_the_model_lists_no_effort_values():
+    model = replace(get_builtin_model("amazon-bedrock", "global.moonshotai.kimi-k3.1"), thinking_level_map=None)
+
+    payload = await capture_payload(model, BedrockOptions(reasoning="medium"))
+
+    assert payload["additionalModelRequestFields"] is None

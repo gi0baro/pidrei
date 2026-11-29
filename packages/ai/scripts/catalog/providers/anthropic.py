@@ -15,8 +15,8 @@ from catalog.define import (
 from catalog.families.anthropic import (
     CLAUDE_55_THINKING_LEVELS,
     enable_claude_mid_convo_effort,
+    supports_claude_mid_convo_changes,
     supports_claude_mid_convo_effort,
-    supports_claude_mid_convo_system_messages,
 )
 from catalog.sources.models_dev import ModelsDevModel
 
@@ -71,12 +71,12 @@ def _finalize(model: ChatModel, _ctx: ProviderContext) -> None:
         return
     if supports_claude_mid_convo_effort(model["id"]):
         enable_claude_mid_convo_effort(model)
-    if supports_claude_mid_convo_system_messages(model["id"]):
+    if supports_claude_mid_convo_changes(model["id"]):
         merge_compat(model, {"supportsMidConvoSystemMessages": True, "supportsMidConvoToolChanges": True})
     merge_compat(model, {"supportsStrictTools": True})
     # Ephemeral entries have a hard five-minute lifetime; `ttl: "1h"` extends
-    # it to one hour. Only direct Anthropic is annotated so cache warming does
-    # not assume equivalent behavior through proxies.
+    # it to one hour. Proxies are annotated only after their lifetimes were
+    # checked (github-copilot), so cache warming does not assume them.
     # https://docs.anthropic.com/en/docs/build-with-claude/prompt-caching
     model["promptCache"] = {"short": 300, "long": 3600}
     with_input_limits(

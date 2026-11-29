@@ -130,6 +130,15 @@ def test_stores_native_constrained_sampling_capabilities_in_model_metadata():
         assert model.compat is not None and model.compat.supports_strict_tools is True, model.id
 
 
+# #12316
+def test_sends_effort_changes_in_the_conversation_and_warms_the_cache_on_github_copilot():
+    opus = get_builtin_model("github-copilot", "claude-opus-5.5")
+    assert _compat_flag("github-copilot", "claude-opus-5.5", "supports_mid_convo_effort") is True
+    assert opus.prompt_cache == {"short": 300, "long": 3600}
+    assert _compat_flag("github-copilot", "gpt-6-sol", "supports_mid_convo_effort") is True
+    assert _compat_flag("github-copilot", "gpt-5.6-sol", "supports_mid_convo_effort") is None
+
+
 DEFAULT_IMAGE_RESIZE = ModelImageResizeOptions(
     max_width=2000, max_height=2000, max_bytes=int(4.5 * 1024 * 1024), jpeg_quality=80
 )
@@ -221,6 +230,9 @@ def test_enables_mid_conversation_system_messages_only_for_verified_models():
         ("github-copilot", "claude-opus-5.5"),
         ("github-copilot", "claude-opus-4.8"),
         ("github-copilot", "kimi-k3"),
+        # #12316
+        ("github-copilot", "gpt-5.3-codex"),
+        ("github-copilot", "mai-code-2-flash"),
         ("deepseek", "deepseek-v4-pro"),
         ("openrouter", "openai/gpt-5.6-terra"),
     ]
@@ -233,6 +245,7 @@ def test_enables_mid_conversation_system_messages_only_for_verified_models():
         ("opencode", "gpt-5.2"),
         ("opencode", "claude-sonnet-4-5"),
         ("github-copilot", "claude-sonnet-4.6"),
+        ("github-copilot", "grok-4.7"),
         ("deepseek", "deepseek-flash"),
         ("openrouter", "anthropic/claude-opus-5"),
         ("openrouter", "moonshotai/kimi-k3"),
@@ -249,10 +262,10 @@ def test_routes_proxied_tool_changes_through_verified_transports_only():
         # Proxies pass `additional_tools` through to OpenAI but are not verified for tool search.
         assert _compat_flag(provider, model_id, "supports_additional_tools") is True, f"{provider}/{model_id}"
         assert _compat_flag(provider, model_id, "supports_tool_search") is None, f"{provider}/{model_id}"
-    # Proxied Anthropic endpoints reject `tool_addition`/`tool_removal` blocks.
-    for provider, model_id in (("opencode", "claude-opus-5"), ("github-copilot", "claude-opus-5.5")):
-        assert _compat_flag(provider, model_id, "supports_mid_convo_tool_changes") is None, f"{provider}/{model_id}"
-    assert _compat_flag("anthropic", "claude-opus-5", "supports_mid_convo_tool_changes") is True
+    # OpenCode rejects `tool_addition`/`tool_removal` blocks; Copilot passes them through (#12316).
+    assert _compat_flag("opencode", "claude-opus-5", "supports_mid_convo_tool_changes") is None
+    for provider, model_id in (("anthropic", "claude-opus-5"), ("github-copilot", "claude-opus-5.5")):
+        assert _compat_flag(provider, model_id, "supports_mid_convo_tool_changes") is True, f"{provider}/{model_id}"
     # Kimi-style tool-bearing system messages survive Moonshot and OpenCode but not Copilot.
     for provider in ("moonshotai", "moonshotai-cn", "opencode", "opencode-go"):
         assert _compat_flag(provider, "kimi-k3", "supports_mid_convo_tool_additions") is True, provider

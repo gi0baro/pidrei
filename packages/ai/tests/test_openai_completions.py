@@ -21,6 +21,7 @@ from pidrei_ai.api.openai_completions import (
     stream_simple as stream_simple_completions,
 )
 from pidrei_ai.providers.all import get_builtin_model
+from pidrei_ai.registry import get_supported_thinking_levels
 from pidrei_ai.types import (
     AssistantMessage,
     Context,
@@ -708,6 +709,80 @@ async def test_uses_system_messages_for_reasoning_model_instructions_on_other_op
         assert model.api == "openai-completions", model.id
         assert model.reasoning is True, model.id
         assert await first_instruction_role(model) == "system", model.id
+
+
+# pi: openai-completions-tool-choice.test.ts (1.7.0, 9627ebab + 1e7bc721)
+@pytest.mark.tonio
+async def test_uses_ant_ling_compatibility_metadata():
+    model = get_builtin_model("ant-ling", "Ling-3.1-flash")
+    assert model is not None
+
+    # pi's `toMatchObject`: a subset check.
+    assert model.compat is not None
+    assert model.compat.supports_store is False
+    assert model.compat.supports_reasoning_effort is False
+    assert model.compat.max_tokens_field == "max_tokens"
+    assert model.compat.thinking_format == "deepseek"
+    assert model.compat.supports_strict_mode is True
+    assert model.compat.supports_long_cache_retention is False
+
+    captured: dict = {}
+
+    async def on_payload(payload, _model):
+        captured["payload"] = payload
+        raise RuntimeError("payload captured")
+
+    context = normalize_context(
+        Context(system_prompt="Follow instructions.", messages=[UserMessage(content="Hi", timestamp=1)])
+    )
+    await stream_simple_completions(
+        model,
+        context,
+        SimpleStreamOptions(
+            api_key="test",
+            max_tokens=123,
+            reasoning="high",
+            cache_retention="long",
+            session_id="ant-ling-session",
+            on_payload=on_payload,
+        ),
+    ).result()
+
+    params = captured["payload"]
+    assert params["max_tokens"] == 123
+    assert "max_completion_tokens" not in params
+    assert params["messages"][0]["role"] == "system"
+    assert params["thinking"] == {"type": "enabled"}
+    assert "reasoning_effort" not in params
+    assert "store" not in params
+    assert "prompt_cache_key" not in params
+    assert "prompt_cache_retention" not in params
+
+
+@pytest.mark.tonio
+async def test_sends_identical_requests_for_the_deprecated_ant_ling_format_and_deepseek():
+    model = get_builtin_model("ant-ling", "Ling-3.1-flash")
+    assert model is not None
+    legacy = replace(model, compat=replace(model.compat, thinking_format="ant-ling"))
+    for reasoning in (None, "high"):
+        assert await capture_simple_params(legacy, reasoning) == await capture_simple_params(model, reasoning)
+
+
+# Ant Ling thinks by default; only thinking.type "disabled" turns it off.
+@pytest.mark.tonio
+async def test_toggles_ant_ling_thinking_on_or_off_for_every_thinking_level():
+    model = get_builtin_model("ant-ling", "Ling-3.1-flash")
+    assert model is not None
+    assert get_supported_thinking_levels(model) == ["off", "high"]
+
+    for reasoning in ("minimal", "low", "medium", "high", "xhigh"):
+        params = await capture_simple_params(model, reasoning)
+        assert params["thinking"] == {"type": "enabled"}
+        assert "reasoning_effort" not in params
+
+    off = await capture_simple_params(model, None)
+    assert off["thinking"] == {"type": "disabled"}
+    assert "reasoning_effort" not in off
 
 
 def test_requires_assistant_after_tool_result_bridges_user_messages():

@@ -626,6 +626,9 @@ class BedrockCompat:
     """Compatibility settings for Amazon Bedrock models."""
 
     supports_strict_mode: bool | None = None  # default False
+    # Whether the model accepts reasoning blocks from earlier assistant messages. When False,
+    # earlier reasoning is not sent back. Default True.
+    supports_reasoning_replay: bool | None = None
 
 
 @dataclass(slots=True)

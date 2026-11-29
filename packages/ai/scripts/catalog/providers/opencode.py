@@ -14,8 +14,8 @@ from catalog.define import (
 )
 from catalog.families.anthropic import (
     enable_claude_mid_convo_effort,
+    supports_claude_mid_convo_changes,
     supports_claude_mid_convo_effort,
-    supports_claude_mid_convo_system_messages,
 )
 from catalog.families.google import google_thinking_levels
 from catalog.families.kimi import is_kimi_k3_family_id
@@ -174,7 +174,7 @@ def finalize_opencode_model(model: ChatModel, _ctx: ProviderContext) -> None:
     if model["api"] == "anthropic-messages":
         # OpenCode Zen forwards mid-conversation system messages but rejects
         # `tool_addition`/`tool_removal` blocks, so tool changes stay top-level.
-        if model["provider"] == "opencode" and supports_claude_mid_convo_system_messages(model["id"]):
+        if model["provider"] == "opencode" and supports_claude_mid_convo_changes(model["id"]):
             merge_compat(model, {"supportsMidConvoSystemMessages": True})
         # Zen and Go forward per-message effort and `thinking.block_binding`. Without
         # `drop_block`, Go rejects replayed thinking after the system prompt or tools change.
