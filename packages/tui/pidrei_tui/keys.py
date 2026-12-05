@@ -1348,6 +1348,10 @@ def parse_key(data: str) -> str | None:
 KITTY_PRINTABLE_ALLOWED_MODIFIERS = MODIFIERS["shift"] | LOCK_MASK
 
 
+def _is_control_codepoint(codepoint: int) -> bool:
+    return codepoint < 32 or codepoint == 0x7F or 0x80 <= codepoint <= 0x9F
+
+
 def decode_kitty_printable(data: str) -> str | None:
     """Decode a Kitty CSI-u sequence into a printable character, if applicable.
 
@@ -1384,8 +1388,8 @@ def decode_kitty_printable(data: str) -> str | None:
     if modifier & MODIFIERS["shift"] and shifted_key is not None:
         effective_codepoint = shifted_key
     effective_codepoint = _normalize_kitty_functional_codepoint(effective_codepoint)
-    # Drop control characters or invalid codepoints.
-    if effective_codepoint < 32:
+    # Drop control characters (C0, DEL, C1) or invalid codepoints.
+    if _is_control_codepoint(effective_codepoint):
         return None
     # Drop unmapped Kitty functional keys (F13-F35, media keys, ...).
     if _KITTY_FUNCTIONAL_PUA_START <= effective_codepoint <= _KITTY_FUNCTIONAL_PUA_END:
@@ -1404,7 +1408,7 @@ def _decode_modify_other_keys_printable(data: str) -> str | None:
     modifier = parsed["modifier"] & ~LOCK_MASK
     if (modifier & ~MODIFIERS["shift"]) != 0:
         return None
-    if parsed["codepoint"] < 32:
+    if _is_control_codepoint(parsed["codepoint"]):
         return None
 
     try:

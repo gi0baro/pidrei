@@ -8,7 +8,7 @@ indices (pi uses UTF-16 units); grapheme-aware stepping goes through the
 import grapheme as grapheme_lib
 
 from ..keybindings import get_keybindings
-from ..keys import decode_kitty_printable
+from ..keys import decode_printable_key
 from ..kill_ring import KillRing
 from ..tui import CURSOR_MARKER, TuiMouseEvent, TuiMouseEventResult, render_fake_cursor
 from ..undo_stack import UndoStack
@@ -51,8 +51,15 @@ class Input:
         return self._value
 
     def set_value(self, value: str) -> None:
+        """Replace the value and put the cursor after it, as `Editor.set_text` does, so typing
+        continues a prefilled value. The change is one undo step, and typing, kills and yank-pop
+        after it do not continue edits from before it.
+        """
+        self._last_action = None
+        if value != self._value:
+            self._push_undo()
         self._value = value
-        self._cursor = min(self._cursor, len(value))
+        self._cursor = len(value)
 
     def handle_input(self, data: str) -> None:
         # Handle bracketed paste mode
@@ -177,13 +184,11 @@ class Input:
             self._move_word_forwards()
             return
 
-        # Kitty CSI-u printable character (e.g. \x1b[97u for 'a').
-        # Terminals with Kitty protocol flag 1 (disambiguate) send CSI-u for all keys,
-        # including plain printable characters. Decode before the control-char check
-        # since CSI-u sequences contain \x1b which would be rejected.
-        kitty_printable = decode_kitty_printable(data)
-        if kitty_printable is not None:
-            self._insert_character(kitty_printable)
+        # Kitty CSI-u and xterm modifyOtherKeys printable character (e.g. \x1b[97u or \x1b[27;2;69~).
+        # Decode before the control-char check since escape sequences contain \x1b which would be rejected.
+        printable = decode_printable_key(data)
+        if printable is not None:
+            self._insert_character(printable)
             return
 
         # Regular character input - accept printable characters including Unicode,

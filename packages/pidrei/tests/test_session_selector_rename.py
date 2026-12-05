@@ -126,12 +126,12 @@ class TestSessionSelectorRename:
         assert "Rename Session" in output
         assert "Resume Session" not in output
 
-        # Type and submit (the rename runs on a detached task)
+        # Typing continues the prefilled name (the rename runs on a detached coroutine)
         selector.handle_input("X")
         selector.handle_input("\r")
         await renamed.wait(5)
 
-        assert rename_calls == [(sessions[0].path, "XOld")]
+        assert rename_calls == [(sessions[0].path, "OldX")]
 
     @pytest.mark.tonio
     async def test_names_the_key_that_submits_the_rename(self):

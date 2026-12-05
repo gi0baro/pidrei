@@ -1,5 +1,6 @@
 """Mirror of pi coding-agent test/tree-selector.test.ts."""
 
+import re
 import time
 from datetime import UTC, datetime
 
@@ -669,3 +670,25 @@ class TestBranchNavigationAndFoldingWithCtrlArrowKeys:
 
         selector.handle_input(DOWN)  # user-3a → asst-3a (not user-3b)
         assert tree_list.get_selected_node().entry["id"] == "asst-3a"
+
+    # #12727
+    @pytest.mark.tonio
+    async def test_search_accepts_kitty_csi_u_and_xterm_modify_other_keys_printable_keys(self):
+        tree = build_tree([user_message("u1", None, "alpha"), user_message("u2", "u1", "Edge:Case")])
+        selector = _make_selector(tree, "u2")
+        tree_list = selector.get_tree_list()
+
+        selector.handle_input("\x1b[27;2;69~")  # modifyOtherKeys Shift+E -> E
+        selector.handle_input("\x1b[100u")  # Kitty CSI-u d -> d
+        selector.handle_input("\x1b[103u")  # Kitty CSI-u g -> g
+        selector.handle_input("\x1b[101u")  # Kitty CSI-u e -> e
+        selector.handle_input("\x1b[27;2;58~")  # modifyOtherKeys : -> :
+        selector.handle_input("\x1b[99:67;2u")  # Kitty CSI-u Shift+C -> C
+        selector.handle_input("\x1b[27;2;127~")  # modifyOtherKeys Shift+Backspace deletes C
+        selector.handle_input("\x1b[127;2u")  # Kitty CSI-u Shift+Backspace deletes :
+
+        assert tree_list.get_selected_node().entry["id"] == "u2"
+        rendered = "\n".join(strip_ansi(line) for line in selector.render(80))
+        assert re.search(r"Type to search: Edge(?!:)", rendered)
+        assert "Edge:Case" in rendered
+        assert "alpha" not in rendered

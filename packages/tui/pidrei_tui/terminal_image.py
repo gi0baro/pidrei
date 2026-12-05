@@ -102,9 +102,11 @@ def _detect_capabilities_from_environment(tmux_forwards_hyperlink) -> dict:
     if os.environ.get("TMUX") or term.startswith("tmux"):
         return {"images": None, "trueColor": has_true_color_hint, "hyperlinks": tmux_forwards_hyperlink()}
 
-    # screen does not forward OSC 8 hyperlinks, so keep them off there.
+    # screen does not forward OSC 8 hyperlinks, so keep them off there. It also drops 24-bit color
+    # unless its `truecolor` option is on, which an inherited COLORTERM cannot tell. PIDREI_TRUE_COLOR=1
+    # or the terminal.trueColor setting opts in.
     if term.startswith("screen"):
-        return {"images": None, "trueColor": has_true_color_hint, "hyperlinks": False}
+        return {"images": None, "trueColor": term.endswith("-direct"), "hyperlinks": False}
 
     # Herdr forwards OSC 8 hyperlinks and supports the Kitty graphics protocol. Check it before
     # outer-terminal detection because variables like KITTY_WINDOW_ID can leak into its panes.

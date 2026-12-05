@@ -23,6 +23,10 @@
 | `PIDREI_THREADS` | Runtime worker threads (default: CPU count clamped to 2–8) |
 | `PIDREI_BLOCKING_THREADS` | Blocking thread pool cap (default: 8 per worker) |
 
+GNU screen forwards truecolor only with `truecolor on` in `~/.screenrc`
+(screen 4.7 or later), so pidrei uses 256 colors when `TERM` starts with
+`screen`. If you enabled it, set `PIDREI_TRUE_COLOR=1`.
+
 Provider credentials and provider-specific configuration are listed in
 [providers.md](providers.md#api-keys); `pidrei --help` prints them all.
 

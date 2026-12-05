@@ -1,7 +1,9 @@
 """Mirror of pi tui test/autocomplete.test.ts."""
 
+import json
 import os
 import shutil
+import sys
 
 import pytest
 
@@ -224,6 +226,37 @@ async def test_matches_regex_metacharacters_in_queries_literally(fd_dirs):
         ("@pages/[", "@pages/[id].tsx"),
         ("@pages/(", "@pages/(group).ts"),
         ("@[id", "@pages/[id].tsx"),
+    ]:
+        result = await get_suggestions(provider, [line], 0, len(line))
+        assert [item["value"] for item in result["items"]] == [expected], line
+
+
+# #12719
+@requires_fd
+@pytest.mark.tonio
+async def test_matches_leading_hyphen_queries_literally_without_treating_them_as_fd_flags(fd_dirs):
+    _setup_folder(
+        fd_dirs["base"],
+        dirs=[".git"],
+        files={
+            ".gitignore": "ignored-u.txt\nignored--no-ignore.txt\n",
+            "ignored-u.txt": "ignored",
+            "ignored--no-ignore.txt": "ignored",
+            "user-test.ts": "x",
+            "src/-config.ts": "x",
+            "-top.ts": "x",
+            "flag-u.ts": "x",
+            "flag--no-ignore.ts": "x",
+        },
+    )
+
+    provider = CombinedAutocompleteProvider([], fd_dirs["base"], _require_fd_path())
+    for line, expected in [
+        ("@-test", "@user-test.ts"),
+        ("@src/-config", "@src/-config.ts"),
+        ("@-top", "@-top.ts"),
+        ("@-u", "@flag-u.ts"),
+        ("@--no-ignore", "@flag--no-ignore.ts"),
     ]:
         result = await get_suggestions(provider, [line], 0, len(line))
         assert [item["value"] for item in result["items"]] == [expected], line
@@ -525,6 +558,66 @@ async def test_applies_quoted_at_completion_without_duplicating_closing_quote(fd
 
     applied = provider.apply_completion([line], 0, cursor_col, item, result["prefix"])
     assert applied["lines"][0] == '@"my folder/test.txt" '
+
+
+# fd @ file invocation arguments
+
+
+@pytest.fixture
+def stub_fd(tmp_path):
+    """A stub `fd` that logs its argv as one JSON line per invocation and prints nothing."""
+    base_dir = tmp_path / "repo"
+    base_dir.mkdir()
+    argv_log_path = tmp_path / "argv.jsonl"
+    stub_fd_path = tmp_path / "fake-fd"
+    stub_fd_path.write_text(
+        f"#!{sys.executable}\n"
+        "import json, sys\n"
+        f"with open({str(argv_log_path)!r}, 'a') as handle:\n"
+        "    handle.write(json.dumps(sys.argv[1:]) + '\\n')\n"
+    )
+    stub_fd_path.chmod(0o755)
+
+    def read_invocations() -> list[list[str]]:
+        return [json.loads(line) for line in argv_log_path.read_text().strip().split("\n") if line]
+
+    return {
+        "base": str(base_dir),
+        "fd": str(stub_fd_path),
+        "log": argv_log_path,
+        "read_invocations": read_invocations,
+    }
+
+
+# #12719
+@pytest.mark.tonio
+async def test_passes_double_dash_before_the_fd_query_pattern_so_leading_hyphens_are_not_parsed_as_flags(stub_fd):
+    _setup_folder(stub_fd["base"], files={"src/-config.ts": "x"})
+
+    provider = CombinedAutocompleteProvider([], stub_fd["base"], stub_fd["fd"])
+    for line, expected_pattern in [
+        ("@-test", "-test"),
+        ("@src/-config", "-config"),
+        ("@-u", "-u"),
+        ("@--no-ignore", "--no-ignore"),
+    ]:
+        stub_fd["log"].write_text("")
+        await get_suggestions(provider, [line], 0, len(line))
+        invocations = stub_fd["read_invocations"]()
+        assert len(invocations) > 0, f"expected fd to be invoked for {line}"
+        for args in invocations:
+            assert args[-2:] == ["--", expected_pattern], f"{line}: {args}"
+
+
+@pytest.mark.tonio
+async def test_omits_double_dash_when_the_at_query_is_empty(stub_fd):
+    provider = CombinedAutocompleteProvider([], stub_fd["base"], stub_fd["fd"])
+    stub_fd["log"].write_text("")
+    await get_suggestions(provider, ["@"], 0, 1)
+    invocations = stub_fd["read_invocations"]()
+    assert len(invocations) > 0, "expected fd to be invoked for empty @ query"
+    for args in invocations:
+        assert "--" not in args, f"did not expect -- for empty query: {args}"
 
 
 # dot-slash path completion

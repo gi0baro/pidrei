@@ -546,6 +546,18 @@ def test_decodes_printable_xterm_modify_other_keys_sequences():
     assert decode_printable_key("\x1b[27;6;69~") is None
 
 
+# pi #12727
+def test_should_reject_del_shift_backspace_and_c1_control_codepoints():
+    assert decode_printable_key("\x1b[27;2;127~") is None
+    assert decode_printable_key("\x1b[127;2u") is None
+    assert decode_kitty_printable("\x1b[127;2u") is None
+    assert decode_kitty_printable("\x1b[127u") is None
+    assert decode_printable_key("\x1b[27;2;128~") is None
+    assert decode_printable_key("\x1b[159u") is None
+    assert decode_printable_key("\x1b[126u") == "~"
+    assert decode_printable_key("\x1b[160u") == "\xa0"
+
+
 # parseKey — Kitty protocol with alternate keys
 
 

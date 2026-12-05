@@ -56,6 +56,76 @@ async def test_inserts_backslash_as_regular_character():
     assert input_component.get_value() == "\\x"
 
 
+# setValue (pi #12676)
+
+
+@pytest.mark.tonio
+async def test_puts_the_cursor_after_the_value_so_typing_and_backspace_continue_it():
+    input_component = Input()
+    input_component.set_value("son")
+
+    input_component.handle_input("n")
+    input_component.handle_input("e")
+    input_component.handle_input("t")
+    assert input_component.get_value() == "sonnet"
+
+    input_component.handle_input("\x7f")  # Backspace
+    assert input_component.get_value() == "sonne"
+
+
+@pytest.mark.tonio
+async def test_is_one_undo_step_and_typing_after_it_starts_a_new_one():
+    input_component = Input()
+    for char in "foo bar":
+        input_component.handle_input(char)
+
+    input_component.set_value("")
+    input_component.handle_input("x")
+
+    input_component.handle_input("\x1b[45;5u")  # Ctrl+- (undo) removes "x"
+    assert input_component.get_value() == ""
+    input_component.handle_input("\x1b[45;5u")  # Ctrl+- (undo) restores the value before set_value
+    assert input_component.get_value() == "foo bar"
+
+
+@pytest.mark.tonio
+async def test_ends_a_kill_so_the_next_kill_is_a_new_kill_ring_entry():
+    input_component = Input()
+    input_component.set_value("one two")
+    input_component.handle_input("\x17")  # Ctrl+W kills "two"
+
+    input_component.set_value("first")
+    input_component.handle_input("\x17")  # Ctrl+W kills "first"
+    input_component.handle_input("\x19")  # Ctrl+Y
+    assert input_component.get_value() == "first"
+
+
+@pytest.mark.tonio
+async def test_ends_a_yank_so_yank_pop_after_it_does_nothing():
+    input_component = Input()
+    input_component.set_value("one two")
+    input_component.handle_input("\x17")  # Ctrl+W kills "two"
+    input_component.handle_input("\x01")  # Ctrl+A
+    input_component.handle_input("\x0b")  # Ctrl+K kills "one " as a second entry
+    input_component.handle_input("\x19")  # Ctrl+Y yanks "one "
+
+    input_component.set_value("abcdef")
+    input_component.handle_input("\x1by")  # Alt+Y
+    assert input_component.get_value() == "abcdef"
+
+
+@pytest.mark.tonio
+async def test_puts_the_cursor_after_a_shorter_value_that_replaces_a_longer_one():
+    input_component = Input()
+    input_component.set_value("hello world")
+    input_component.handle_input("\x01")  # Ctrl+A
+    input_component.handle_input("\x1b[C")  # Right arrow
+
+    input_component.set_value("abc")
+    input_component.handle_input("d")
+    assert input_component.get_value() == "abcd"
+
+
 # render
 
 
@@ -69,8 +139,8 @@ async def test_does_not_overflow_with_wide_cjk_and_fullwidth_text():
         "ＡＢＣＤＥＦＧＨＩＪＫＬＭＮＯＰＱＲＳＴＵＶＷＸＹＺ０１２３４５６７８９ａｂｃｄｅｆｇｈｉｊｋｌｍ",
     ]
 
-    def move_start(_input):
-        pass
+    def move_start(input_component):
+        input_component.handle_input("\x01")
 
     def move_middle(input_component):
         for _ in range(10):
@@ -658,3 +728,32 @@ async def test_cursor_movement_starts_new_undo_unit():
     # Undo removes "abc"
     input_component.handle_input("\x1b[45;5u")  # Ctrl+- (undo)
     assert input_component.get_value() == ""
+
+
+# pi #12727
+@pytest.mark.tonio
+async def test_accepts_shifted_xterm_modify_other_keys_and_kitty_csi_u_printable_input():
+    input_component = Input()
+
+    input_component.handle_input("\x1b[27;2;69~")  # modifyOtherKeys Shift+E
+    input_component.handle_input("\x1b[27;2;34~")  # modifyOtherKeys "
+    input_component.handle_input("\x1b[27;2;58~")  # modifyOtherKeys :
+    input_component.handle_input("\x1b[97:65;2u")  # Kitty CSI-u Shift+A
+    input_component.handle_input("\x1b[98u")  # Kitty CSI-u b
+    input_component.handle_input("\x1b[27;5;69~")  # Ctrl+E (cursorLineEnd, must not insert)
+
+    assert input_component.get_value() == 'E":Ab'
+
+
+@pytest.mark.tonio
+async def test_deletes_with_shift_backspace_and_shift_delete_like_the_editor():
+    input_component = Input()
+    input_component.set_value("abcdef")
+
+    input_component.handle_input("\x1b[27;2;127~")  # modifyOtherKeys Shift+Backspace
+    input_component.handle_input("\x1b[127;2u")  # Kitty CSI-u Shift+Backspace
+    assert input_component.get_value() == "abcd"
+
+    input_component.handle_input("\x1b[H")  # Home
+    input_component.handle_input("\x1b[3;2~")  # Shift+Delete
+    assert input_component.get_value() == "bcd"
