@@ -83,17 +83,29 @@ class SendResult:
 
 
 class McpTransport(Protocol):
+    # Set by transports whose messages are HTTP requests, which send the
+    # `headers` given to `send()`. On MCP 2026-07-28, the client then also
+    # leaves out tools whose `x-mcp-header` annotations are invalid.
+    sends_headers: bool
+
     async def start(self) -> None: ...
     # `cancel` fires once the sender no longer waits for a reply (the request
     # was cancelled, timed out, answered, or the client closed). A transport
     # must not dispatch the message after that, for example when retrying it
     # after an authorization refresh. It does not undo a message already
-    # dispatched.
-    def send(self, message: JsonRpcMessage, *, cancel: CancelToken | None = None) -> SendResult: ...
+    # dispatched. `headers` are HTTP headers for this message (`Mcp-Param-*`
+    # of MCP 2026-07-28), for transports with `sends_headers`.
+    def send(
+        self, message: JsonRpcMessage, *, cancel: CancelToken | None = None, headers: dict[str, str] | None = None
+    ) -> SendResult: ...
     async def close(self) -> None: ...
     def on_message(self, listener: McpTransportMessageListener) -> Callable[[], None]: ...
     def on_error(self, listener: McpTransportErrorListener) -> Callable[[], None]: ...
     def on_close(self, listener: McpTransportCloseListener) -> Callable[[], None]: ...
+    # The negotiated protocol version, for transports that send it with every
+    # message. Also called with `2026-07-28` before the first request of the
+    # stateless revision, which some transports carry differently (no session
+    # over HTTP).
     def set_protocol_version(self, version: str) -> None: ...
 
 
@@ -103,6 +115,9 @@ _ERROR = "error"
 
 class TransportEvents:
     """Listener bookkeeping and in-order delivery shared by transports."""
+
+    # Only the HTTP transport sends per-message headers.
+    sends_headers = False
 
     def __init__(self) -> None:
         self._events_lock = threading.Lock()

@@ -3,7 +3,7 @@
 The `mcpServers` configuration shape that MCP clients share, so
 configurations can be copied between them: stdio servers (`command`,
 `args`, `env`, `cwd`), Streamable HTTP servers (`url`, `headers`, `oauth`),
-and `enabled`, `description` and `timeout` for both::
+and `enabled`, `description`, `timeout` and `protocol` for both::
 
     {
       "mcpServers": {
@@ -23,6 +23,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal, NotRequired, TypedDict
 
+from .protocol.types import STATELESS_PROTOCOL_VERSION, McpProtocolMode
 from .url import can_parse, parse_url
 
 
@@ -35,6 +36,10 @@ class _McpServerConfigBase(TypedDict, total=False):
     enabled: bool
     # Per-request timeout in seconds.
     timeout: float
+    # `auto` (default): `initialize`, and the stateless revision only for
+    # servers that reject it. `2026-07-28`: only the stateless revision, also
+    # for servers that speak both.
+    protocol: McpProtocolMode
 
 
 class McpStdioServerConfig(_McpServerConfigBase):
@@ -172,6 +177,11 @@ def validate_mcp_server_config(
 def _validate_base_fields(entry: dict[str, Any]) -> str | None:
     if "enabled" in entry and not isinstance(entry["enabled"], bool):
         return "enabled must be a boolean"
+    # pi's strict comparisons: only these two strings.
+    if "protocol" in entry and not (
+        isinstance(entry["protocol"], str) and entry["protocol"] in ("auto", STATELESS_PROTOCOL_VERSION)
+    ):
+        return f'protocol must be "auto" or "{STATELESS_PROTOCOL_VERSION}"'
     if "description" in entry and not isinstance(entry["description"], str):
         return "description must be a string"
     if "timeout" in entry:

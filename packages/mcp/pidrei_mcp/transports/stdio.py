@@ -207,7 +207,9 @@ class StdioTransport(TransportEvents):
             raise McpConnectionClosedError()
         tonio.spawn.without_tracking(self._write_loop(process.stdin))
 
-    def send(self, message: JsonRpcMessage, *, cancel: CancelToken | None = None) -> SendResult:
+    def send(
+        self, message: JsonRpcMessage, *, cancel: CancelToken | None = None, headers: dict[str, str] | None = None
+    ) -> SendResult:
         payload = f"{stringify(message)}\n".encode()
         with self._lock:
             if not self._started or self._closed or self._process is None or self._process_closed.is_set():

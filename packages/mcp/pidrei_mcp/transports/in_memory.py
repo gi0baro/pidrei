@@ -34,7 +34,9 @@ class InMemoryTransport(TransportEvents):
                 raise McpConnectionClosedError()
             self._started = True
 
-    def send(self, message: JsonRpcMessage, *, cancel: CancelToken | None = None) -> SendResult:
+    def send(
+        self, message: JsonRpcMessage, *, cancel: CancelToken | None = None, headers: dict[str, str] | None = None
+    ) -> SendResult:
         with self._state_lock:
             if not self._started or self._closed:
                 return SendResult.failed(McpConnectionClosedError())

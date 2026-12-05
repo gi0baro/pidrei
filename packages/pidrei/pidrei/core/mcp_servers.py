@@ -9,8 +9,8 @@ another one that replaced it. A registration nothing handles is reported.
 
 Configs keep the JSON shape of an `mcpServers` entry in `mcp.json`
 (camelCase keys), like pi's objects. The `mcpServers` shape itself (stdio
-and HTTP fields, `oauth`, `enabled`, `description`, `timeout`) is
-pidrei-mcp's; this file adds pidrei's fields to it.
+and HTTP fields, `oauth`, `enabled`, `description`, `timeout`,
+`protocol`) is pidrei-mcp's; this file adds pidrei's fields to it.
 """
 
 import copy
@@ -63,11 +63,16 @@ _MCP_EXPOSURE_ALIASES: dict[str, McpExposure] = {"codemode-deferred": "codemode"
 
 # A server config: `{"command", "args"?, "env"?, "cwd"?}` (stdio) or
 # `{"url", "headers"?, "oauth"?, "auth"?}` (streamable HTTP), plus the common
-# `exposure`, `toolExposure`, `description`, `enabled` and `timeout`.
+# `exposure`, `toolExposure`, `description`, `enabled`, `timeout` and
+# `protocol` (`description`, `enabled`, `timeout` and `protocol` are
+# pidrei-mcp's shared fields).
 #
 # - `description`: what the server offers, in a sentence. The `mcp_servers`
 #   system prompt section lists the server with it, tool search ranks the
 #   server's tools by it, and codemode's `describe_namespace()` returns it.
+# - `protocol`: `"auto"` (default): `initialize`, and MCP 2026-07-28
+#   (stateless) only for servers that reject it. `"2026-07-28"`: only the
+#   stateless revision, also for servers that speak both.
 # - `oauth.clientName`: `client_name` sent with dynamic client registration,
 #   for servers that only accept known clients. Default: `pidrei`.
 # - `oauth.clientRegistration`: how pidrei identifies itself without

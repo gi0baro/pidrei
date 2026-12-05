@@ -25,6 +25,7 @@ from pidrei_mcp import (
     McpAuthRequiredError,
     McpClient,
     McpConnectionClosedError,
+    McpError,
     McpHttpError,
     McpSessionExpiredError,
     McpTimeoutError,
@@ -33,7 +34,7 @@ from pidrei_mcp import (
 )
 from pidrei_mcp.protocol.jsonrpc import stringify
 from pidrei_mcp.transports.streamable_http import SseEvent, consume_sse_stream
-from pidrei_utils.cancel import CancelToken
+from pidrei_utils.cancel import AbortError, CancelToken
 
 
 _WAIT_S = 5.0
@@ -1040,3 +1041,272 @@ async def test_a_request_whose_headers_resolve_after_the_close_is_not_sent():
     with pytest.raises(McpConnectionClosedError):
         await sent
     assert requests == []
+
+
+async def stateless_handler(request: Any, log: RequestLog, message: dict[str, Any] | None = None) -> None:
+    """A server that only speaks MCP 2026-07-28, answering like SDK servers
+    without legacy support: `initialize` gets a 400 with an
+    `UnsupportedProtocolVersionError`."""
+    if request.method != "POST":
+        log.add(request.method, request)
+        await request.respond(405)
+        return
+    if message is None:
+        message = await read_json(request)
+    log.add("POST", request, message)
+
+    async def reply(status: int, payload: dict[str, Any]) -> None:
+        # A session header the client must not send back.
+        await request.respond(
+            status,
+            headers={"content-type": "application/json", "mcp-session-id": "ignored"},
+            body=_json_body({"jsonrpc": "2.0", "id": message.get("id"), **payload}),
+        )
+
+    method = message.get("method")
+    if method == "initialize":
+        await reply(
+            400,
+            {
+                "error": {
+                    "code": -32022,
+                    "message": "Unsupported protocol version",
+                    "data": {"supported": ["2026-07-28"]},
+                }
+            },
+        )
+    elif method == "server/discover":
+        await reply(200, {"result": {"supportedVersions": ["2026-07-28"], "capabilities": {"tools": {}}}})
+    elif method == "tools/list":
+        tool = {
+            "name": "deploy",
+            "inputSchema": {"type": "object", "properties": {"region": {"type": "string", "x-mcp-header": "Region"}}},
+        }
+        await reply(200, {"result": {"tools": [tool]}})
+    elif method == "resources/read":
+        await reply(404, {"error": {"code": -32602, "message": "Unknown resource"}})
+    else:
+        result = {"jsonrpc": "2.0", "id": message["id"], "result": {"content": [{"type": "text", "text": "done"}]}}
+        await request.respond(
+            200, headers={"content-type": "text/event-stream"}, body=f"id: 1\ndata: {json.dumps(result)}\n\n".encode()
+        )
+
+
+def _method_of(entry: dict[str, Any]) -> str:
+    return (entry["message"] or {}).get("method") or entry["method"]
+
+
+# StreamableHttpTransport on the stateless revision (2026-07-28)
+
+
+@pytest.mark.tonio
+async def test_falls_back_from_a_rejected_initialize_and_sends_requests_without_a_session(monkeypatch):
+    async with loopback_servers(monkeypatch) as http_servers:
+        url, log = await start_server(http_servers, stateless_handler)
+        transport = StreamableHttpTransport(url)
+        client = McpClient(name="http-test", version="1.0.0")
+        await client.connect(transport)
+        assert client.protocol_version == "2026-07-28"
+        await client.list_tools()
+        assert await client.call_tool("deploy", {"region": "Z\N{LATIN SMALL LETTER U WITH DIAERESIS}rich"}) == {
+            "content": [{"type": "text", "text": "done"}]
+        }
+        with pytest.raises(McpError) as caught:
+            await client.read_resource("file:///missing")
+        assert (caught.value.code, caught.value.message) == (-32602, "Unknown resource")
+        await client.close()
+        assert transport.session_id is None
+
+        entries = log.snapshot()
+        # No GET stream, no session to delete, no handshake notification.
+        assert [_method_of(entry) for entry in entries] == [
+            "initialize",
+            "server/discover",
+            "tools/list",
+            "tools/call",
+            "resources/read",
+        ]
+        initialize, *stateless = entries
+        assert "mcp-method" not in initialize["headers"]
+        for entry in stateless:
+            assert entry["headers"]["mcp-protocol-version"] == "2026-07-28"
+            assert entry["headers"]["mcp-method"] == entry["message"]["method"]
+            assert "mcp-session-id" not in entry["headers"]
+        call = next(entry for entry in entries if _method_of(entry) == "tools/call")
+        assert call["headers"]["mcp-name"] == "deploy"
+        assert call["headers"]["mcp-param-region"] == "=?base64?WsO8cmljaA==?="
+        read = next(entry for entry in entries if _method_of(entry) == "resources/read")
+        assert read["headers"]["mcp-name"] == "file:///missing"
+
+
+@pytest.mark.tonio
+async def test_drops_the_session_of_an_initialize_answered_with_the_stateless_revision(monkeypatch):
+    async with loopback_servers(monkeypatch) as http_servers:
+
+        async def handler(request, log):
+            if request.method != "POST":
+                await stateless_handler(request, log)
+                return
+            message = await read_json(request)
+            if message.get("method") != "initialize":
+                await stateless_handler(request, log, message)
+                return
+            log.add("POST", request, message)
+            await request.respond(
+                200,
+                headers={"content-type": "application/json", "mcp-session-id": "session-1"},
+                body=_json_body(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": message["id"],
+                        "result": {
+                            "protocolVersion": "2026-07-28",
+                            "capabilities": {},
+                            "serverInfo": {"name": "s", "version": "1"},
+                        },
+                    }
+                ),
+            )
+
+        url, log = await start_server(http_servers, handler)
+        transport = StreamableHttpTransport(url)
+        client = McpClient(name="http-test", version="1.0.0")
+        await client.connect(transport)
+        await client.list_tools()
+        await client.close()
+        entries = log.snapshot()
+        assert [_method_of(entry) for entry in entries] == ["initialize", "server/discover", "tools/list"]
+        assert all("mcp-session-id" not in entry["headers"] for entry in entries[1:])
+
+
+@pytest.mark.tonio
+async def test_reports_a_sign_in_a_stateless_server_requires_after_rejecting_initialize(monkeypatch):
+    async with loopback_servers(monkeypatch) as http_servers:
+
+        async def handler(request, _log):
+            message = await read_json(request)
+            if message.get("method") == "initialize":
+                await request.respond(
+                    400,
+                    headers={"content-type": "application/json"},
+                    body=_json_body(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": message["id"],
+                            "error": {"code": -32020, "message": "Missing MCP-Protocol-Version header"},
+                        }
+                    ),
+                )
+                return
+            await request.respond(
+                401, headers={"www-authenticate": 'Bearer resource_metadata="https://example.com/meta"'}
+            )
+
+        url, _log = await start_server(http_servers, handler)
+        client = McpClient(name="http-test", version="1.0.0")
+        with pytest.raises(McpAuthRequiredError) as caught:
+            await client.connect(StreamableHttpTransport(url))
+        assert caught.value.status == 401
+
+
+@pytest.mark.tonio
+async def test_keeps_a_subscription_on_its_response_stream_and_ends_it_by_closing_the_stream(monkeypatch):
+    async with loopback_servers(monkeypatch) as http_servers:
+        stream_closed = tonio.Event()
+
+        async def handler(request, log):
+            if request.method != "POST":
+                await stateless_handler(request, log)
+                return
+            message = await read_json(request)
+            if message.get("method") != "subscriptions/listen":
+                await stateless_handler(request, log, message)
+                return
+            log.add("POST", request, message)
+            stream = await request.send_response(200, headers={"content-type": "text/event-stream"})
+            meta = {"io.modelcontextprotocol/subscriptionId": message["id"]}
+            ack = {
+                "jsonrpc": "2.0",
+                "method": "notifications/subscriptions/acknowledged",
+                "params": {"_meta": meta, "notifications": {"toolsListChanged": True}},
+            }
+            changed = {"jsonrpc": "2.0", "method": "notifications/tools/list_changed", "params": {"_meta": meta}}
+            await stream.send_data(f"data: {json.dumps(ack)}\n\ndata: {json.dumps(changed)}\n\n".encode())
+            if await request.peer_closed():
+                stream_closed.set()
+
+        url, log = await start_server(http_servers, handler)
+        client = McpClient(name="http-test", version="1.0.0")
+        await client.connect(StreamableHttpTransport(url))
+        changes: list[Any] = []
+        changed_once = tonio.Event()
+
+        async def on_changed(params):
+            changes.append(params)
+            changed_once.set()
+
+        client.on_notification("notifications/tools/list_changed", on_changed)
+        subscription = await client.listen({"toolsListChanged": True})
+        await changed_once.wait(_WAIT_S)
+        assert len(changes) == 1
+        subscription.close()
+        await subscription.closed
+        await stream_closed.wait(_WAIT_S)
+        assert stream_closed.is_set()
+        await client.close()
+        listen = next(entry for entry in log.snapshot() if _method_of(entry) == "subscriptions/listen")
+        assert listen["headers"]["mcp-method"] == "subscriptions/listen"
+        assert not any(_method_of(entry) == "notifications/cancelled" for entry in log.snapshot())
+
+
+@pytest.mark.tonio
+async def test_cancels_a_request_by_closing_its_response_stream_and_does_not_resume_streams(monkeypatch):
+    async with loopback_servers(monkeypatch) as http_servers:
+        closed: list[str] = []
+        streaming = tonio.Event()
+        hung_up = tonio.Event()
+
+        async def handler(request, log):
+            if request.method != "POST":
+                await stateless_handler(request, log)
+                return
+            message = await read_json(request)
+            if message.get("method") != "tools/call":
+                await stateless_handler(request, log, message)
+                return
+            log.add("POST", request, message)
+            name = _tool_name(message)
+            if name == "dropped":
+                # An event id would let a legacy client resume; this stream ends without an answer.
+                await request.respond(
+                    200, headers={"content-type": "text/event-stream"}, body=b"id: 1\nretry: 5\ndata:\n\n"
+                )
+                return
+            stream = await request.send_response(200, headers={"content-type": "text/event-stream"})
+            await stream.send_data(b": waiting\n\n")
+            streaming.set()
+            if await request.peer_closed():
+                closed.append(str(name))
+                hung_up.set()
+
+        url, log = await start_server(http_servers, handler)
+        client = McpClient(name="http-test", version="1.0.0")
+        await client.connect(StreamableHttpTransport(url))
+
+        cancel = CancelToken()
+
+        async def abort_once_streaming():
+            await streaming.wait(_WAIT_S)
+            cancel.cancel(AbortError("stop"))
+
+        tonio.spawn.without_tracking(abort_once_streaming())
+        with pytest.raises(McpAbortError, match="MCP request aborted"):
+            await client.call_tool("wait", {}, cancel=cancel)
+        await hung_up.wait(_WAIT_S)
+        assert closed == ["wait"]
+
+        with pytest.raises(Exception, match="MCP response stream failed: stream ended without a response"):
+            await client.call_tool("dropped")
+        await client.close()
+        assert not any(entry["method"] == "GET" for entry in log.snapshot())
+        assert not any(_method_of(entry) == "notifications/cancelled" for entry in log.snapshot())

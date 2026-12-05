@@ -27,6 +27,7 @@ def test_accepts_stdio_and_http_entries_and_keeps_them_as_given():
         "oauth": {"clientId": "id", "callbackPort": 8080, "scope": "read"},
         "timeout": 30,
         "description": "Docs",
+        "protocol": "2026-07-28",
     }
     result = validate_mcp_server_config("docs", http)
     assert result == {"kind": "http", "config": http}
@@ -67,6 +68,7 @@ def test_reports_invalid_names_and_fields():
         ("s", {"command": "x", "enabled": "yes"}, 'server "s": enabled must be a boolean'),
         ("s", {"command": "x", "description": 1}, 'server "s": description must be a string'),
         ("s", {"command": "x", "timeout": 0}, 'server "s": timeout must be a positive number of seconds'),
+        ("s", {"command": "x", "protocol": "legacy"}, 'server "s": protocol must be "auto" or "2026-07-28"'),
         ("s", {"command": "x", "args": "a b"}, 'server "s": args must be an array of strings'),
         ("s", {"command": "x", "env": {"A": 1}}, 'server "s": env must map names to strings'),
         ("s", {"command": "x", "cwd": 1}, 'server "s": cwd must be a string'),

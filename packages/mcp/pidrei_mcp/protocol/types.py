@@ -13,6 +13,19 @@ LATEST_PROTOCOL_VERSION = "2025-11-25"
 SUPPORTED_PROTOCOL_VERSIONS = (LATEST_PROTOCOL_VERSION, "2025-06-18", "2025-03-26", "2024-11-05")
 type SupportedProtocolVersion = Literal["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
 
+# The stateless protocol revision: no `initialize` handshake and no session;
+# every request carries the protocol version and the client's info and
+# capabilities in `_meta`.
+STATELESS_PROTOCOL_VERSION = "2026-07-28"
+
+# How a client picks the protocol. `auto`: `initialize` first, as servers of
+# every earlier revision expect; only when the server rejects it,
+# `server/discover` for the stateless revision. A version (`2026-07-28`)
+# speaks only that revision.
+type McpProtocolMode = Literal["auto", "2026-07-28"]
+
+type LoggingLevel = Literal["debug", "info", "notice", "warning", "error", "critical", "alert", "emergency"]
+
 
 class Implementation(TypedDict):
     name: str
@@ -36,6 +49,7 @@ class _ResourcesCapability(TypedDict, total=False):
 
 class ClientCapabilities(TypedDict, total=False):
     experimental: dict[str, Any]
+    extensions: dict[str, dict[str, Any]]
     roots: _ListChanged
     sampling: dict[str, Any]
     elicitation: dict[str, Any]
@@ -43,6 +57,7 @@ class ClientCapabilities(TypedDict, total=False):
 
 class ServerCapabilities(TypedDict, total=False):
     experimental: dict[str, Any]
+    extensions: dict[str, dict[str, Any]]
     logging: dict[str, Any]
     prompts: _ListChanged
     resources: _ResourcesCapability
@@ -61,6 +76,31 @@ class InitializeResult(TypedDict):
     capabilities: ServerCapabilities
     serverInfo: Implementation
     instructions: NotRequired[str]
+
+
+class DiscoverResult(TypedDict):
+    """The answer to `server/discover` (MCP 2026-07-28)."""
+
+    supportedVersions: list[str]
+    capabilities: ServerCapabilities
+    instructions: NotRequired[str]
+    _meta: NotRequired[dict[str, Any]]
+
+
+class SubscriptionFilter(TypedDict, total=False):
+    """Notification types a `subscriptions/listen` stream delivers (MCP 2026-07-28)."""
+
+    toolsListChanged: bool
+    promptsListChanged: bool
+    resourcesListChanged: bool
+    resourceSubscriptions: list[str]
+
+
+class InputRequest(TypedDict):
+    """A request the server needs answered before it can complete a request (MCP 2026-07-28)."""
+
+    method: str
+    params: NotRequired[dict[str, Any]]
 
 
 class ProgressNotification(TypedDict):
