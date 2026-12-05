@@ -417,6 +417,14 @@ Pi-visible *surface*; scopes are the mechanism.
 - `None` tokens flow through `NEVER_CANCELLED` and cost nothing; don't
   special-case them.
 - Mirrored signatures keep the token parameter where Pi has the signal.
+- An operation under `run_cancellable` that hands back something to close
+  (an open response) can finish as the cancel fires: the caller gets the
+  abort and nobody receives the value. Such a call goes through
+  `pidrei_http.http.ResponseHandover`: `await run_cancellable(
+  handover.take(fetch), cancel)`, then `handover.claim()`, or
+  `handover.abandon()` on the way out. Whichever side is left holding the
+  response closes it. Never add a `run_cancellable` that returns an open
+  response directly.
 
 ### `line-pieces` (pattern-shaped)
 
@@ -699,7 +707,9 @@ run in parallel, so every such decision shares a guard with its action.
   cleared) in the `_state_guard` section that found no run active and
   `_run_input_closed` unset, then runs `_start_run`. A prompt decides twice
   (`_admit_prompt`): before model/auth validation (queue or raise), and after
-  it, claiming, because a run can start while auth is checked.
+  it, claiming, because a run can start while auth is checked. Pi 1.8.0
+  decides twice as well (`c0b022eb`), so hunks to its second decision map
+  onto `_admit_prompt`.
 - **Prompt preflight vs tree navigation**: in one `_state_guard` section a
   prompt finds no compaction or navigation in progress (`_compaction_cancel`,
   `_branch_summary_cancel`) and increments `_prompt_preflight_count`. A
@@ -764,9 +774,9 @@ untouched: component diffs port 1:1. What diverges:
     delivered land in the reader or consumer.
   - `stop()` drops queued items and never waits on input handling.
   - A failed stdin read goes to the reader's `on_error` (the TUI's
-    `report_error`), Pi's stdin `error` listener: the crash handler exits
-    quietly for a dead terminal and reports anything else as a crash. End of
-    input stays a silent return.
+    `report_error`), Pi's stdin `error` listener: for a dead terminal the
+    crash handler goes to `_handle_terminal_lost` (see **Exit**), and it
+    reports anything else as a crash. End of input stays a silent return.
 - **Synchronous input**: `handle_input`/`handle_mouse` and their callbacks
   are synchronous, as in Pi. Where Pi does I/O synchronously inside a key
   handler, PiDrei spawns it and registers the handle with
@@ -918,6 +928,18 @@ untouched: component diffs port 1:1. What diverges:
   Pi 1.6.0's `flushStdout()` is `drain_output()` before a `hard_exit`; after
   a `ui.stop()` that returns to the caller it is dropped, since the stop
   returns once the terminal's output is written.
+  A lost terminal (Pi 1.8.0's `handleTerminalLost`, ruled for 1.8.0 in its
+  shrunk form) is `_handle_terminal_lost`: under `_shutdown_guard` it marks
+  the shutdown, arms a 5 s `Timeout` whose callback kills the tracked
+  children and calls `hard_exit(129)`, and, unless a shutdown is already
+  running, runs `runtime_host.dispose()` on a detached coroutine and exits
+  the same way when it ends; nothing is written to the terminal. The two
+  `OSError` arms of `shutdown()` call it for a dead-terminal error and fall
+  through. The crash handler still chooses by errno
+  (`is_dead_terminal_error`), where Pi dropped that check: a failed stdin
+  read and a raw-mode failure arrive through it here. Pi's `terminal_lost`
+  crash record and its notice at the next start are not ported (no crash
+  log).
 
 ### `terminal-colors-loop` (`tui/src/tui.ts`, `terminal.ts`, `theme/theme-controller.ts`, `theme/theme.ts`)
 
@@ -1046,16 +1068,16 @@ Pi's upper-case-first rule applies to any other name), User-Agent
 attribution and stay `pidrei`. Upstream hunks to the mechanism port 1:1;
 hunks to Pi's own values do not.
 
-### `config-schemas` (`coding-agent/src/core/settings-schema.ts`, `settings-defaults.ts`, `key-id-schema.ts`, `scripts/generate-schemas.ts`, `scripts/generate-references.ts`, `schemas/*.schema.json`, `docs/models-configuration.md`)
+### `config-schemas` (`coding-agent/src/core/settings-schema.ts`, `settings-defaults.ts`, `key-id-schema.ts`, `mcp-config-schema.ts`, `mcp/src/config-schema.ts`, `scripts/generate-schemas.ts`, `scripts/generate-references.ts`, `schemas/*.schema.json`, `docs/models-configuration.md`)
 
 Pi generates JSON Schemas for `models.json`, `settings.json`,
-`keybindings.json` and themes from its TypeBox schemas. PiDrei keeps the
-same schemas as Python dicts (`pidrei_ai/providers/model_schema.py`,
+`keybindings.json`, `mcp.json` and themes from its TypeBox schemas. PiDrei
+keeps the same schemas as Python dicts (`pidrei_ai/providers/model_schema.py`,
 `compat_schema.py`, `core/model_config.py`, `settings_schema.py`,
-`keybindings_schema.py`, `key_id_schema.py`,
-`modes/interactive/theme/theme_schema.py`) and renders the four artifacts
-into `packages/pidrei/pidrei/schemas/` with `make config-schemas`
-(`packages/pidrei/scripts/generate_schemas.py`).
+`keybindings_schema.py`, `key_id_schema.py`, `core/mcp_config_schema.py` on
+`pidrei_mcp/config_schema.py`, `modes/interactive/theme/theme_schema.py`)
+and renders the five artifacts into `packages/pidrei/pidrei/schemas/` with
+`make config-schemas` (`packages/pidrei/scripts/generate_schemas.py`).
 
 - **Generated, never hand-edited**: an upstream hunk to a schema module or
   to `schemas/*.json` lands in the Python module, then the artifacts are
@@ -1075,6 +1097,14 @@ into `packages/pidrei/pidrei/schemas/` with `make config-schemas`
   (Mermaid rendering is not ported), PiDrei's `codemode.typeCheck`, and the
   `no-telemetry` keys. New upstream settings port into
   `settings_schema.py` and `settings_defaults.py` together.
+- **The `mcp.json` schema describes PiDrei** (1.8.0): `describe_namespace()`,
+  the `clientName` default `pidrei`, and `clientRegistration` (its text and
+  its `auto` and `cimd` options) saying that `auto` registers dynamically
+  and `cimd` uses pi's document (`mcp-extension`). pidrei-mcp's maps keep
+  pi's generic text, and their `required` lists are written by the composing
+  object (pi's `opt()`). Run-time parsing does not use the schema: the
+  validators in `pidrei_mcp/config.py` and `core/mcp_servers.py` are the
+  ones pi kept, and a test checks that they agree with it.
 - **Key ids at runtime**: the published key-id pattern keeps Pi's `$`, which
   is right for the ECMAScript validators editors run; Python's `$` also
   matches before a final newline, so `keybindings.json` is validated against
@@ -1281,7 +1311,7 @@ session's loadout guard and sets what it returns (`None` sets nothing).
   registration, so their update rides on that `register_tools` call as
   `update_active` (see `mcp-extension`).
 
-### `mcp-client` (`mcp/src/transports/*.ts`, `client.ts`, `oauth/provider.ts`, `oauth/callback.ts`, `oauth/flow.ts`, `oauth/auth-provider.ts`, `oauth/client-settings.ts`, `oauth/sign-in.ts`, `oauth/loopback.ts`)
+### `mcp-client` (`mcp/src/transports/*.ts`, `client.ts`, `oauth/provider.ts`, `oauth/callback.ts`, `oauth/flow.ts`, `oauth/auth-provider.ts`, `oauth/client-settings.ts`, `oauth/sign-in.ts`, `oauth/loopback.ts`, `ai/src/auth/oauth/callback-server.ts`)
 
 Pi's MCP client leans on its single thread: listeners run inline, a `send()`
 is ordered by the call, and an `AbortController` stops a request at any
@@ -1323,24 +1353,66 @@ runtime layer from TonIO, httpunk and punkreq.
   request is also bounded by `MCP_TIMEOUT` (connect 10 s, read 300 s, no
   pool or total limit, undici's defaults), and by a whole-request
   `timeout_ms` where pi uses `AbortSignal.timeout`. Only the close cancels
-  an exchange: a request the client gives up on (request tokens, timeouts)
-  keeps its own, as in pi, and the auth provider's work is not under the
-  token (a token refresh must not be torn).
+  an exchange waiting for its head: a request the client gives up on
+  (request tokens, timeouts) keeps its own, as in pi (on the stateless
+  revision its response is closed, see below), and the auth provider's work
+  is not under the token (a token refresh must not be torn).
 - **The dispatch gate**: Pi hands each request's send a signal aborted once
   the request settles, and the HTTP transport checks it before every
   dispatch, the retry after an authorization refresh included. Here it is
-  `send(message, *, cancel=None)`: the client fires the pending request's
+  `send(message, *, cancel=None, headers=None)`: the client fires the pending request's
   `send_cancel` when it removes the entry (`_remove_pending_locked`), and the
   HTTP transport checks it after `_headers()` and before opening the
   exchange, raising `McpAbortError`. It never aborts an exchange already
   sent or the shared refresh; stdio and in-memory ignore it. An upstream
   signal that gates a dispatch ports this way (`cancel-token`); one that
   would tear an exchange the client gave up on does not.
+- **The stateless revision (MCP 2026-07-28)**: the client knows it speaks
+  it before the first stateless request is built: `_stateless` is written
+  under the client lock before `server/discover` goes out and read in the
+  hold that builds each request, and the request `_meta` is built once in
+  `__init__`. The HTTP transport's protocol version, session id and
+  stateless flag are under its lock, so a session carried by a late response
+  cannot come back after the switch. `_tool_headers` (the `Mcp-Param-*`
+  bindings) is one dict rebound whole by each tool listing. A subscription
+  (`listen()`) is registered under the client lock in the hold that adds its
+  pending entry and queues its send (pi's synchronous `onId`), so its
+  acknowledgement or end always finds it, and it is dropped when that
+  request settles. Its request runs on a detached coroutine, as pi does not
+  await it; the acknowledgement and the end are an Event with a
+  `tonio.Result` each. `listen()` closes the subscription when its caller is
+  cancelled while waiting for the acknowledgement (nobody else could).
+- **Cancelling a stateless HTTP request closes its response, and nothing
+  else** (ruled for 1.8.0). Pi hands the request's signal to the fetch.
+  Here no network wait is cancelled: `_open` stays under the close's token
+  alone, and the request's token is never given to `run_cancellable`. Once
+  the response is held (`_responses`), a callback on the token takes it out
+  under the transport lock and spawns its close. It is registered after the
+  response is held and with no lock held, so a token that fired while the
+  head was on its way closes the response at registration. Whoever takes a
+  response out of `_responses` closes it: its reader, the close, or the
+  token. The token also fires when the request is answered, so the reader
+  marks the response answered (`_answered`, same lock) before it delivers
+  the answer: the token then leaves it alone and the close still reaches
+  it. A read that ends on a fired token returns without reporting or
+  resuming; a stateless stream is never resumed; an answer whose response
+  the token took first is not delivered; `notifications/cancelled` is not
+  sent. Lock order: client lock, then transport lock; the transport never
+  calls the client under its lock. **Departs from pi**: nothing is torn
+  before the head, so a server that sends its head only with the result (a
+  plain JSON answer) runs a cancelled call to the end.
 - **OAuth**: `McpOAuthProvider.state()` reads and, when none is stored,
   writes in one locked step. `OAuthCallbackServer.close()` is synchronous:
   it settles the waiters and closes the server and its connections
   (httpunk's `close()` and `close_all_connections()`), as the provider flows'
-  callback server does; no graceful shutdown.
+  callback server does; no graceful shutdown. Both settle their waiters from
+  the page's `after_sent` (`pidrei_http/callback_server.py`), never before
+  the page is written: the waiter wakes on another thread and its `close()`
+  drops the connection. In the provider flows' server
+  (`pidrei_ai/auth/oauth/callback_server.py`) the handler records the
+  outcome under `_lock` where pi calls `finish`, and `after_sent` publishes
+  it; once an outcome is recorded, the deadline, the cancel token and
+  `close()` change nothing.
 - **OAuth flow cancellation**: Pi hands its flow's `signal` to every request.
   Here `OAuthFlowOptions.cancel` is a `CancelToken`, and `_cancellable` wraps
   the flow's fetch so that each request runs under `run_cancellable`. Only
@@ -1399,6 +1471,16 @@ awaits. Here those run on parallel coroutines.
   closes, is kept and closed by `close()`. `on_change` is
   async and awaited where the state changes; the extension re-checks the
   state before recording the stored-token snapshot.
+- **MCP 2026-07-28 in a connection** (1.8.0): the restart-once of a stdio
+  server that rejected `initialize` is locals of `_open`, applied only when
+  `"protocol" not in config` (pi tells an absent `protocol` from `"auto"`).
+  `_watch_tool_changes` runs detached (pi's `void`) with locals only. Pi
+  hands `listen()` and the backoff the connection's shutdown signal; here
+  `close()` closes the client, which ends the subscription (every client
+  that stops being the connection's is closed, an expired one with the
+  connection), and the backoff is a bounded `_closed_event.wait`. Time is
+  `clock.monotonic`. Everything that can raise is inside its `try`, so the
+  watch cannot die with an unretrieved exception.
 - **OAuth**: the refresh and the sign-in are pidrei-mcp's (`mcp-client`).
   `oauth.py` keeps the credential store, whose refresh lock is
   `FileLock(stale=20, renew=True)` (proper-lockfile's renewal) and maps

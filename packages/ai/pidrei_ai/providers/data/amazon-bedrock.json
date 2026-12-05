@@ -1987,6 +1987,29 @@
       },
       "type": "chat"
     },
+    "chat:global.amazon.ergo-1.0": {
+      "id": "global.amazon.ergo-1.0",
+      "name": "Ergo 1.0 (Global)",
+      "api": "bedrock-converse-stream",
+      "provider": "amazon-bedrock",
+      "baseUrl": "https://bedrock-runtime.us-east-1.amazonaws.com",
+      "reasoning": true,
+      "input": [
+        "text"
+      ],
+      "cost": {
+        "input": 1,
+        "output": 3,
+        "cacheRead": 0.03,
+        "cacheWrite": 1.25
+      },
+      "contextWindow": 1048576,
+      "maxTokens": 131072,
+      "compat": {
+        "supportsStrictMode": true
+      },
+      "type": "chat"
+    },
     "chat:global.amazon.nova-2-lite-v1:0": {
       "id": "global.amazon.nova-2-lite-v1:0",
       "name": "Nova 2 Lite (Global)",
@@ -2744,17 +2767,17 @@
         "image"
       ],
       "cost": {
-        "input": 4,
-        "output": 20,
-        "cacheRead": 0.4,
-        "cacheWrite": 5,
+        "input": 5,
+        "output": 30,
+        "cacheRead": 0.5,
+        "cacheWrite": 6.25,
         "tiers": [
           {
             "inputTokensAbove": 272000,
-            "input": 8,
-            "output": 30,
-            "cacheRead": 0.8,
-            "cacheWrite": 10
+            "input": 10,
+            "output": 45,
+            "cacheRead": 1,
+            "cacheWrite": 12.5
           }
         ]
       },
@@ -3204,8 +3227,8 @@
         "cacheRead": 0.5,
         "cacheWrite": 0
       },
-      "contextWindow": 500000,
-      "maxTokens": 500000,
+      "contextWindow": 524288,
+      "maxTokens": 524288,
       "compat": {
         "supportsStrictMode": true
       },
@@ -4728,17 +4751,17 @@
         "image"
       ],
       "cost": {
-        "input": 4.4,
-        "output": 22,
-        "cacheRead": 0.44,
-        "cacheWrite": 5.5,
+        "input": 5.5,
+        "output": 33,
+        "cacheRead": 0.55,
+        "cacheWrite": 6.875,
         "tiers": [
           {
             "inputTokensAbove": 272000,
-            "input": 8.8,
-            "output": 33,
-            "cacheRead": 0.88,
-            "cacheWrite": 11
+            "input": 11,
+            "output": 49.5,
+            "cacheRead": 1.1,
+            "cacheWrite": 13.75
           }
         ]
       },
@@ -5491,6 +5514,29 @@
       },
       "contextWindow": 128000,
       "maxTokens": 16384,
+      "compat": {
+        "supportsStrictMode": true
+      },
+      "type": "chat"
+    },
+    "chat:us.amazon.ergo-1.0": {
+      "id": "us.amazon.ergo-1.0",
+      "name": "Ergo 1.0 (US)",
+      "api": "bedrock-converse-stream",
+      "provider": "amazon-bedrock",
+      "baseUrl": "https://bedrock-runtime.us-east-1.amazonaws.com",
+      "reasoning": true,
+      "input": [
+        "text"
+      ],
+      "cost": {
+        "input": 1.1,
+        "output": 3.3,
+        "cacheRead": 0.033,
+        "cacheWrite": 1.375
+      },
+      "contextWindow": 1048576,
+      "maxTokens": 131072,
       "compat": {
         "supportsStrictMode": true
       },
@@ -6525,17 +6571,17 @@
         "image"
       ],
       "cost": {
-        "input": 4.4,
-        "output": 22,
-        "cacheRead": 0.44,
-        "cacheWrite": 5.5,
+        "input": 5.5,
+        "output": 33,
+        "cacheRead": 0.55,
+        "cacheWrite": 6.875,
         "tiers": [
           {
             "inputTokensAbove": 272000,
-            "input": 8.8,
-            "output": 33,
-            "cacheRead": 0.88,
-            "cacheWrite": 11
+            "input": 11,
+            "output": 49.5,
+            "cacheRead": 1.1,
+            "cacheWrite": 13.75
           }
         ]
       },
@@ -7025,8 +7071,8 @@
         "cacheRead": 0.55,
         "cacheWrite": 0
       },
-      "contextWindow": 500000,
-      "maxTokens": 500000,
+      "contextWindow": 524288,
+      "maxTokens": 524288,
       "compat": {
         "supportsStrictMode": true
       },

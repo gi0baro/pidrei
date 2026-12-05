@@ -34,7 +34,7 @@ from .test_rpc_mode import _RpcHarness
 
 
 async def _create_runtime(temp_dir: str, starts: list[str]):
-    model = get_builtin_model("anthropic", "claude-sonnet-4-5")
+    model = get_builtin_model("anthropic", "claude-sonnet-4-6")
     model_runtime = await _create_model_runtime(temp_dir)
 
     async def factory(pi) -> None:

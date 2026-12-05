@@ -6,6 +6,76 @@ so `0.82.0.1` would be a PiDrei fix on top of the same Pi 0.82.0.
 
 ## [Unreleased]
 
+## [1.8.0.0] - 2026-12-05
+
+Tracks [Pi 1.8.0](https://github.com/earendil-works/pi/releases/tag/v1.8.0).
+
+### Added
+
+- MCP `2026-07-28`, the stateless protocol revision. pidrei still starts
+  every connection with `initialize`, so existing servers work as before.
+  Servers that reject `initialize` are spoken to with `2026-07-28`, and their
+  tool list changes are followed with `subscriptions/listen`; a stdio server
+  that exits or refuses `server/discover` after rejecting `initialize` is
+  started once more. `"protocol": "2026-07-28"` in `mcp.json` uses it with
+  servers that speak both revisions. See
+  [Protocol versions](docs/mcp.md#protocol-versions).
+- A JSON schema for `mcp.json`: add
+  `"$schema": "https://raw.githubusercontent.com/gi0baro/pidrei/master/packages/pidrei/pidrei/schemas/mcp.schema.json"`
+  for editor validation and completion.
+- `pi.append_usage()`, so extensions can record model usage that the
+  session's messages do not carry, such as a subagent's; the footer's cost
+  and session stats count it. See
+  [pi.append_usage(record)](docs/extensions.md#piappend_usagerecord).
+- OpenRouter image models that are served only on `POST /images` in codemode
+  image generation, through the new `openrouter-images` API.
+- The decision models `jev-1.14`, `gemini-decision-1` and
+  `gpt-6-luna-decision` from OpenCode Go (billed to the Go subscription) and
+  OpenCode Zen, for `models.classify()` in codemode and
+  `ctx.model_registry.classify()` in extensions; Zen's `jev-1.13` and
+  `jev-1.13-free` now also take images.
+- Baseten's decision models (bison-1, groundhog-1, elephant-1, mammoth-1,
+  joey-1), for `models.classify()` in codemode and
+  `ctx.model_registry.classify()` in extensions.
+- `SessionManager.get_custom_session_dir()`, the custom session directory
+  (`--session-dir`, `PIDREI_CODING_AGENT_SESSION_DIR` or the `sessionDir`
+  setting), or `None` for default storage.
+- `pidrei_ai`: `session_id` on `ClassifierOptions` and `ImagesOptions`.
+  Codemode's `models.classify()` and `models.generate_images()` pass the
+  current session's.
+- `pidrei_mcp`: `protocol`, `log_level` and `connect_timeout_ms` on
+  `McpClient`; `McpClient.listen(filter)` for `subscriptions/listen` streams;
+  `McpInitializeRejectedError` for connections whose `initialize` and
+  `server/discover` both failed; `sends_headers` on transports whose messages
+  are HTTP requests; `protocol` among the shared `mcpServers` config fields;
+  the `on_extension_result` request option and `extensions` in the client and
+  server capabilities, for MCP extensions on the stateless revision; and
+  `pidrei_mcp.config_schema`, the `mcpServers` shape as a JSON Schema.
+- `pidrei_tui`: `decode_printable_key()` is exported.
+
+### Changed
+
+- **Breaking:** `SessionManager(session_file=path)` without `session_dir`
+  now creates new sessions (`/new`, `/fork`, `/clone`) in the default
+  directory of the session's cwd instead of the opened file's folder. Pass
+  the folder as `session_dir` to keep the old behaviour.
+  `uses_default_session_dir()` now says whether a custom session directory
+  was given, rather than comparing folders.
+- **Breaking:** OpenRouter's chat-completions image API is renamed from
+  `openrouter-images` to `openrouter-chat-images`; `openrouter-images` now
+  means OpenRouter's `POST /images` endpoint. Custom `models.json` entries
+  with `"api": "openrouter-images"` for chat-completions image models must
+  switch to `openrouter-chat-images`. Image models saved in the model store
+  by pidrei 1.7.0 are migrated on load.
+- The `opencode` default model is `kimi-k3.1-pro`, replacing the removed
+  `kimi-k2.7-code`.
+- OpenRouter responses that stop without output are retried only when
+  OpenRouter reports `native_finish_reason: "MALFORMED_RESPONSE"`, instead
+  of by a list of its clean stop reasons.
+- Model catalog regenerated from models.dev. It no longer lists Claude
+  Sonnet 4.5 for Anthropic, the Gemini 2.5 models for Google Vertex, or
+  `MiniMax-M2.5`, `glm-5` and `kimi-k2.5` for Qwen Token Plan.
+
 ### Fixed
 
 - A request cancelled at the very moment its response arrived could leave
@@ -13,6 +83,111 @@ so `0.82.0.1` would be a PiDrei fix on top of the same Pi 0.82.0.
   the session. This affected aborted image and classifier requests, Mistral
   requests that hit the header timeout, and MCP requests over HTTP (the
   server connection and its sign-in). The response is now closed.
+- A session resumed with another working directory, for example after
+  choosing "continue in current cwd" at the missing-cwd prompt, was treated
+  as stored in a custom `--session-dir`: `/new`, `/fork` and `/clone` saved
+  into the old project's folder, `/resume` All listed only that folder, and
+  the resume hint added `--session-dir`. `/clone` and `/fork` of such a
+  session also went back to the missing cwd. Opening a session no longer
+  creates its session directory; it is created when the first session file
+  is written. The resume hint for a session opened from outside the session
+  directory (`pidrei --session <path>`) gives that path.
+- WSL detection in terminals that start the shell without the WSL
+  environment variables (for example from a systemd user service): the
+  Windows keybinding defaults (`alt+v` image paste, `ctrl+q` follow-up) and
+  the footer's branch polling for repos under `/mnt/<drive>` now apply there
+  too, because all WSL checks share one detection that falls back to
+  `/proc/version`.
+- When the terminal goes away and pidrei learns it from a failed read or
+  write, it now runs the same session cleanup as for SIGHUP (the aborted
+  turn is saved, extensions get `session_shutdown`), without writing to the
+  terminal, and exits with 129 after at most 5 seconds. Before, it exited at
+  once, also when such an error arrived during a shutdown already running.
+- Prefilled fields (the `/model <term>` and `/login <provider>` search,
+  session rename, `/tree` labels) opened with the cursor before the text, so
+  `/model son` followed by typing `net` searched `netson`.
+- Undo in dialogs that clear or prefill their input, such as the `/login`
+  steps and `/scoped-models` search, skipped the cleared or prefilled value
+  and restored older text, and the next kill or yank mixed with text from
+  before the change.
+- `/tree` branch summaries left out the selected user or custom message,
+  which leaves the context and goes back to the editor, so the summary never
+  said what the abandoned branch was asked to do. `session_before_tree`
+  handlers now get that message in `preparation["entriesToSummarize"]`, and
+  `preparation["commonAncestorId"]` is its parent.
+- Selecting a user or custom message that is the current leaf in `/tree` did
+  nothing; it now moves to the message's parent and puts its text in the
+  editor, like any other user message.
+- Shifted characters (uppercase letters, `"`, `:`) were not typed in dialogs
+  and search boxes such as `/login`, `/resume`, `/model` and `/settings` in
+  terminals using xterm `modifyOtherKeys` (xterm, tmux, VS Code, GNOME
+  Terminal, Apple Terminal), and `/tree` search ignored keys in those
+  terminals and with the Kitty keyboard protocol.
+- Shift+Backspace and Shift+Delete did nothing in dialogs, search boxes and
+  `/tree` search with the Kitty keyboard protocol or xterm
+  `modifyOtherKeys`; they now delete as in the editor, through the
+  `tui.editor.deleteCharBackward` and `tui.editor.deleteCharForward`
+  defaults.
+- The `overlay_test` and `overlay_qa_tests` example extensions dropped keys
+  sent as Kitty CSI-u or xterm `modifyOtherKeys` sequences.
+- `pidrei auth print-api-key` and `print-bearer-token` with `--model` and no
+  `--provider` failed with `Model "..." not found` when the key came from an
+  environment variable or a `models.json` `apiKey`.
+- OpenAI Codex WebSocket sessions resent the full history every turn once
+  the output token limit shrank as the context grew.
+- Thinking signatures from Claude via OpenRouter or Bifrost
+  (`openai-completions`) were dropped or merged across `reasoning_details`
+  entries.
+- Google `MALFORMED_RESPONSE` stops
+  (`Provider stopped with: MALFORMED_RESPONSE`) were not retried
+  automatically.
+- OpenCode Go's request body limit
+  (`decoded body exceeds 50331648 bytes`) was retried instead of triggering
+  compaction.
+- Amazon Bedrock `Too many tokens` throttling errors were not retried
+  automatically.
+- `upstream_error: upstream SSE stream failed` gateway errors were not
+  retried automatically.
+- A second `/login` for Anthropic, OpenAI Codex or OpenRouter in the same
+  process, shortly after the first, could fail with `State mismatch.` and
+  wait until it timed out: the browser's spare connection to the first
+  login's callback server answered it. Closing the callback server now
+  closes those connections too.
+- DeepSeek prompt updates were sent in the wrong form: `deepseek-flash` now
+  gets them in place and keeps its cached prefix, and `deepseek-v4-pro` gets
+  one merged leading prompt.
+- Groq rejected tool calls with HTTP 400 `missing properties` when a model
+  left out an optional argument.
+- Gemini 3+ answered follow-ups to tool calls with `400 INVALID_ARGUMENT` on
+  Gemini-compatible hosts that return URL-safe base64 thought signatures.
+- The TUI rendered without colors under GNU screen when an inherited
+  `COLORTERM` advertised truecolor; pidrei now uses 256 colors there unless
+  `PIDREI_TRUE_COLOR=1` or `terminal.trueColor` opts in.
+- Quoted lists lost the quote color after the bullet, and HTML and LaTeX
+  blocks inside quotes did not use the quote color.
+- `@` file autocomplete passed queries that start with `-` to `fd` as
+  options, so `@-test` showed nothing and `@-u` listed ignored files.
+
+### Not ported
+
+- Pi's Windows changes (bash commands passed through an environment variable
+  for Git Bash, with `getShellConfig()`'s `commandTransport`; the
+  `cross-spawn` quoting of MCP commands) and its `minimatch` update: pidrei
+  is POSIX-only and does not use these JavaScript dependencies.
+- Pi's llama.cpp changes (unloaded models in `/model` and their context
+  window): pidrei has no llama.cpp extension.
+- Pi's notice at the next start after the terminal went away: pidrei keeps
+  no crash log. An `EPIPE` or `EIO` that does not come from the terminal and
+  escapes as an uncaught error still exits with 129, where Pi now reports a
+  crash.
+- Pi's fix for codemode scripts that declare `const` or `let` named `tools`
+  or `console`: pidrei's codemode scripts are Python, and a script that
+  rebinds `tools` already ran.
+- Pi's fixes for HTML export dropping `$`, for loaded skills keeping their
+  whole `SKILL.md` in memory, and for two `prompt()` calls reaching an idle
+  session together both starting a run: pidrei did not have these defects.
+- The Radius parts of Pi's changes (its login, and the session ID sent by
+  the `pi-decision` and `pi-image` APIs): Radius is not ported.
 
 ## [1.7.0.0] - 2026-11-29
 

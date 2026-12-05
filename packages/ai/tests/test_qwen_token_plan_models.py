@@ -25,12 +25,9 @@ QWEN_PROVIDERS = {
 }
 
 TEXT_MODELS = [
-    "MiniMax-M2.5",
     "deepseek-v4-pro",
-    "glm-5",
     "glm-5.1",
     "glm-5.2",
-    "kimi-k2.5",
     "kimi-k2.6",
     "kimi-k2.7-code",
     "qwen3.6-flash",
@@ -144,10 +141,8 @@ def test_omits_image_models(provider):
 
 THINKING_MODELS = [
     "deepseek-v4-pro",
-    "glm-5",
     "glm-5.1",
     "glm-5.2",
-    "kimi-k2.5",
     "kimi-k2.6",
     "kimi-k2.7-code",
     "qwen3.6-flash",
@@ -158,7 +153,7 @@ THINKING_MODELS = [
     "qwen3.8-max",
 ]
 
-REASONING_EFFORT_MODELS = ["deepseek-v4-pro", "glm-5", "glm-5.1", "glm-5.2"]
+REASONING_EFFORT_MODELS = ["deepseek-v4-pro", "glm-5.1", "glm-5.2"]
 # Alibaba's DeepSeek API docs list low only for these (models.dev #14664); the undated deepseek-v4-pro stays without it.
 LOW_EFFORT_MODEL_IDS = {"deepseek-v4-flash-0731", "deepseek-v4-pro-0813", "glm-5.3"}
 
