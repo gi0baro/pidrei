@@ -58,6 +58,7 @@ from pidrei_tui import (
 from pidrei_tui.tui import call_sync
 from pidrei_utils import clock
 from pidrei_utils.cancel import CancelToken as AiCancelToken
+from pidrei_utils.timers import Timeout
 
 from ...config import (
     APP_NAME,
@@ -304,8 +305,10 @@ def _is_usage_session_entry(item) -> bool:
     return isinstance(item, dict) and item.get("type") == "usage"
 
 
+# Error codes on stdin, stdout or stderr that mean the terminal is gone:
 # EIO: tty reads/ioctls from an orphaned background process group, or writes after hangup.
 # ENOTTY: the tty was revoked (macOS) and stdin is no longer a terminal.
+# EPIPE: writes after the reader closed.
 _DEAD_TERMINAL_ERRNOS = {errno.EIO, errno.EPIPE, errno.ENOTCONN, errno.ENOTTY}
 
 
@@ -317,6 +320,11 @@ def is_dead_terminal_error(error) -> bool:
     if isinstance(error, termios.error):
         return bool(error.args) and error.args[0] in _DEAD_TERMINAL_ERRNOS
     return False
+
+
+# How long session cleanup may run after the terminal is lost. Nobody is left to press Ctrl+C or
+# close the window, so a hung session_shutdown handler must not keep a headless pidrei alive (#4144).
+_TERMINAL_LOST_EXIT_TIMEOUT_MS = 5000
 
 
 def _partial_truncation_result(content: str) -> TruncationResult:
@@ -836,6 +844,8 @@ class InteractiveMode:
         self._last_sigint_time = 0.0
         self._last_escape_time = 0.0
         self._is_shutting_down = False
+        # Set once by `_handle_terminal_lost`; under `_shutdown_guard` too.
+        self._terminal_lost = False
         # Check-and-set of `_is_shutting_down` for the paths that claim the one
         # shutdown: they run on different tasks (spawned key actions, the
         # signal watcher, /quit, extensions, the crash guard).
@@ -4576,16 +4586,19 @@ class InteractiveMode:
             # cleanup (session_shutdown) BEFORE touching the terminal.
             # Extension teardown such as removing sockets does not write to
             # the tty, so it must not be skipped if a later terminal-restore
-            # write fails on a dead or stalled terminal (see pi #4144).
+            # write fails on a dead or stalled terminal (see pi #4144). If the
+            # terminal is gone, the rest of the restore is skipped and the
+            # shutdown carries on: `_handle_terminal_lost` only bounds it with
+            # its exit timeout.
             await self.runtime_host.dispose()
             await self._theme_controller.disable_auto_sync()
             try:
                 await self.ui.terminal.drain_input(1000)
                 await self.stop()
             except OSError as error:
-                if is_dead_terminal_error(error):
-                    self._emergency_terminal_exit()
-                raise
+                if not is_dead_terminal_error(error):
+                    raise
+                self._handle_terminal_lost()
             # `hard_exit` skips everything still queued.
             await drain_output()
             kill_tracked_detached_children()
@@ -4605,9 +4618,10 @@ class InteractiveMode:
                 self._program_resume.clear()
             await self.stop()
         except OSError as error:
-            if is_dead_terminal_error(error):
-                self._emergency_terminal_exit()
-            raise
+            if not is_dead_terminal_error(error):
+                raise
+            # As on the signal path: the restore is cut short, the shutdown carries on, bounded.
+            self._handle_terminal_lost()
         await self.runtime_host.dispose()
 
         resume_command = format_resume_command(self.session_manager)
@@ -4623,13 +4637,47 @@ class InteractiveMode:
         kill_tracked_detached_children()
         hard_exit(0)
 
-    def _emergency_terminal_exit(self) -> None:
+    def _handle_terminal_lost(self) -> None:
+        """Shut down after the terminal went away (see `_DEAD_TERMINAL_ERRNOS`).
+        No output can be shown and no input can arrive anymore, so running on
+        would leave a headless process nobody can reach. A hangup usually sends
+        SIGHUP as well, which starts the signal shutdown; an orphaned background
+        process group or a revoked tty gets no signal, only failing reads.
+
+        Like the signal shutdown, it disposes the runtime, which emits
+        session_shutdown, so the aborted turn is saved and extensions can stop
+        their work; but it writes nothing to the terminal. A shutdown that is
+        already running finishes on its own. Either way the process exits with
+        129 (128 + SIGHUP) after at most `_TERMINAL_LOST_EXIT_TIMEOUT_MS`,
+        unless that shutdown exits first.
+
+        Synchronous, callable from any thread and more than once: only the
+        first call acts.
+        """
         with self._shutdown_guard:
+            if self._terminal_lost:
+                return
+            self._terminal_lost = True
+            already_shutting_down = self._is_shutting_down
             self._is_shutting_down = True
+
+        def exit_lost() -> None:
+            # dispose() only starts killing a running `!` command (see shutdown()).
+            kill_tracked_detached_children()
+            hard_exit(129)
+
+        Timeout(_TERMINAL_LOST_EXIT_TIMEOUT_MS, exit_lost)
+        if already_shutting_down:
+            return
         kill_tracked_detached_children()
-        # The terminal is gone. Do not run normal shutdown because TUI and
-        # extension cleanup can write restore sequences and re-trigger EIO.
-        hard_exit(129)
+
+        async def dispose_then_exit() -> None:
+            try:
+                await self.runtime_host.dispose()
+            finally:
+                exit_lost()
+
+        tonio.spawn.without_tracking(dispose_then_exit())
 
     async def _uncaught_crash(self, error: BaseException) -> None:
         """Last-resort handler for uncaught exceptions. The TUI puts stdin into
@@ -4637,17 +4685,24 @@ class InteractiveMode:
         tears down the process while leaving the terminal in raw mode with no
         cursor, requiring ``stty sane && reset`` to recover.
 
-        Unlike _emergency_terminal_exit, the terminal is still alive here, so
-        ui.stop() restores cooked mode, the cursor, and disables bracketed
-        paste / Kitty / modifyOtherKeys sequences.
+        Apart from a dead-terminal error, which goes to _handle_terminal_lost,
+        the terminal is still alive here, so ui.stop() restores cooked mode,
+        the cursor, and disables bracketed paste / Kitty / modifyOtherKeys
+        sequences.
 
         Deviation: Node registers this for the process-wide uncaughtException
         event; Python has no equivalent hook with the runtime still usable, so
         the interactive run loop calls it from its own crash guard instead.
         """
-        # A dead terminal is not a pidrei crash. Do not try to restore it.
+        # A dead terminal is not a pidrei crash. Departs from pi, which dropped
+        # this check because Node delivers terminal errors on the std streams,
+        # never here: a failed stdin read and a raw-mode failure arrive through
+        # this handler. The cost: an EPIPE or EIO from something other than the
+        # terminal that escapes a flow exits with 129 quietly, where pi reports
+        # a crash.
         if is_dead_terminal_error(error):
-            self._emergency_terminal_exit()
+            self._handle_terminal_lost()
+            return
         with self._shutdown_guard:
             already_shutting_down = self._is_shutting_down
             self._is_shutting_down = True
@@ -4684,7 +4739,8 @@ class InteractiveMode:
         SIGHUP does not hard-exit: graceful shutdown emits session_shutdown
         first, then attempts terminal restore. A genuinely dead terminal
         surfaces as OSError(EIO) on the restore writes, which shutdown()
-        converts into _emergency_terminal_exit (see pi #4144, #5080).
+        hands to _handle_terminal_lost: that turns the rest of the shutdown
+        into a bounded wait instead of cutting it short (see pi #4144, #5080).
 
         Deviation: pi prepends process listeners and hooks stdout/stderr
         "error" events plus uncaughtException; here the handlers go on the
