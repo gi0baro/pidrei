@@ -16,6 +16,11 @@ Applications add fields of their own: `validate_mcp_server_config` keeps
 fields it does not know for the caller to check afterwards. Entries keep the
 JSON shape (camelCase keys); a field pi checks for `undefined` is checked
 for presence here.
+
+The shape is also a JSON Schema (`config_schema.py`), whose parts
+applications compose into published schemas for their config files. pi
+derives the types below from it; Python cannot, so the TypedDicts stay and
+the schema's tests pin its agreement with this validator.
 """
 
 import re
@@ -91,7 +96,7 @@ class McpOAuthConfig(TypedDict, total=False):
 class McpHttpServerConfig(_McpServerConfigBase):
     """A server reached over Streamable HTTP."""
 
-    type: NotRequired[Literal["http"]]
+    type: NotRequired[Literal["http", "streamable-http"]]
     url: str
     # Sent with every request. The application decides whether values may reference variables.
     headers: NotRequired[dict[str, str]]

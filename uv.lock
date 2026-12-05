@@ -18,6 +18,7 @@ default-groups = ["lint", "test"]
 [manifest.dependency-groups]
 lint = [{ name = "ruff", specifier = "~=0.16.0" }]
 test = [
+    { name = "jsonschema", specifier = "~=4.26" },
     { name = "pyte", specifier = "~=0.8.2" },
     { name = "pytest", specifier = "~=9.1" },
 ]

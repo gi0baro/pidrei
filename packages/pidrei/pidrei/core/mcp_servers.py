@@ -8,9 +8,9 @@ handles `mcp_servers_change`) connects them: the built-in MCP extension, or
 another one that replaced it. A registration nothing handles is reported.
 
 Configs keep the JSON shape of an `mcpServers` entry in `mcp.json`
-(camelCase keys), like pi's objects. The `mcpServers` shape itself (stdio
-and HTTP fields, `oauth`, `enabled`, `description`, `timeout`,
-`protocol`) is pidrei-mcp's; this file adds pidrei's fields to it.
+(camelCase keys), like pi's objects. That shape is the one of the published
+`mcp.json` schema (`mcp_config_schema.py`: pidrei-mcp's shared `mcpServers`
+fields and pidrei's own), as validated here.
 """
 
 import copy
@@ -56,43 +56,18 @@ def is_mcp_tool_name(name: str) -> bool:
 # - "hidden": tools are registered but unreachable.
 type McpExposure = Literal["codemode", "deferred", "direct", "hidden"]
 
-_MCP_EXPOSURES: tuple[str, ...] = ("codemode", "deferred", "direct", "hidden")
+# The exposures a server or tool may have, as validated configs name them.
+MCP_EXPOSURES: tuple[McpExposure, ...] = ("codemode", "deferred", "direct", "hidden")
 
 # Older exposure names, accepted in configs and replaced by their current name when validated.
-_MCP_EXPOSURE_ALIASES: dict[str, McpExposure] = {"codemode-deferred": "codemode"}
+MCP_EXPOSURE_ALIASES: dict[str, McpExposure] = {"codemode-deferred": "codemode"}
 
-# A server config: `{"command", "args"?, "env"?, "cwd"?}` (stdio) or
-# `{"url", "headers"?, "oauth"?, "auth"?}` (streamable HTTP), plus the common
-# `exposure`, `toolExposure`, `description`, `enabled`, `timeout` and
-# `protocol` (`description`, `enabled`, `timeout` and `protocol` are
-# pidrei-mcp's shared fields).
-#
-# - `description`: what the server offers, in a sentence. The `mcp_servers`
-#   system prompt section lists the server with it, tool search ranks the
-#   server's tools by it, and codemode's `describe_namespace()` returns it.
-# - `protocol`: `"auto"` (default): `initialize`, and MCP 2026-07-28
-#   (stateless) only for servers that reject it. `"2026-07-28"`: only the
-#   stateless revision, also for servers that speak both.
-# - `oauth.clientName`: `client_name` sent with dynamic client registration,
-#   for servers that only accept known clients. Default: `pidrei`.
-# - `oauth.clientRegistration`: how pidrei identifies itself without
-#   `clientId`. `"auto"` (default): pi's Client ID Metadata Document on pi.dev
-#   when the authorization server supports it for public clients, otherwise
-#   dynamic client registration; with `clientName` or a `callbackUrl` other
-#   than `/callback` on localhost or 127.0.0.1, always dynamic client
-#   registration. pidrei is not pi, so `"auto"` always registers dynamically
-#   (`_pi_settings` in `extensions/mcp/oauth.py`).
-#   `"cimd"`: always the document, and sign-in fails without support.
-#   `"dcr"`: always dynamic client registration.
-# - `oauth.authServerMetadataUrl`: authorization server metadata document
-#   (RFC 8414 or OpenID Connect discovery) to use instead of discovery through
-#   the server, for servers that advertise a wrong authorization server or
-#   none. The document is trusted as configured. Must use https, except on
-#   loopback hosts.
-# - `auth`: `{"provider": "<provider>"}` sends the token of a provider login
-#   (`/login <provider>`) instead of using OAuth. Not allowed in project
-#   `mcp.json` files, and requires https except on loopback hosts, since it
-#   sends the credential to `url`.
+# A validated server config: `{"command", "args"?, "env"?, "cwd"?}` (stdio)
+# or `{"url", "headers"?, "oauth"?, "auth"?}` (streamable HTTP), plus the
+# common `exposure`, `toolExposure`, `description`, `enabled`, `timeout` and
+# `protocol`, with exposure aliases resolved to their current names (which
+# the published schema still accepts). Each field is described in the
+# schema (`mcp_config_schema.py`).
 type McpServerConfig = dict[str, Any]
 
 
@@ -110,12 +85,12 @@ def is_client_metadata_document_callback(callback_url: str | None) -> bool:
 
 
 def _is_exposure(value: Any) -> bool:
-    return isinstance(value, str) and value in _MCP_EXPOSURES
+    return isinstance(value, str) and value in MCP_EXPOSURES
 
 
 def _resolve_exposure_alias(value: Any) -> Any:
     """The exposure an alias stands for; other values are returned unchanged."""
-    return _MCP_EXPOSURE_ALIASES.get(value, value) if isinstance(value, str) else value
+    return MCP_EXPOSURE_ALIASES.get(value, value) if isinstance(value, str) else value
 
 
 def _resolve_exposure_aliases(value: dict[str, Any]) -> dict[str, Any]:
@@ -151,7 +126,7 @@ def get_mcp_tool_exposure(config: McpServerConfig, tool_name: str) -> McpExposur
 
 def _check_exposures(entry: dict[str, Any]) -> str | None:
     """Checks `exposure` and `toolExposure`, after aliases were resolved. Returns an error message."""
-    exposures = ", ".join(f'"{exposure}"' for exposure in _MCP_EXPOSURES)
+    exposures = ", ".join(f'"{exposure}"' for exposure in MCP_EXPOSURES)
     if "exposure" in entry and not _is_exposure(entry["exposure"]):
         return f"exposure must be one of {exposures}"
     if "toolExposure" in entry:

@@ -4,6 +4,9 @@ pi checks documents with TypeBox's compiled validator; here the rendered
 schemas run through `jsonschema`. The schemas live at PiDrei's own URLs and
 describe PiDrei's settings (see `pidrei/core/settings_schema.py`), so the
 theme title and the schema URLs follow the app-name rename.
+
+pi's compile-time key-parity guard of the `mcp.json` schema against its
+runtime config types is TypeScript-only: not mirrored.
 """
 
 import importlib.util
@@ -14,9 +17,16 @@ import jsonschema
 import pytest
 
 from pidrei.core.keybindings import KeybindingsManager
+from pidrei.core.mcp_servers import validate_mcp_server_config
 from pidrei.core.model_config import ModelConfig
 from pidrei.core.settings_manager import SettingsManager
 from pidrei.core.settings_schema import SETTINGS_SCHEMA
+from pidrei.extensions.mcp.config import (
+    OVERRIDE_KEYS,
+    McpServerConfigPatch,
+    load_mcp_config,
+    update_mcp_server_config,
+)
 from pidrei.modes.interactive.theme import validate_theme_json
 
 
@@ -48,13 +58,14 @@ def _validator(schema: dict) -> jsonschema.Draft202012Validator:
     return jsonschema.Draft202012Validator(schema)
 
 
-def test_matches_the_four_committed_artifacts():
+def test_matches_the_five_committed_artifacts():
     rendered = render_config_schemas()
     assert list(rendered) == [
         "schemas/models.schema.json",
         "schemas/settings.schema.json",
         "schemas/keybindings.schema.json",
         "schemas/theme.schema.json",
+        "schemas/mcp.schema.json",
     ]
     for relative_path, expected in rendered.items():
         committed = (PACKAGE_DIRECTORY / relative_path).read_text(encoding="utf-8")
@@ -137,12 +148,137 @@ def test_preserves_moved_model_and_settings_guidance():
             {"app.session.new": 42},
             id="keybindings.json",
         ),
+        pytest.param(
+            "schemas/mcp.schema.json",
+            {
+                "$schema": _schema_url("mcp"),
+                "mcpServers": {
+                    "filesystem": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "."]},
+                    "docs": {
+                        "url": "https://example.com/mcp",
+                        "headers": {"Authorization": "Bearer ${DOCS_TOKEN}"},
+                        "oauth": {"clientId": "my-client", "callbackPort": 8765},
+                        "exposure": "deferred",
+                        "toolExposure": {"search": "direct", "delete_*": "hidden"},
+                    },
+                    "internal-tools": {"enabled": False},
+                },
+                "autoEnableCodemode": False,
+            },
+            {"mcpServers": {"server": {"command": 42}}},
+            id="mcp.json",
+        ),
     ],
 )
 def test_validates_representative_documents(artifact, valid, invalid):
     validator = _validator(_rendered(artifact))
     assert validator.is_valid(valid)
     assert not validator.is_valid(invalid)
+
+
+def test_names_exactly_the_fields_the_loader_lets_project_override_entries_set():
+    schema = _rendered("schemas/mcp.schema.json")
+    entries = schema["properties"]["mcpServers"]["patternProperties"]["^[A-Za-z0-9_-]+$"]["anyOf"]
+    override = next((entry for entry in entries if "required" not in entry), {})
+    assert sorted(override.get("properties", {})) == sorted(OVERRIDE_KEYS)
+
+
+@pytest.mark.tonio
+async def test_accepts_schema_in_mcp_json_and_keeps_it_when_mcp_saves_a_change(tmp_path):
+    path = tmp_path / "mcp.json"
+    path.write_text(
+        json.dumps({"$schema": _schema_url("mcp"), "mcpServers": {"docs": {"command": "server"}}}), encoding="utf-8"
+    )
+
+    loaded = await load_mcp_config(agent_dir=str(tmp_path), cwd=str(tmp_path), project_trusted=False)
+    assert loaded.errors == []
+    assert [server.name for server in loaded.servers] == ["docs"]
+
+    await update_mcp_server_config(str(path), "docs", McpServerConfigPatch(enabled=False))
+    assert json.loads(path.read_text(encoding="utf-8")) == {
+        "$schema": _schema_url("mcp"),
+        "mcpServers": {"docs": {"command": "server", "enabled": False}},
+    }
+
+
+def test_agrees_with_the_mcp_json_runtime_validator():
+    validator = _validator(_rendered("schemas/mcp.schema.json"))
+
+    def check_entry(entry) -> bool:
+        return validator.is_valid({"mcpServers": {"server": entry}})
+
+    # Entries the runtime accepts must validate.
+    for entry in (
+        {"command": "npx", "args": ["-y", "server"], "env": {"KEY": "${KEY}"}, "cwd": "./tools", "timeout": 30},
+        {"type": "stdio", "command": "server", "description": "Local tools", "enabled": False},
+        {"command": "server", "exposure": "codemode-deferred"},
+        {"url": "https://example.com/mcp", "headers": {"Authorization": "Bearer x"}},
+        {"type": "streamable-http", "url": "https://example.com/mcp", "auth": {"provider": "anthropic"}},
+        {
+            "url": "https://example.com/mcp",
+            "oauth": {
+                "clientId": "client",
+                "clientSecret": "${SECRET}",
+                "callbackUrl": "http://127.0.0.1:8080/cb",
+                "callbackPort": 8080,
+                "scope": "read write",
+                "clientName": "pi",
+                "clientRegistration": "dcr",
+                "authServerMetadataUrl": "https://example.okta.com/.well-known/openid-configuration",
+            },
+        },
+        {"url": "https://example.com/mcp", "exposure": "hidden", "toolExposure": {"get_*": "direct"}},
+    ):
+        assert not isinstance(validate_mcp_server_config("server", entry), str), json.dumps(entry)
+        assert check_entry(entry), json.dumps(entry)
+
+    # Entries both the runtime and the schema reject.
+    for entry in (
+        {"command": "server", "exposure": "codemod"},
+        {"command": "server", "timeout": 0},
+        {"command": "server", "toolExposure": {"tool": "everywhere"}},
+        {"command": "server", "args": "-y server"},
+        {"command": "server", "env": {"A\nB": 42}},
+        {"type": "sse", "url": "https://example.com/sse"},
+        {"url": "ftp://example.com/mcp"},
+        {"url": "https://"},
+        {"url": "https://example.com/mcp", "auth": {"provider": ""}},
+        {"url": "https://example.com/mcp", "oauth": {"callbackPort": 0}},
+        {"url": "https://example.com/mcp", "oauth": {"callbackUrl": "http://example.com/cb"}},
+        {"url": "https://example.com/mcp", "oauth": {"callbackUrl": "http://localhost/cb?x=1"}},
+        {"url": "https://example.com/mcp", "oauth": {"clientName": ""}},
+        {"url": "https://example.com/mcp", "oauth": {"clientName": "  "}},
+        {"url": "https://example.com/mcp", "oauth": {"clientRegistration": "manual"}},
+        {"url": "https://example.com/mcp", "oauth": {"authServerMetadataUrl": "http://example.com/metadata"}},
+    ):
+        assert isinstance(validate_mcp_server_config("server", entry), str), json.dumps(entry)
+        assert not check_entry(entry), json.dumps(entry)
+
+    # The runtime keeps unknown fields; the schema flags them so editors catch mistyped keys.
+    typo = {"command": "server", "exposur": "direct"}
+    assert not isinstance(validate_mcp_server_config("server", typo), str)
+    assert not check_entry(typo)
+
+    # Same at the top level, where a mistyped key silently loads zero servers.
+    assert validator.is_valid({})
+    assert not validator.is_valid({"mcpSevers": {"server": {"command": "server"}}})
+    assert not validator.is_valid({"autoEnableCodeMode": True})
+
+    # Server names outside the runtime's allowed characters are rejected.
+    assert not validator.is_valid({"mcpServers": {"bad name": {"command": "server"}}})
+
+    # Documented intentional strictness (see mcp_config_schema.py): the runtime accepts these.
+    uppercase_scheme = {"url": "HTTPS://example.com/mcp"}
+    assert not isinstance(validate_mcp_server_config("server", uppercase_scheme), str)
+    assert not check_entry(uppercase_scheme)
+    both_transports = {"url": "https://example.com/mcp", "command": "server"}
+    assert not isinstance(validate_mcp_server_config("server", both_transports), str)
+    assert not check_entry(both_transports)
+
+    # Documented cross-field looseness: the runtime rejects auth over plain http off loopback.
+    auth_over_http = {"url": "http://example.com/mcp", "auth": {"provider": "corp"}}
+    assert isinstance(validate_mcp_server_config("server", auth_over_http), str)
+    assert check_entry(auth_over_http)
 
 
 def test_rejects_non_positive_model_token_limits():

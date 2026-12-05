@@ -1,7 +1,8 @@
 """Configuration schema generator — Python port of pi's scripts/generate-schemas.ts.
 
-Renders the JSON Schemas of models.json, settings.json, keybindings.json and
-theme files from the schemas the runtime uses, into
+Renders the JSON Schemas of models.json, settings.json, keybindings.json,
+theme files and mcp.json from their schema modules (all but mcp.json's are
+the ones the runtime validates with), into
 `packages/pidrei/pidrei/schemas/<name>.schema.json` (shipped in the wheel, and
 published at their GitHub raw URLs for editors). Selected repeated schemas
 become `$defs` entries referenced with `$ref`, keeping each use's annotations.
@@ -17,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from pidrei.core.keybindings_schema import KEYBINDING_VALUE_SCHEMA, KEYBINDINGS_SCHEMA
+from pidrei.core.mcp_config_schema import MCP_CONFIG_SCHEMA, MCP_EXPOSURE_SCHEMA, MCP_OAUTH_SCHEMA
 from pidrei.core.model_config import MODELS_CONFIG_SCHEMA
 from pidrei.core.settings_schema import SETTINGS_SCHEMA
 from pidrei.modes.interactive.theme.theme_schema import COLOR_VALUE_SCHEMA, THEME_JSON_SCHEMA
@@ -51,6 +53,7 @@ SCHEMA_ARTIFACTS: tuple[tuple[str, Mapping[str, Any], Mapping[str, Mapping[str, 
     ("settings.schema.json", SETTINGS_SCHEMA, {"ModelThinkingLevel": MODEL_THINKING_LEVEL_SCHEMA}),
     ("keybindings.schema.json", KEYBINDINGS_SCHEMA, {"KeybindingValue": KEYBINDING_VALUE_SCHEMA}),
     ("theme.schema.json", THEME_JSON_SCHEMA, {"ColorValue": COLOR_VALUE_SCHEMA}),
+    ("mcp.schema.json", MCP_CONFIG_SCHEMA, {"McpExposure": MCP_EXPOSURE_SCHEMA, "McpOAuth": MCP_OAUTH_SCHEMA}),
 )
 
 SCHEMA_ANNOTATION_KEYS = frozenset(
