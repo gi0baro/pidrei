@@ -9,7 +9,11 @@ through instances, instance overrides of frozen prototypes, and errors whose
 name or message is not a string): here the prelude runs in the host, out of a
 script's reach, values cross as Python objects, and an error's name and
 message are always strings. A script's value is its last line, not a
-`return` (Monty's checker rejects a top-level `return`). Cases with no pi
+`return` (Monty's checker rejects a top-level `return`). pi's "allows a local
+%s %s declaration" (`const`/`let` `tools`/`console`, the globals reached
+through `globalThis`) has no Python form: there is no `console` global and no
+block-scoped declaration, so it joins "assignments to tools affect only that
+script" as a type-checked script rebinding `tools`. Cases with no pi
 counterpart are at the end: the type check, `all_settled`, `call_tool`,
 refused positional arguments, dropped `None` arguments, the execution cap and
 output merging.
@@ -935,6 +939,10 @@ async def test_assignments_to_tools_affect_only_that_script(make_sandbox):
     sandbox = make_sandbox([echo], type_check=False)
     assert (await sandbox.execute("tools = None\ntools")).value is None
     assert (await sandbox.execute("await tools.echo(x=1)")).value == {"x": 1}
+    # pi's "allows a local %s %s declaration": a script rebinding `tools` runs under the type check.
+    checked = make_sandbox([echo])
+    assert (await checked.execute("tools = await tools.echo(x=1)\ntools")).value == {"x": 1}
+    assert (await checked.execute("await tools.echo(x=2)")).value == {"x": 2}
 
 
 # -- pidrei additions --------------------------------------------------------

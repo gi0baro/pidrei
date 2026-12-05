@@ -105,6 +105,7 @@ from .extensions.types import (
     ToolLoadout,
     ToolNamespace,
     ToolReach,
+    UsageRecord,
 )
 from .mcp_servers import create_tool_name_matcher, is_mcp_tool_name
 from .messages import BashExecutionMessage, CustomMessage, convert_to_llm
@@ -4010,6 +4011,12 @@ class AgentSession:
             if entry is not None:
                 self._emit(EntryAppendedEvent(entry=entry))
 
+        async def append_usage_action(record: UsageRecord) -> None:
+            entry = await self.session_manager.append_usage(
+                record.kind, record.provider, record.model, record.usage, record.note
+            )
+            self._emit(EntryAppendedEvent(entry=entry))
+
         async def set_model_action(model: Model) -> bool:
             if not self._model_runtime.has_configured_auth(model.provider):
                 return False
@@ -4044,10 +4051,11 @@ class AgentSession:
                 "send_message": send_message_action,
                 "send_user_message": send_user_message_action,
                 "append_entry": append_entry_action,
+                "append_usage": append_usage_action,
                 "set_session_name": lambda name: self.set_session_name(name),
                 "get_session_name": lambda: self.session_manager.get_session_name(),
                 "set_label": lambda entry_id, label: self.session_manager.append_label_change(entry_id, label),
-                # `set_session_name`/`set_label`/`append_entry`/`set_thinking_level`
+                # `set_session_name`/`set_label`/`append_entry`/`append_usage`/`set_thinking_level`
                 # now return coroutines; `loader.py` awaits them.
                 "get_active_tools": lambda: self.get_active_tool_names(),
                 "get_all_tools": lambda: self.get_all_tools(),

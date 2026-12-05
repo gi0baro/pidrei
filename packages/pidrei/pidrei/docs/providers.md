@@ -5,6 +5,8 @@ environment variables or the auth file. Amazon Bedrock and Google Vertex AI can
 also use ambient cloud credentials. `/login [provider]` shows the methods a
 provider supports.
 
+To use a plan you already pay for, see [Subscriptions](subscriptions.md).
+
 pidrei starts from the catalog bundled with the package and may overlay newer
 catalog data from pi.dev for configured providers. Refreshed catalogs are
 cached in `~/.pidrei/agent/models-store.json` and stay available offline;

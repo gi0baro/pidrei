@@ -201,7 +201,7 @@ async def read_clipboard_image(options: dict | None = None) -> dict | None:
     image: dict | object | None = _FAILED
 
     if platform == "linux":
-        wsl = await tonio.spawn_blocking(is_wsl_blocking, env)
+        wsl = await tonio.spawn_blocking(is_wsl_blocking, platform, env)
         if is_wayland_session(env) or wsl:
             image = await _read_clipboard_image_via_wl_paste()
         if image is _FAILED:

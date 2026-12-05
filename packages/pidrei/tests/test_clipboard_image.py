@@ -9,16 +9,23 @@ assert pidrei's end of the chain instead: no image. pi's Termux case is not
 mirrored: Android is not a pidrei platform.
 """
 
+import builtins
 import contextlib
 
 import pytest
 from tonio.colored import fs
 
-from pidrei.utils import clipboard_image
+from pidrei.utils import clipboard_image, wsl
 from pidrei.utils.clipboard_image import read_clipboard_image
 
 
 PNG = bytes([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52])
+
+
+def _open_hiding_proc_version(path, *args, **kwargs):
+    if path == "/proc/version":
+        raise FileNotFoundError("ENOENT")
+    return builtins.open(path, *args, **kwargs)
 
 
 @contextlib.contextmanager
@@ -32,9 +39,12 @@ def _commands(result):
 
     original = clipboard_image.run_clipboard_command
     clipboard_image.run_clipboard_command = run
+    # Tests select WSL through its variables; hide the host's /proc/version so a WSL host behaves like any Linux host.
+    wsl.open = _open_hiding_proc_version
     try:
         yield calls
     finally:
+        del wsl.open
         clipboard_image.run_clipboard_command = original
 
 

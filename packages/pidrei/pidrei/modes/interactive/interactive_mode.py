@@ -352,12 +352,14 @@ def _is_unknown_model(model) -> bool:
     return model is not None and model.provider == "unknown" and model.id == "unknown" and model.api == "unknown"
 
 
-def _llama_cpp_post_login_guidance(action_label: str, loaded_model_count: int) -> str:
-    return (
-        f"{action_label}. No llama.cpp models are loaded. Use /llama to load a model, then /model to select it."
-        if loaded_model_count == 0
-        else f"{action_label}. Use /model to select a loaded llama.cpp model, or /llama to manage models."
-    )
+def _llama_cpp_post_login_guidance(action_label: str, available_model_count: int) -> tuple[str | None, str | None]:
+    """`(status, error)`: pi's `{ status }` or `{ error }`."""
+    if available_model_count == 0:
+        return None, (
+            f"{action_label}. No llama.cpp models are available. Use /llama to download or load a model, "
+            "then /model to select it."
+        )
+    return f"{action_label}. Use /model to select a llama.cpp model.", None
 
 
 _SAFE_SHELL_VALUE_RE = re.compile(r"[^a-zA-Z0-9_\-./~:@]")
@@ -3703,8 +3705,10 @@ class InteractiveMode:
             elif entry.get("type") == "custom":
                 self._add_custom_entry_to_chat(entry)
                 self.ui.request_render()
-            elif entry.get("type") == "usage" and entry.get("kind") == "cache_warm":
-                self._add_cache_warming_usage(entry)
+            elif entry.get("type") == "usage":
+                # Every usage entry changes the footer's totals; only cache warming has a transcript notice.
+                if entry.get("kind") == "cache_warm":
+                    self._add_cache_warming_usage(entry)
                 self.ui.request_render()
             elif entry.get("type") == "custom_message" and entry.get("display"):
                 self._add_message_to_chat(
@@ -6516,26 +6520,32 @@ class InteractiveMode:
                 pending_steps.pop(0)()
 
         session = self.session
+        # Matches LLAMA_PROVIDER_ID from pi's built-in llama extension, which pidrei does not
+        # ship; kept inline so a provider registered under that id gets the same guidance.
+        is_llama_cpp = provider_id == "llama.cpp"
         # Dynamic catalogs may be empty until the first authenticated network refresh.
-        defer_selection = (
-            _is_unknown_model(previous_model)
-            and provider_id in DEFAULT_MODEL_PER_PROVIDER
-            and not any(
-                model.provider == provider_id and model.id == DEFAULT_MODEL_PER_PROVIDER[provider_id]
-                for model in session.model_runtime.get_available_snapshot()
+        defer_selection = _is_unknown_model(previous_model) and (
+            is_llama_cpp
+            or (
+                provider_id in DEFAULT_MODEL_PER_PROVIDER
+                and not any(
+                    model.provider == provider_id and model.id == DEFAULT_MODEL_PER_PROVIDER[provider_id]
+                    for model in session.model_runtime.get_available_snapshot()
+                )
             )
         )
 
         async def finish_authentication(then: Callable[[], None] | None = None) -> None:
             selected_model = None
+            selection_status: str | None = None
             selection_error: str | None = None
             if _is_unknown_model(previous_model):
                 available_models = self.session.model_runtime.get_available_snapshot()
                 provider_models = [model for model in available_models if model.provider == provider_id]
-                # Matches LLAMA_PROVIDER_ID from pi's built-in llama extension, which pidrei does not
-                # ship; kept inline so a provider registered under that id gets the same guidance.
-                if provider_id == "llama.cpp":
-                    selection_error = _llama_cpp_post_login_guidance(action_label, len(provider_models))
+                if is_llama_cpp:
+                    selection_status, selection_error = _llama_cpp_post_login_guidance(
+                        action_label, len(provider_models)
+                    )
                 elif provider_id not in DEFAULT_MODEL_PER_PROVIDER:
                     selection_error = (
                         f'{action_label}, but no default model is configured for provider "{provider_id}". '
@@ -6578,6 +6588,9 @@ class InteractiveMode:
                         f"{action_label}. Selected {selected_model.id}. Credentials saved to {get_auth_path()}"
                     )
                     self._spawn_flow(self._maybe_warn_about_anthropic_subscription_auth(selected_model))
+                elif selection_status:
+                    self.show_status(f"{selection_status} Credentials saved to {get_auth_path()}")
+                    self._spawn_flow(self._maybe_warn_about_anthropic_subscription_auth())
                 else:
                     self.show_status(f"{action_label}. Credentials saved to {get_auth_path()}")
                     if selection_error:

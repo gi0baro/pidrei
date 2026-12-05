@@ -140,7 +140,7 @@ async def copy_to_clipboard(text: str, write_terminal: Callable[[str], None]) ->
             copied = True
             break
     osc52_emitted = False
-    if not copied and p == "linux" and await tonio.spawn_blocking(is_wsl_blocking, env):
+    if not copied and await tonio.spawn_blocking(is_wsl_blocking, p, env):
         # Windows Terminal supports OSC 52; prefer it over the slower PowerShell round trip.
         if env.get("WT_SESSION"):
             osc52_emitted = _emit_osc52(text, write_terminal)

@@ -66,6 +66,7 @@ from .types import (
     RegisteredTool,
     ToolDefinition,
     ToolRendererResolver,
+    UsageRecord,
 )
 
 
@@ -407,6 +408,12 @@ class ExtensionAPI:
     async def append_entry(self, custom_type: str, data: Any = None) -> None:
         self._assert_active()
         await self._action("append_entry")(custom_type, data)
+
+    async def append_usage(self, record: UsageRecord) -> None:
+        """Record model usage that the session's own messages do not carry, such as a subagent's run in its
+        own session. Session totals and the footer count it; it is not sent to the LLM."""
+        self._assert_active()
+        await self._action("append_usage")(record)
 
     async def set_session_name(self, name: str) -> None:
         self._assert_active()
