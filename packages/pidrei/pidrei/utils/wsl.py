@@ -21,7 +21,8 @@ def is_wsl_blocking(platform: str = sys.platform, env=None) -> bool:
         return True
 
     try:
-        with open("/proc/version", encoding="utf-8") as f:
+        # `errors="replace"`: pi's UTF-8 read replaces invalid bytes instead of failing.
+        with open("/proc/version", encoding="utf-8", errors="replace") as f:
             release = f.read()
         return re.search(r"microsoft|wsl", release, re.IGNORECASE) is not None
     except OSError:

@@ -90,7 +90,8 @@ class _JsonRequestClient:
         except BaseException:
             http.abandon_response(response)
             raise
-        return response.status_code, response_headers, body.decode("utf-8", "replace")
+        # `utf-8-sig`: pi's `Response.json()` and `text()` drop a leading BOM.
+        return response.status_code, response_headers, body.decode("utf-8-sig", "replace")
 
 
 async def post_json_request(

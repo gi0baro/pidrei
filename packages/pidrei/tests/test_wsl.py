@@ -53,7 +53,7 @@ def test_detects_wsl_from_the_kernel_release_when_the_wsl_variables_are_missing(
     # A shell started by a systemd user service (the Rex terminal) has no WSL variables.
     proc_version.release = WSL2_RELEASE
     assert is_wsl_blocking("linux", {}) is True
-    assert proc_version.calls == [("/proc/version", {"encoding": "utf-8"})]
+    assert proc_version.calls == [("/proc/version", {"encoding": "utf-8", "errors": "replace"})]
 
 
 def test_is_false_on_plain_linux_and_when_proc_version_cannot_be_read(proc_version):

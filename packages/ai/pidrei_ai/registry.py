@@ -1030,7 +1030,10 @@ class Models:
         # Explicit request options win per-field; the Models-only transform runs last.
         api_key = options.api_key if options is not None and options.api_key is not None else auth.api_key
         request_model = replace(model, base_url=auth.base_url) if auth.base_url else model
-        session_id = options.session_id if isinstance(options, StreamOptions) else None
+        # pi's `"sessionId" in options`: the option classes that declare it.
+        session_id = (
+            options.session_id if isinstance(options, (StreamOptions, ClassifierOptions, ImagesOptions)) else None
+        )
         headers = merge_headers(
             merge_headers(get_opencode_session_headers(request_model, session_id), auth.headers),
             options.headers if options is not None else None,

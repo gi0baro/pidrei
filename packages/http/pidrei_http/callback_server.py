@@ -109,25 +109,33 @@ class CallbackServer:
         self._listener.close()
 
     def close_all_connections(self) -> None:
-        """node's `server.closeAllConnections()`, called after `close()`: drop
-        every accepted connection, idle or not. A connection accepted
-        concurrently is dropped as soon as it registers."""
+        """node's `server.closeAllConnections()`, called after `close()`: end
+        every accepted connection. A connection accepted concurrently is
+        dropped as soon as it registers.
+
+        A served connection's socket has one closer, httpunk, which also
+        closes it when the client hangs up; a `close()` on the stream from
+        here could land on a socket that is closing at that moment. So each
+        connection is ended through its `graceful_shutdown()`: one waiting for
+        a request (also one that never sent any) is closed at once, one in an
+        exchange ends with its response. The call is async and this is not
+        (the flows call it from a `finally`), so it is detached."""
         with self._lock:
             self._connections_closed = True
             connections, self._connections = self._connections, set()
-        for stream in connections:
-            stream.close()
+        for connection in connections:
+            tonio.spawn.without_tracking(connection.graceful_shutdown())
 
-    def _track(self, stream: Any) -> bool:
+    def _track(self, connection: Any) -> bool:
         with self._lock:
             if self._connections_closed:
                 return False
-            self._connections.add(stream)
+            self._connections.add(connection)
             return True
 
-    def _untrack(self, stream: Any) -> None:
+    def _untrack(self, connection: Any) -> None:
         with self._lock:
-            self._connections.discard(stream)
+            self._connections.discard(connection)
 
 
 def _to_callback_request(request: Any) -> CallbackRequest:
@@ -142,11 +150,13 @@ def _to_callback_request(request: Any) -> CallbackRequest:
 
 
 async def _serve_connection(server: CallbackServer, stream: Any, handle: CallbackHandler) -> None:
-    if not server._track(stream):
+    connection = http.h1_server(stream)
+    if not server._track(connection):
+        # Never served: the stream is still this coroutine's alone.
         stream.close()
         return
     try:
-        async with http.h1_server(stream) as connection:
+        async with connection:
             async for request in connection:
                 await request.read()  # an OAuth redirect carries no body; drain for keep-alive
                 response = await handle(_to_callback_request(request))
@@ -165,7 +175,7 @@ async def _serve_connection(server: CallbackServer, stream: Any, handle: Callbac
         # the flow, which is waiting on its own future.
         pass
     finally:
-        server._untrack(stream)
+        server._untrack(connection)
 
 
 async def start_callback_server(*, host: str, port: int, handle: CallbackHandler) -> CallbackServer:

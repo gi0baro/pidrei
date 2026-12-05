@@ -83,6 +83,12 @@ Tracks [Pi 1.8.0](https://github.com/earendil-works/pi/releases/tag/v1.8.0).
   the session. This affected aborted image and classifier requests, Mistral
   requests that hit the header timeout, and MCP requests over HTTP (the
   server connection and its sign-in). The response is now closed.
+- A quit, `/new`, `/compact` or abort that waits for the session to become
+  idle could wait forever when the run or compaction ended on its own at the
+  same instant.
+- A JSON response that starts with a byte order mark is read as Pi reads it,
+  instead of failing to parse (classifier requests and OpenRouter image
+  generation).
 - A session resumed with another working directory, for example after
   choosing "continue in current cwd" at the missing-cwd prompt, was treated
   as stored in a custom `--session-dir`: `/new`, `/fork` and `/clone` saved

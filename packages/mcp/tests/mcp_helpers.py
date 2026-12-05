@@ -4,8 +4,8 @@ and OAuth tests.
 pi's are node `http` servers; these are httpunk's (through the pidrei-http
 seam), served one connection per coroutine. `loopback_servers` gives a test
 its servers and a shared client without keep-alive, so a connection ends with
-its exchange. When the test ends the servers drop whatever connections are
-left, as pi's helper does, and wait for every coroutine they started. A
+its exchange. When the test ends the servers end whatever connections are
+left (pi's helper drops them) and wait for every coroutine they started. A
 handler that holds a response open waits on `request.peer_closed()`, which
 resolves once the client hangs up.
 
@@ -60,16 +60,16 @@ class _Server:
         self.connections: list[tuple[Any, tonio.Event]] = []
         self.stopped = tonio.Event()
 
-    async def serve(self, stream: Any, done: tonio.Event) -> None:
+    async def serve(self, connection: Any, done: tonio.Event) -> None:
         try:
-            async with http.h1_server(stream) as server:
+            async with connection as server:
                 async for request in server:
                     try:
                         await self.handler(request, self.origin)
                     except Exception:
                         break
         except Exception:
-            # The connection was dropped under a read: by its client, or by `close()`.
+            # The connection was dropped under a read by its client.
             pass
         finally:
             done.set()
@@ -81,24 +81,30 @@ class _Server:
                     stream = await self.listener.accept()
                 except Exception:
                     return
+                connection = http.h1_server(stream)
                 done = tonio.Event()
-                self.connections.append((stream, done))
-                tonio.spawn.without_tracking(self.serve(stream, done))
+                self.connections.append((connection, done))
+                tonio.spawn.without_tracking(self.serve(connection, done))
         finally:
             self.stopped.set()
 
     async def close(self) -> None:
-        """Stop accepting, drop every connection (pi's `closeAllConnections`)
-        and wait for the accept loop and each connection's coroutine to end:
-        none of them may still be parked on its socket when the test body
-        returns. A connection that never carried a request (a client that
-        gave up while connecting) is dropped like any other."""
+        """Stop accepting, end every connection and wait for the accept loop
+        and each connection's coroutine: none of them may still be parked on
+        its socket when the test body returns.
+
+        A connection's socket has one closer, httpunk, which also closes it
+        when the client hangs up; closing the stream from here as well is a
+        second `close()` on a socket that may be closing at that moment. So a
+        connection is ended through `graceful_shutdown()`: one waiting for a
+        request (also one that never carried any) is closed at once, one in
+        an exchange ends with its response."""
         self.listener.close()
         await self._ended(self.stopped, "its accept loop")
-        for stream, done in self.connections:
+        for connection, done in self.connections:
             if not done.is_set():
-                stream.close()
-        for _stream, done in self.connections:
+                await connection.graceful_shutdown()
+        for _connection, done in self.connections:
             await self._ended(done, "a connection")
 
     async def _ended(self, event: tonio.Event, what: str) -> None:

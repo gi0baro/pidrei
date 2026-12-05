@@ -625,6 +625,13 @@ class McpServerConnection:
                 and tools_capability.get("listChanged")
             ):
                 # pi's `void`: the watch runs on its own while `client` is the connection's.
+                # Known limit: pi hands `subscriptions/listen` to the transport
+                # before the connection can be used; here it is queued by the
+                # watch, after `client` was published above. A tool call that
+                # goes out first (the call that caused this connect) and
+                # itself changes the server's tools is missed when the server
+                # handles it before it reads the listen request: the list is
+                # then stale until the next change or connect.
                 tonio.spawn.without_tracking(self._watch_tool_changes(client))
             return client
         except Exception:

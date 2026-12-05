@@ -1008,7 +1008,12 @@ class ModelRuntime:
         provider_options = options if options is not None else default_options()
         transform_headers = provider_options.transform_headers
         request_model = replace(model, base_url=resolution.auth.base_url) if resolution.auth.base_url else model
-        session_id = provider_options.session_id if isinstance(provider_options, StreamOptions) else None
+        # pi's `"sessionId" in providerOptions`: the option classes that declare it.
+        session_id = (
+            provider_options.session_id
+            if isinstance(provider_options, (StreamOptions, ClassifierOptions, ImagesOptions))
+            else None
+        )
         headers = merge_headers(
             merge_headers(get_opencode_session_headers(request_model, session_id), resolution.auth.headers),
             provider_options.headers,

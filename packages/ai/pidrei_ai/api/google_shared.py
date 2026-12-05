@@ -167,7 +167,8 @@ def _is_valid_thought_signature(signature: str | None) -> bool:
         return False
     if len(signature) % 4 != 0:
         return False
-    return _BASE64_SIGNATURE_PATTERN.match(signature) is not None
+    # `fullmatch`: Python's `$` also matches before a trailing newline, JavaScript's does not.
+    return _BASE64_SIGNATURE_PATTERN.fullmatch(signature) is not None
 
 
 def _resolve_thought_signature(is_same_provider_and_model: bool, signature: str | None) -> str | None:

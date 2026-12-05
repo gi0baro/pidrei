@@ -17,9 +17,12 @@ means:
 - the session ends with a DELETE, spawned at once and joined at the end,
   bounded by its own one-second request timeout.
 
-The DELETE and the closing of the responses run on their own coroutines,
-which the close waits for: a caller that is cancelled stops waiting, and
-both complete.
+The DELETE and the closing of the responses the transport still holds run on
+their own coroutines, which the close waits for: a caller that is cancelled
+stops waiting, and both complete. A response that a stateless request's
+token took first (below; the client's close fires every pending request's
+token before it closes the transport) is closed by that token's own detached
+call, which the close does not wait for.
 
 Only the close cancels a request waiting for its head. A request the client
 gives up on (its token, its timeout) keeps its exchange, as in pi: the
@@ -533,9 +536,14 @@ class StreamableHttpTransport(TransportEvents):
                 return
             if content_type == "text/event-stream":
                 # The reader unregisters the token's callback when it is done with the stream.
+                # It is given the token on every revision (pi's `signal`): a
+                # request that settled without this stream is neither resumed
+                # nor failed when the stream ends.
                 reader_unsubscribe, unsubscribe = unsubscribe, None
                 tonio.spawn.without_tracking(
-                    self._consume_response_stream(response, message["id"], watch, reader_unsubscribe)
+                    self._consume_response_stream(
+                        response, message["id"], cancel, watch is not None, reader_unsubscribe
+                    )
                 )
                 return
             await self._discard(response)
@@ -715,8 +723,9 @@ class StreamableHttpTransport(TransportEvents):
         self,
         response: McpResponse,
         request_id: JsonRpcId,
-        cancel: CancelToken | None = None,
-        unsubscribe: Callable[[], None] | None = None,
+        cancel: CancelToken | None,
+        token_closes: bool,
+        unsubscribe: Callable[[], None] | None,
     ) -> None:
         """Read the SSE stream answering one request. When the stream ends or
         breaks before the response arrives and the server assigned event IDs,
@@ -724,17 +733,19 @@ class StreamableHttpTransport(TransportEvents):
         response streams at will. Otherwise, and always on the stateless
         revision, only this request fails.
 
-        `cancel` is the token of a stateless request, which closes this
-        stream when it fires (`unsubscribe` takes that back once the read is
-        over)."""
+        `cancel` is the request's token: once it fired, the request settled
+        without this stream, which then ends without a resume or a failure.
+        `token_closes` says the token also closes this stream when it fires,
+        as a stateless request's does (`unsubscribe` takes that back once the
+        read is over)."""
         try:
-            await self._read_response_stream(response, request_id, cancel)
+            await self._read_response_stream(response, request_id, cancel, token_closes)
         finally:
             if unsubscribe is not None:
                 unsubscribe()
 
     async def _read_response_stream(
-        self, response: McpResponse, request_id: JsonRpcId, cancel: CancelToken | None
+        self, response: McpResponse, request_id: JsonRpcId, cancel: CancelToken | None, token_closes: bool
     ) -> None:
         cursor = _StreamCursor()
         answered = False
@@ -744,7 +755,7 @@ class StreamableHttpTransport(TransportEvents):
             if not is_json_rpc_response(message) or normalize_own_request_id(message["id"]) != request_id:
                 return True
             answered = True
-            if cancel is None:
+            if not token_closes:
                 return True
             # The token fires when the request settles, also when this answer
             # settles it: marked answered before the answer is delivered, the
@@ -770,8 +781,18 @@ class StreamableHttpTransport(TransportEvents):
                     failure = error
                 await self._discard(stream)
             # A fired token: the request settled without this stream (timed
-            # out, cancelled, answered), and closing the stream ended the
-            # read: with an error on HTTP/1, cleanly on HTTP/2.
+            # out, cancelled, answered). On the stateless revision the token
+            # closed the stream, which ended the read: with an error on
+            # HTTP/1, cleanly on HTTP/2.
+            #
+            # Known limit: a server that ends a subscription with
+            # `notifications/cancelled` and then ends the stream fires the
+            # token through the delivery of that notification, which runs
+            # beside this reader. When the delivery is behind (a listener
+            # still awaited for an earlier message), the token has not fired
+            # yet here and the end is reported as a failed stream: the client
+            # then reports a response for a request it no longer knows to its
+            # error listeners. pi handles the notification inside the read.
             if answered or self._closed or (cancel is not None and cancel.cancelled):
                 return
             if failure is not None and not self._is_retryable(failure):

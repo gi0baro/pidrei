@@ -2,6 +2,7 @@
 
 import json
 import os
+import shlex
 import shutil
 import sys
 
@@ -569,13 +570,15 @@ def stub_fd(tmp_path):
     base_dir = tmp_path / "repo"
     base_dir.mkdir()
     argv_log_path = tmp_path / "argv.jsonl"
-    stub_fd_path = tmp_path / "fake-fd"
-    stub_fd_path.write_text(
-        f"#!{sys.executable}\n"
+    script_path = tmp_path / "fake-fd.py"
+    script_path.write_text(
         "import json, sys\n"
         f"with open({str(argv_log_path)!r}, 'a') as handle:\n"
         "    handle.write(json.dumps(sys.argv[1:]) + '\\n')\n"
     )
+    stub_fd_path = tmp_path / "fake-fd"
+    # As pi: a shell wrapper with quoted paths (a shebang cannot quote an interpreter path with spaces).
+    stub_fd_path.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(script_path))} "$@"\n')
     stub_fd_path.chmod(0o755)
 
     def read_invocations() -> list[list[str]]:

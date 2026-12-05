@@ -3113,9 +3113,14 @@ class AgentSession:
         await self.wait_for_idle()
 
     async def wait_for_idle(self) -> None:
-        if self.is_idle:
-            return
-        await self._get_idle_wait_event().wait()
+        # The check and the waiter are one step under the guard
+        # `_resolve_idle_wait_if_idle` takes: a session that turns idle in
+        # between would find no waiter to wake.
+        with self._state_guard:
+            if self.is_idle:
+                return
+            event = self._get_idle_wait_event()
+        await event.wait()
 
     # =========================================================================
     # Model Management
