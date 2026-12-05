@@ -189,6 +189,62 @@ def abandon_response(response: object) -> None:
     tonio.spawn.without_tracking(_close())
 
 
+class ResponseHandover:
+    """Gives a response fetched under a cancellable wait an owner, always.
+
+    A wait that a token can end (`pidrei_utils.cancel.run_cancellable`) and
+    the fetch it waits for can both finish: the fetch is past its last
+    suspension when the cancel lands, so it returns a response the waiter no
+    longer takes. Nobody would close that response, and its connection would
+    stay checked out of the pool.
+
+    The fetch runs through `take`, which delivers the response here instead
+    of returning it. The waiter then `claim`s it, or `abandon`s on its way
+    out. Both sides decide under one lock, so whichever is left holding the
+    response closes it (`abandon_response`): the waiter when the response
+    was already delivered, `take` when the waiter has left.
+
+        handover = http.ResponseHandover()
+        try:
+            await run_cancellable(handover.take(lambda: fetch(request)), cancel)
+        except BaseException:
+            handover.abandon()
+            raise
+        response = handover.claim()
+
+    `take` is given the call, not its coroutine: a wait cancelled before it
+    starts never runs `take`, and a coroutine made for it would be dropped
+    unawaited.
+    """
+
+    __slots__ = ("_abandoned", "_lock", "_response")
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._abandoned = False
+        self._response: Any = None
+
+    async def take(self, fetch: Callable[[], Awaitable[Any]]) -> None:
+        response = await fetch()
+        with self._lock:
+            if not self._abandoned:
+                self._response = response
+                return
+        abandon_response(response)
+
+    def claim(self) -> Any:
+        with self._lock:
+            response, self._response = self._response, None
+        return response
+
+    def abandon(self) -> None:
+        with self._lock:
+            self._abandoned = True
+            response, self._response = self._response, None
+        if response is not None:
+            abandon_response(response)
+
+
 def _unwinding_from_cancel(cancel: Any) -> bool:
     if cancel is not None and cancel.cancelled:
         return True

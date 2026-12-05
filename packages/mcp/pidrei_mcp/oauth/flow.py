@@ -14,6 +14,7 @@ from typing import Any, Literal
 
 import tonio.colored as tonio
 
+from pidrei_http import http
 from pidrei_http.pkce import generate_pkce
 from pidrei_utils.cancel import CancelToken, run_cancellable
 
@@ -379,18 +380,25 @@ def _cancellable(fetch: McpFetch, cancel: CancelToken | None) -> McpFetch:
     if cancel is None:
         return fetch
 
-    def fetching(
+    async def fetching(
         url: str,
         *,
         method: str = "GET",
         headers: Mapping[str, str] | None = None,
         body: bytes | None = None,
         timeout_ms: float | None = None,
-    ) -> Awaitable[McpResponse]:
-        return run_cancellable(
-            fetch(url, method=method, headers=headers, body=body, timeout_ms=timeout_ms),  # type: ignore[arg-type]
-            cancel,
-        )
+    ) -> McpResponse:
+        # A response that arrives as the token fires is closed, not dropped.
+        handover = http.ResponseHandover()
+        try:
+            await run_cancellable(
+                handover.take(lambda: fetch(url, method=method, headers=headers, body=body, timeout_ms=timeout_ms)),
+                cancel,
+            )
+        except BaseException:
+            handover.abandon()
+            raise
+        return handover.claim()
 
     return fetching
 

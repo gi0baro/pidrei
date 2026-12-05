@@ -440,10 +440,17 @@ class StreamableHttpTransport(TransportEvents):
         """One request, its response registered with the transport. The close
         cancels it while it waits for the response head, and one that starts
         after the close is not sent."""
-        response = await run_cancellable(
-            self._fetch(self.url, method=method, headers=headers, body=body),  # type: ignore[arg-type]
-            self._close_token,
-        )
+        # A response that arrives as the close fires is closed, not dropped.
+        handover = http.ResponseHandover()
+        try:
+            await run_cancellable(
+                handover.take(lambda: self._fetch(self.url, method=method, headers=headers, body=body)),
+                self._close_token,
+            )
+        except BaseException:
+            handover.abandon()
+            raise
+        response: McpResponse = handover.claim()
         with self._lock:
             closed = self._closed
             if not closed:

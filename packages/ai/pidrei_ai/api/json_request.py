@@ -74,7 +74,13 @@ class _JsonRequestClient:
             request = http.build_request("POST", url, json=payload, headers=headers, timeout=http.oneshot_timeout(None))
             return await self._fetch(request, env=self._env)
 
-        response = await run_cancellable(_head(), cancel)
+        handover = http.ResponseHandover()
+        try:
+            await run_cancellable(handover.take(_head), cancel)
+        except BaseException:
+            handover.abandon()
+            raise
+        response = handover.claim()
         response_headers = {name.lower(): value for name, value in response.headers.items()}
         try:
             # Reported before the body is read, so a body that fails to arrive still reports its status.

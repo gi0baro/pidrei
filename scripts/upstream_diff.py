@@ -662,6 +662,8 @@ LIVE_API_AI_TESTS = (
     "interleaved-thinking",
     # 1.6.0 additions (1.6.0 delta port).
     "openai-reasoning-replay-e2e",
+    # 1.8.0 additions (1.8.0 delta port).
+    "openrouter-cache-write-repro",
 )
 DROPPED_PREFIXES += tuple(
     (f"packages/ai/test/{name}.test.ts", "live-API test, not ported") for name in LIVE_API_AI_TESTS
@@ -1993,7 +1995,9 @@ TEST_HOMES = {
         "(TestRpcExtensionShutdownRequests, TestRpcShutdownTriggers) and the 1.6.1 kill-after-dispose case "
         "(TestRpcShutdownTriggers); the extension-command and intercepted-input case is a PARITY GAP"
     ),
-    "packages/coding-agent/test/sdk-session-manager.test.ts": "PARITY GAP: SDK session-manager flows unmirrored",
+    "packages/coding-agent/test/sdk-session-manager.test.ts": (
+        "covered by packages/pidrei/tests/test_agent_session_runtime.py (TestSdkSessionManagerDefaults)"
+    ),
     "packages/coding-agent/test/model-runtime-auth-options.test.ts": (
         "covered by packages/pidrei/tests/test_model_runtime.py (the ModelRuntime auth options cases)"
     ),
@@ -2157,6 +2161,22 @@ TEST_HOMES = {
         "pi-decision adapter not ported; its postClassifierRequest cases (classifier-shared.ts, e.g. onResponse "
         "for a body that fails to arrive) are mirrored in packages/ai/tests/test_openai_decisions.py: port "
         "deltas to those there, drop the adapter's own"
+    ),
+    # 1.8.0 additions (1.8.0 delta port).
+    "packages/coding-agent/test/agent-session-auto-compaction-queue.test.ts": (
+        "covered by packages/pidrei/tests/test_agent_session.py (TestAutoCompactionQueue)"
+    ),
+    "packages/coding-agent/test/agent-session-branching.test.ts": (
+        "covered by packages/pidrei/tests/test_agent_session_runtime.py (TestForkingSuite)"
+    ),
+    "packages/coding-agent/test/rpc.test.ts": "covered by packages/pidrei/tests/test_rpc_mode.py (TestRpcMode)",
+    "packages/coding-agent/test/agent-session-dynamic-provider.test.ts": (
+        "PARITY GAP: registerProvider overrides applied to the active model (top level, session_start, "
+        "command time) unmirrored"
+    ),
+    "packages/coding-agent/test/compaction-extensions.test.ts": (
+        "PARITY GAP: session_before_compact / session_compact extension flows unmirrored (pi's suite is "
+        "live-gated; test_compaction_extensions_example.py covers the example extension only)"
     ),
 }
 

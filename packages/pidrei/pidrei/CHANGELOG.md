@@ -6,6 +6,14 @@ so `0.82.0.1` would be a PiDrei fix on top of the same Pi 0.82.0.
 
 ## [Unreleased]
 
+### Fixed
+
+- A request cancelled at the very moment its response arrived could leave
+  that response open, keeping one pooled connection in use for the rest of
+  the session. This affected aborted image and classifier requests, Mistral
+  requests that hit the header timeout, and MCP requests over HTTP (the
+  server connection and its sign-in). The response is now closed.
+
 ## [1.7.0.0] - 2026-11-29
 
 Tracks [Pi 1.7.0](https://github.com/earendil-works/pi/releases/tag/v1.7.0).
