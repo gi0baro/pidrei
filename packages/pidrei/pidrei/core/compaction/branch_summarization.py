@@ -72,23 +72,25 @@ class CollectEntriesResult:
 def collect_entries_for_branch_summary(
     session: Any,
     old_leaf_id: str | None,
-    target_id: str,
+    new_leaf_id: str | None,
 ) -> CollectEntriesResult:
     """Collect entries that should be summarized when navigating from one
     position to another. Walks from old_leaf_id back to the common ancestor
-    with target_id. Does NOT stop at compaction boundaries - those are included
-    and their summaries become context."""
+    with new_leaf_id (the new leaf position, or None for the root). Does NOT
+    stop at compaction boundaries - those are included and their summaries
+    become context."""
     # If no old position, nothing to summarize
     if not old_leaf_id:
         return CollectEntriesResult(entries=[], common_ancestor_id=None)
 
     # Find common ancestor (deepest node that's on both paths)
     old_path = {entry["id"] for entry in session.get_branch(old_leaf_id)}
-    target_path = session.get_branch(target_id)
+    # get_branch(None) would return the current branch, so the root has an empty path.
+    new_leaf_path = [] if new_leaf_id is None else session.get_branch(new_leaf_id)
 
-    # target_path is root-first, so iterate backwards to find deepest common ancestor
+    # new_leaf_path is root-first, so iterate backwards to find deepest common ancestor
     common_ancestor_id: str | None = None
-    for entry in reversed(target_path):
+    for entry in reversed(new_leaf_path):
         if entry["id"] in old_path:
             common_ancestor_id = entry["id"]
             break

@@ -524,6 +524,30 @@ def _estimate_messages_tokens(messages: list[Any]) -> int:
     return sum(estimate_tokens(message) for message in messages)
 
 
+@dataclass(frozen=True, slots=True)
+class TreeNavigationTarget:
+    """Where the leaf moves when the tree is navigated to an entry."""
+
+    # New leaf, or None for the root
+    new_leaf_id: str | None
+    # Text of a selected user or custom message, put back in the editor
+    editor_text: str | None = None
+
+
+def resolve_tree_navigation_target(entry: dict[str, Any]) -> TreeNavigationTarget:
+    """Resolve where the leaf moves when navigating the tree to an entry. A user or custom message
+    moves the leaf to its parent and returns its text for the editor; any other entry becomes the leaf."""
+    if entry.get("type") == "message" and getattr(entry.get("message"), "role", None) == "user":
+        return TreeNavigationTarget(
+            new_leaf_id=entry.get("parentId"), editor_text=content_text(entry["message"].content, "")
+        )
+    if entry.get("type") == "custom_message":
+        return TreeNavigationTarget(
+            new_leaf_id=entry.get("parentId"), editor_text=content_text(entry.get("content"), "")
+        )
+    return TreeNavigationTarget(new_leaf_id=entry["id"])
+
+
 def _compaction_settings_from(settings: dict[str, Any]) -> CompactionSettings:
     return CompactionSettings(
         enabled=settings["enabled"],
@@ -2636,7 +2660,8 @@ class AgentSession:
 
         - Handles extension commands immediately, even during streaming
         - Expands file-based prompt templates by default
-        - During streaming, queues via steer()/follow_up() based on streaming_behavior
+        - During streaming, queues via steer()/follow_up() based on streaming_behavior,
+          also when another prompt starts a run while this one is being prepared
         - Validates model and API key before sending (when not streaming)
         """
         deferred_options = options
@@ -4590,21 +4615,25 @@ class AgentSession:
         self._raise_if_tree_navigation_blocked()
 
         old_leaf_id = self.session_manager.get_leaf_id()
+        target_entry = self.session_manager.get_entry(target_id)
+        if target_entry is None:
+            raise Exception(f"Entry {target_id} not found")
+        navigation_target = resolve_tree_navigation_target(target_entry)
+        new_leaf_id = navigation_target.new_leaf_id
+        editor_text = navigation_target.editor_text
 
-        # No-op if already at target
-        if target_id == old_leaf_id:
+        # No-op only when the selected entry is the leaf and stays the leaf. A user or custom message at the
+        # leaf moves it to the parent; one whose parent is the leaf still returns its text for the editor.
+        if target_id == old_leaf_id and new_leaf_id == target_id:
             return NavigateTreeResult(cancelled=False)
 
         # Model required for summarization
         if options.get("summarize") and self.model is None:
             raise Exception("No model available for summarization")
 
-        target_entry = self.session_manager.get_entry(target_id)
-        if target_entry is None:
-            raise Exception(f"Entry {target_id} not found")
-
-        # Collect entries to summarize (from old leaf to common ancestor)
-        collected = collect_entries_for_branch_summary(self.session_manager, old_leaf_id, target_id)
+        # Collect entries to summarize (from old leaf to the common ancestor with the new leaf). A selected
+        # user or custom message leaves the context too, so it is summarized with the rest of the branch.
+        collected = collect_entries_for_branch_summary(self.session_manager, old_leaf_id, new_leaf_id)
         entries_to_summarize = collected.entries
 
         # Prepare event data - mutable so extensions can override
@@ -4696,21 +4725,6 @@ class AgentSession:
                 summary_text = extension_summary.get("summary")
                 summary_details = extension_summary.get("details")
                 summary_usage = extension_summary.get("usage")
-
-            # Determine the new leaf position based on target type
-            editor_text: str | None = None
-
-            if target_entry.get("type") == "message" and getattr(target_entry.get("message"), "role", None) == "user":
-                # User message: leaf = parent (None if root), text goes to editor
-                new_leaf_id = target_entry.get("parentId")
-                editor_text = content_text(target_entry["message"].content, "")
-            elif target_entry.get("type") == "custom_message":
-                # Custom message: leaf = parent (None if root), text goes to editor
-                new_leaf_id = target_entry.get("parentId")
-                editor_text = content_text(target_entry.get("content"), "")
-            else:
-                # Non-user message: leaf = selected node
-                new_leaf_id = target_id
 
             # Switch leaf (with or without summary). The summary is attached at the
             # navigation target position (new_leaf_id), not the old branch.

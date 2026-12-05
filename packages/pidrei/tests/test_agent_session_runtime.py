@@ -33,7 +33,7 @@ from pidrei_ai.types import DoneEvent, StartEvent, Usage, UsageCost
 from pidrei_ai.utils.event_stream import AssistantMessageEventStream
 
 from .agent_session_helpers import create_assistant_message, create_test_resource_loader, push_done
-from .coding_session_helpers import now_ms
+from .coding_session_helpers import now_ms, user_msg
 
 
 def _canned_stream_simple(_model, _context, _options=None):
@@ -65,8 +65,11 @@ async def _create_model_runtime(temp_dir: str, stream_simple=None) -> ModelRunti
     return model_runtime
 
 
-async def _create_runtime_host(temp_dir: str, extensions: list[Extension], stream_simple=None):
-    """pi's createRuntimeHost with inline extensions and a faux provider."""
+async def _create_runtime_host(
+    temp_dir: str, extensions: list[Extension], stream_simple=None, session_dir: str | None = None
+):
+    """pi's createRuntimeHost with inline extensions and a faux provider.
+    `session_dir` defaults to `temp_dir`."""
     temp_dir = str(temp_dir)
     model = get_builtin_model("anthropic", "claude-sonnet-4-6")
     model_runtime = await _create_model_runtime(temp_dir, stream_simple)
@@ -104,7 +107,7 @@ async def _create_runtime_host(temp_dir: str, extensions: list[Extension], strea
         create_runtime,
         cwd=temp_dir,
         agent_dir=temp_dir,
-        session_manager=await SessionManager(temp_dir, temp_dir),
+        session_manager=await SessionManager(temp_dir, session_dir if session_dir is not None else temp_dir),
     )
     await runtime_host.session.bind_extensions(
         __import__("pidrei.core.agent_session", fromlist=["ExtensionBindings"]).ExtensionBindings()
@@ -124,6 +127,44 @@ def _recorder(events: list):
 
 
 class TestRuntimeSessionLifecycleEvents:
+    @pytest.mark.tonio
+    async def test_keeps_a_custom_session_directory_across_resume_new_session_and_fork(self, tmp_path):
+        cwd = str(tmp_path)
+        session_dir = os.path.join(cwd, "custom-sessions")
+        runtime = await _create_runtime_host(cwd, [], session_dir=session_dir)
+        await runtime.session.prompt("hello")
+        first_session_file = runtime.session.session_file
+        await runtime.new_session()
+
+        await runtime.switch_session(first_session_file)
+        assert runtime.session.session_manager.get_custom_session_dir() == session_dir
+
+        await runtime.new_session()
+        assert os.path.dirname(runtime.session.session_file) == session_dir
+
+        await runtime.switch_session(first_session_file)
+        await runtime.fork(runtime.session.session_manager.get_leaf_id(), position="at")
+        assert os.path.dirname(runtime.session.session_file) == session_dir
+        await runtime.dispose()
+
+    @pytest.mark.tonio
+    async def test_clones_a_session_continued_in_another_cwd_into_that_cwd(self, tmp_path):
+        cwd = str(tmp_path)
+        session_dir = os.path.join(cwd, "custom-sessions")
+        runtime = await _create_runtime_host(cwd, [], session_dir=session_dir)
+        removed_cwd = os.path.join(cwd, "removed")
+        os.makedirs(removed_cwd)
+        original = await SessionManager(removed_cwd, session_dir)
+        await original.append_message(user_msg("hello"))
+        os.rmdir(removed_cwd)
+
+        await runtime.switch_session(original.get_session_file(), cwd_override=cwd)
+        await runtime.fork(runtime.session.session_manager.get_leaf_id(), position="at")
+
+        assert runtime.cwd == os.path.realpath(cwd)
+        assert runtime.session.session_manager.get_header()["cwd"] == os.path.realpath(cwd)
+        await runtime.dispose()
+
     # #11060
     @pytest.mark.tonio
     async def test_leaves_no_copy_behind_when_an_import_fails_on_a_missing_session_cwd(self, tmp_path):

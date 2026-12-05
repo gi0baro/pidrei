@@ -93,6 +93,11 @@ letter or digit. `--fork` cannot be combined with `--session`, `--continue`,
 `--resume`, or `--no-session`. `--session-id` cannot be combined with
 `--session`, `--continue`, or `--resume`; with `--fork` it picks the new ID.
 
+Without `--session-dir`, `PIDREI_CODING_AGENT_SESSION_DIR`, or the
+`sessionDir` setting, a session opened by path or with another working
+directory still saves new sessions (`/new`, `/fork`, `/clone`) in the default
+folder of its working directory, not in the folder the opened file is in.
+
 ## Tools
 
 ```sh

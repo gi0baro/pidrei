@@ -88,8 +88,8 @@ def create_session_manager(session_file: str | None = None) -> SimpleNamespace:
         # The session manager's record of the file, which the resume hint asks in place of pi's `existsSync`.
         has_session_file=lambda: session_file is not None,
         get_session_id=lambda: "test-session",
-        get_session_dir=lambda: "/tmp/pidrei-sessions",
-        uses_default_session_dir=lambda: True,
+        get_session_dir=lambda: session_file and os.path.dirname(session_file),
+        get_custom_session_dir=lambda: None,
     )
 
 

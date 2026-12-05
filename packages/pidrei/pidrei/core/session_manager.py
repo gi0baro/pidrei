@@ -580,8 +580,11 @@ def _write_session_bytes_blocking(path: str, mode: str, payload: str) -> None:
 
     `mode` carries pi's exclusive-create semantics: `"x"` for the first flush
     (EEXIST must surface, it means two writers raced for the same session file),
-    `"a"` to append, `"w"` to rewrite.
+    `"a"` to append, `"w"` to rewrite. The first write and a rewrite create
+    the session directory.
     """
+    if mode != "a":
+        os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, mode, encoding="utf-8", newline="") as handle:
         handle.write(payload)
 
@@ -1009,11 +1012,13 @@ class SessionManager:
     Use build_session_context() to get the resolved message list for the LLM,
     which handles compaction summaries and follows the path from root to leaf.
 
-    `await SessionManager(cwd, session_dir)` starts a new persisted session
-    (`session_dir` defaults to the cwd's directory under the agent dir);
+    `await SessionManager(cwd, session_dir)` starts a new persisted session;
     `await SessionManager(cwd, session_dir, session_file=path)` opens a session
-    file (`cwd` defaults to the file header's, `session_dir` to the file's
-    directory). `options` applies to a new session. `__init__` does no I/O.
+    file (`cwd` defaults to the file header's). `session_dir` is the custom
+    session directory for new sessions (`/new`, `/fork`, `/clone`); without one,
+    the cwd's default directory under the agent dir, wherever an opened file is.
+    The directory is created when the first session file is written. `options`
+    applies to a new session. `__init__` does no I/O.
     """
 
     def __init__(
@@ -1033,6 +1038,7 @@ class SessionManager:
         self._session_file: str | None = None
         self._cwd = resolve_path(cwd) if cwd is not None else ""
         self._session_dir = ""
+        self._custom_session_dir: str | None = None
         self._persist = True
         self._flushed = False
         self._file_entries: list[dict[str, Any]] = []
@@ -1055,9 +1061,7 @@ class SessionManager:
         """Construction's I/O, in one pool hop. Only this reference exists yet,
         so it keeps plain synchronous I/O and needs no lock."""
         cwd, session_dir, session_file, options = self._start_args
-        if session_file is None:
-            directory = normalize_path(session_dir) if session_dir else get_default_session_dir_blocking(cwd)
-        else:
+        if session_file is not None:
             session_file = resolve_path(session_file)
             preloaded_file_entries: list[dict[str, Any]] | None = None
             if cwd is None and os.path.exists(session_file):
@@ -1075,11 +1079,13 @@ class SessionManager:
             if cwd is None:
                 cwd = os.getcwd()
             self._cwd = resolve_path(cwd)
-            directory = normalize_path(session_dir) if session_dir else os.path.dirname(session_file)
-        self._session_dir = normalize_path(directory)
-
-        if self._session_dir and not os.path.exists(self._session_dir):
-            os.makedirs(self._session_dir, exist_ok=True)
+        default_session_dir = _get_default_session_dir_path(self._cwd)
+        # The cwd's own default directory counts as default storage, as in list() and continue_recent().
+        self._custom_session_dir = (
+            normalize_path(session_dir) if session_dir and not paths_equal(session_dir, default_session_dir) else None
+        )
+        # Created when the first session file is written.
+        self._session_dir = self._custom_session_dir if self._custom_session_dir is not None else default_session_dir
 
         if session_file is None:
             self.new_session(options)
@@ -1206,6 +1212,7 @@ class SessionManager:
         """
         if not self._persist or not self._session_file:
             return
+        os.makedirs(os.path.dirname(self._session_file), exist_ok=True)
         with open(self._session_file, "w", encoding="utf-8", newline="") as handle:
             handle.writelines(_dump_json(_entry_to_wire(entry)) + "\n" for entry in self._file_entries)
 
@@ -1216,10 +1223,16 @@ class SessionManager:
         return self._cwd
 
     def get_session_dir(self) -> str:
+        """Directory where /new, /fork and /clone create session files: the custom directory or the cwd's default."""
         return self._session_dir
 
+    def get_custom_session_dir(self) -> str | None:
+        """The custom session directory (--session-dir, env or setting), or None when using the cwd's default."""
+        return self._custom_session_dir
+
     def uses_default_session_dir(self) -> bool:
-        return paths_equal(self._session_dir, _get_default_session_dir_path(self._cwd))
+        """True when sessions use the cwd's default directory rather than a custom session directory."""
+        return self._custom_session_dir is None
 
     def get_session_id(self) -> str:
         return self._session_id
@@ -1823,13 +1836,13 @@ class SessionManager:
     async def continue_recent(cwd: str, session_dir: str | None = None) -> SessionManager:
         """Continue the most recent session, or create new if none."""
 
-        def find_blocking() -> tuple[str, str | None]:
+        def find_blocking() -> str | None:
             directory = normalize_path(session_dir) if session_dir else get_default_session_dir_blocking(cwd)
             filter_cwd = session_dir is not None and not paths_equal(directory, _get_default_session_dir_path(cwd))
-            return directory, find_most_recent_session_blocking(directory, cwd if filter_cwd else None)
+            return find_most_recent_session_blocking(directory, cwd if filter_cwd else None)
 
-        directory, most_recent = await tonio.spawn_blocking(find_blocking)
-        return await SessionManager(cwd, directory, session_file=most_recent)
+        most_recent = await tonio.spawn_blocking(find_blocking)
+        return await SessionManager(cwd, session_dir, session_file=most_recent)
 
     @staticmethod
     def in_memory(
@@ -1856,7 +1869,7 @@ class SessionManager:
         """Fork a session from another project directory into the current project.
         Creates a new session in the target cwd with the full history from the source."""
 
-        def fork_blocking() -> tuple[str, str, str]:
+        def fork_blocking() -> tuple[str, str]:
             resolved_source_path = resolve_path(source_path)
             resolved_target_cwd = resolve_path(target_cwd)
             source_entries = _load_wire_entries_from_file_blocking(resolved_source_path)
@@ -1897,10 +1910,10 @@ class SessionManager:
                 for entry in source_entries:
                     if entry.get("type") != "session":
                         handle.write(_dump_json(entry) + "\n")
-            return resolved_target_cwd, directory, new_session_file
+            return resolved_target_cwd, new_session_file
 
-        resolved_target_cwd, directory, new_session_file = await tonio.spawn_blocking(fork_blocking)
-        return await SessionManager(resolved_target_cwd, directory, session_file=new_session_file)
+        resolved_target_cwd, new_session_file = await tonio.spawn_blocking(fork_blocking)
+        return await SessionManager(resolved_target_cwd, session_dir, session_file=new_session_file)
 
     @staticmethod
     def find_by_id(cwd: str, session_id: str, session_dir: str | None = None) -> Awaitable[str | None]:

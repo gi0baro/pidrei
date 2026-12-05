@@ -87,7 +87,7 @@ async def _create_tree_ui():
 
     def show_status(message: str) -> None:
         status_calls.append(message)
-        if message == "Navigated to selected point":
+        if message in ("Navigated to selected point", "Already at this point"):
             finished.set()
 
     def show_error(message: str) -> None:
@@ -126,9 +126,9 @@ async def _create_tree_ui():
     )
     InteractiveMode._show_tree_selector(ui)
 
-    async def select() -> None:
+    async def select(entry_id: str | None = None) -> None:
         assert len(selectors) == 1
-        selectors[0].get_tree_list().on_select(target_id)
+        selectors[0].get_tree_list().on_select(entry_id if entry_id is not None else target_id)
         await ui._spawn_flow.finish()
         assert finished.is_set(), "the tree selection flow never finished"
 
@@ -138,6 +138,7 @@ async def _create_tree_ui():
         on_escape=on_escape,
         target_id=target_id,
         select=select,
+        status_calls=status_calls,
         error_calls=error_calls,
         indicator_calls=indicator_calls,
         clear_indicator_calls=clear_indicator_calls,
@@ -230,4 +231,28 @@ async def test_rechecks_availability_after_the_response_abort_settles():
     assert tree.indicator_calls == []
     assert tree.clear_indicator_calls == []
     assert tree.ui._default_editor.on_escape is tree.on_escape
+    assert tree.session.navigate_tree.calls == []
+
+
+# Related to #12576: a user message at the leaf moves the leaf to its parent.
+@pytest.mark.tonio
+async def test_navigates_when_the_selected_leaf_is_a_user_message():
+    tree = await _create_tree_ui()
+    leaf_id = await tree.ui.session_manager.append_message(user_msg("retry me"))
+
+    await tree.select(leaf_id)
+
+    assert "Already at this point" not in tree.status_calls
+    assert tree.session.navigate_tree.calls == [
+        (leaf_id, {"summarize": False, "custom_instructions": None}),
+    ]
+
+
+@pytest.mark.tonio
+async def test_keeps_selecting_an_assistant_message_at_the_leaf_a_no_op():
+    tree = await _create_tree_ui()
+
+    await tree.select(tree.ui.session_manager.get_leaf_id())
+
+    assert "Already at this point" in tree.status_calls
     assert tree.session.navigate_tree.calls == []

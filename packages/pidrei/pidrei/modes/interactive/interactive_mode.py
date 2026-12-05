@@ -73,7 +73,7 @@ from ...config import (
     get_share_viewer_url,
     uses_default_agent_dir,
 )
-from ...core.agent_session import PromptOptions, ScopedModel, parse_skill_block
+from ...core.agent_session import PromptOptions, ScopedModel, parse_skill_block, resolve_tree_navigation_target
 from ...core.agent_session_runtime import SessionImportFileNotFoundError
 from ...core.agent_session_services import AgentSessionRuntimeDiagnostic
 from ...core.bash_executor import BashResult
@@ -385,9 +385,12 @@ def _get_resume_args(session_manager) -> list[str] | None:
     args = [APP_NAME]
     if not uses_default_agent_dir():
         args.extend(["--agent-dir", resolve_path(get_agent_dir())])
-    if not session_manager.uses_default_session_dir():
-        args.extend(["--session-dir", session_manager.get_session_dir()])
-    args.extend(["--session", session_manager.get_session_id()])
+    custom_session_dir = session_manager.get_custom_session_dir()
+    if custom_session_dir:
+        args.extend(["--session-dir", custom_session_dir])
+    # An ID only finds files in the session directory; a file opened from elsewhere is resumed by its path.
+    in_session_dir = paths_equal(os.path.dirname(session_file), session_manager.get_session_dir())
+    args.extend(["--session", session_manager.get_session_id() if in_session_dir else session_file])
     return args
 
 
@@ -5982,8 +5985,14 @@ class InteractiveMode:
             # shows the first summary prompt) before its first await; the
             # navigation runs on its own task.
             def select_entry(entry_id: str) -> None:
-                # Selecting the current leaf is a no-op (already there)
-                if entry_id == self.session_manager.get_leaf_id():
+                # Selecting the current leaf is a no-op (already there), unless it is a user or custom message,
+                # which moves the leaf to its parent.
+                entry = self.session_manager.get_entry(entry_id)
+                if (
+                    entry_id == self.session_manager.get_leaf_id()
+                    and entry is not None
+                    and resolve_tree_navigation_target(entry).new_leaf_id == entry_id
+                ):
                     done()
                     self.show_status("Already at this point")
                     return
@@ -6148,12 +6157,10 @@ class InteractiveMode:
 
             selector = SessionSelectorComponent(
                 lambda on_progress, cancel: SessionManager.list(
-                    self.session_manager.get_cwd(), self.session_manager.get_session_dir(), on_progress, cancel
+                    self.session_manager.get_cwd(), self.session_manager.get_custom_session_dir(), on_progress, cancel
                 ),
-                lambda on_progress, cancel: (
-                    SessionManager.list_all(on_progress=on_progress, cancel=cancel)
-                    if self.session_manager.uses_default_session_dir()
-                    else SessionManager.list_all(self.session_manager.get_session_dir(), on_progress, cancel)
+                lambda on_progress, cancel: SessionManager.list_all(
+                    self.session_manager.get_custom_session_dir(), on_progress, cancel
                 ),
                 select_session,
                 on_cancel,
@@ -6208,7 +6215,7 @@ class InteractiveMode:
     async def _switch_to_forked_session(self, source_path: str, cwd: str, with_session=None) -> dict:
         """Fork a session whose stored cwd is gone into `cwd` and switch to the fork, like
         `--session <id>` from another project (#11060)."""
-        fork = await SessionManager.fork_from(source_path, cwd, self.session_manager.get_session_dir())
+        fork = await SessionManager.fork_from(source_path, cwd, self.session_manager.get_custom_session_dir())
         fork_path = fork.get_session_file()
         result = await self.runtime_host.switch_session(
             fork_path,
