@@ -2,7 +2,7 @@
 
 from catalog.define import ChatModel, ProviderContext, ProviderDefinition, models_dev_models, with_input_limits
 from catalog.families.google import google_thinking_levels
-from catalog.sources.models_dev import ModelsDevModel, models_dev_chat_models, models_dev_cost
+from catalog.sources.models_dev import ModelsDevModel, models_dev_cost, models_dev_models_of_type
 
 
 # Rolling aliases take their metadata from the model they currently point to.
@@ -13,7 +13,7 @@ GOOGLE_ALIAS_TARGETS: dict[str, str] = {
 
 
 def _models(ctx: ProviderContext) -> list[ChatModel]:
-    sources = {model.id: model for model in models_dev_chat_models(ctx.sources.models_dev, "google")}
+    sources = {model.id: model for model in models_dev_models_of_type(ctx.sources.models_dev, "google", "chat")}
 
     def map_model(model: ChatModel, alias_source: ModelsDevModel) -> ChatModel:
         target = GOOGLE_ALIAS_TARGETS.get(model["id"])

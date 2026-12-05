@@ -21,14 +21,26 @@ The DELETE and the closing of the responses run on their own coroutines,
 which the close waits for: a caller that is cancelled stops waiting, and
 both complete.
 
-Only the close cancels. A request the client gives up on (its token, its
-timeout) keeps its exchange, as in pi: the server is told with
-`notifications/cancelled`. The auth provider's work (its token, its handling
-of a 401) is not under the close's token either: a token refresh must not
-be torn.
+Only the close cancels a request waiting for its head. A request the client
+gives up on (its token, its timeout) keeps its exchange, as in pi: the
+server is told with `notifications/cancelled`. The auth provider's work (its
+token, its handling of a 401) is not under the close's token either: a token
+refresh must not be torn.
+
+On the stateless revision (2026-07-28) there is no session to tell, and
+closing a request's response stream is what cancels it: the request's token
+closes the response the transport holds for it, with the call the close
+makes. Before the head arrives nothing is torn: when the head comes, the
+transport sees that the token has fired and closes the response instead of
+reading it. pi aborts the fetch itself; a server that sends its head only
+with the result runs a cancelled call to the end here. The token also fires
+when the request is answered, so the reader marks the response answered
+before it delivers the answer: the token then leaves it alone, and it is read
+to its end and its connection reused. `notifications/cancelled` is not sent.
 
 A response is registered as soon as its head arrives and is closed by
-whoever unregisters it: its reader when done with it, or the close.
+whoever unregisters it: its reader when done with it, the close, or the
+token of the stateless request it answers.
 
 Every message sent is an exchange of its own, started on its own coroutine:
 nothing orders two of them (see `transport.py`).
@@ -49,19 +61,25 @@ from pidrei_utils.cancel import CancelToken, run_cancellable
 
 from ..auth_provider import AuthProvider, UnauthorizedContext
 from ..fetch import McpFetch, McpResponse, default_fetch
+from ..protocol.http_headers import standard_request_headers
 from ..protocol.jsonrpc import (
     JSON_RPC_ERROR_CODES,
+    JsonRpcErrorObject,
     JsonRpcId,
     JsonRpcMessage,
     McpAbortError,
     McpConnectionClosedError,
+    is_json_rpc_notification,
     is_json_rpc_request,
     is_json_rpc_response,
+    is_number,
+    is_object,
     normalize_own_request_id,
     parse_json,
     parse_json_rpc_message,
     stringify,
 )
+from ..protocol.types import STATELESS_PROTOCOL_VERSION
 from ..url import parse_url
 from .transport import DEFAULT_MAX_MESSAGE_BYTES, SendResult, TransportEvents
 
@@ -279,6 +297,26 @@ def _describe_http_failure(status: int, body: str) -> str:
     return f"MCP HTTP request failed with status {status}{f': {snippet}' if snippet else ''}"
 
 
+def json_rpc_error_in(body: str) -> JsonRpcErrorObject | None:
+    """The JSON-RPC error in an HTTP error body, which servers on the
+    stateless revision send with 4xx statuses."""
+    try:
+        parsed = parse_json(body)
+    except Exception:
+        return None
+    if not is_object(parsed) or parsed.get("jsonrpc") != "2.0" or not is_object(parsed.get("error")):
+        return None
+    error_object = parsed["error"]
+    code, message = error_object.get("code"), error_object.get("message")
+    if not is_number(code) or not isinstance(message, str):
+        return None
+    error: JsonRpcErrorObject = {"code": code, "message": message}
+    # pi's `data === undefined`: a `null` data is kept.
+    if "data" in error_object:
+        error["data"] = error_object["data"]
+    return error
+
+
 class _StreamCursor:
     __slots__ = ("last_event_id", "received", "retry_ms")
 
@@ -290,6 +328,8 @@ class _StreamCursor:
 
 
 class StreamableHttpTransport(TransportEvents):
+    sends_headers = True
+
     def __init__(
         self,
         url: str,
@@ -319,17 +359,29 @@ class StreamableHttpTransport(TransportEvents):
         # Fired by `close()`: ends every request still waiting for its response head.
         self._close_token = CancelToken()
         self._responses: set[Any] = set()
+        # Responses of stateless requests that carried their answer: the
+        # request's token (which fires when the request settles) leaves them
+        # alone from then on; the close still closes them. Under `_lock`.
+        self._answered: set[Any] = set()
         self._started = False
         self._closed = False
+        # The session, the protocol version and whether it is the stateless
+        # revision are written and read together under `_lock`: a session a
+        # response carries is never taken once the transport is stateless.
         self._session_id: str | None = None
         self._protocol_version: str | None = None
+        # MCP 2026-07-28: no session, `Mcp-Method` and `Mcp-Name` headers,
+        # response streams that cannot be resumed, and closing a request's
+        # response stream cancels it.
+        self._stateless = False
         self._get_stream_started = False
         # Access token of the latest request, which `close()` reuses instead of asking the auth provider.
         self._last_token: str | None = None
 
     @property
     def session_id(self) -> str | None:
-        return self._session_id
+        with self._lock:
+            return self._session_id
 
     async def start(self) -> None:
         with self._lock:
@@ -340,14 +392,26 @@ class StreamableHttpTransport(TransportEvents):
             self._started = True
 
     def set_protocol_version(self, version: str) -> None:
-        self._protocol_version = version
+        with self._lock:
+            self._protocol_version = version
+            self._stateless = version == STATELESS_PROTOCOL_VERSION
+            # A server that answered `initialize` with the stateless revision may have started a session.
+            if self._stateless:
+                self._session_id = None
 
-    def send(self, message: JsonRpcMessage, *, cancel: CancelToken | None = None) -> SendResult:
+    def send(
+        self, message: JsonRpcMessage, *, cancel: CancelToken | None = None, headers: dict[str, str] | None = None
+    ) -> SendResult:
         with self._lock:
             if not self._started or self._closed:
                 return SendResult.failed(McpConnectionClosedError())
+            stateless = self._stateless
+        # Closing the request's response stream already cancelled it.
+        if stateless and is_json_rpc_notification(message) and message["method"] == "notifications/cancelled":
+            return SendResult.succeeded()
+        stateless_request = stateless and is_json_rpc_request(message)
         result = SendResult()
-        tonio.spawn.without_tracking(self._post(message, result, cancel))
+        tonio.spawn.without_tracking(self._post(message, result, cancel, headers, stateless_request))
         return result
 
     async def close(self) -> None:
@@ -386,64 +450,128 @@ class StreamableHttpTransport(TransportEvents):
         except Exception:
             pass
 
-    async def _post(self, message: JsonRpcMessage, result: SendResult, cancel: CancelToken | None) -> None:
+    async def _post(
+        self,
+        message: JsonRpcMessage,
+        result: SendResult,
+        cancel: CancelToken | None,
+        headers: dict[str, str] | None,
+        stateless_request: bool,
+    ) -> None:
         try:
-            await self._send_message(message, cancel)
+            await self._send_message(message, cancel, headers, stateless_request)
         except Exception as error:
             result.settle(error)
         else:
             result.settle()
 
-    async def _send_message(self, message: JsonRpcMessage, cancel: CancelToken | None) -> None:
-        response = await self._authorized_fetch(
-            "POST",
-            {"accept": "application/json, text/event-stream", "content-type": "application/json"},
-            stringify(message).encode("utf-8"),
-            cancel,
-        )
-        await self._check_response(response)
-        self._capture_session(response)
+    async def _send_message(
+        self,
+        message: JsonRpcMessage,
+        cancel: CancelToken | None,
+        headers: dict[str, str] | None,
+        stateless_request: bool,
+    ) -> None:
+        extra = {"accept": "application/json, text/event-stream", "content-type": "application/json"}
+        if stateless_request:
+            # pi's `{ ...headers, ...standardRequestHeaders(...) }`: the standard headers win.
+            extra.update(headers or {})
+            extra.update(standard_request_headers(message["method"], message.get("params")))
+        response = await self._authorized_fetch("POST", extra, stringify(message).encode("utf-8"), cancel)
+        # On the stateless revision the request's token closes its response
+        # (see the module docstring). Registered once the response is held,
+        # so a token that fired while the head was on its way closes it here,
+        # on this thread (no lock may be held: the callback takes `_lock`).
+        watch = cancel if stateless_request else None
+        unsubscribe = watch.on_cancel(lambda _reason: self._cancel_response(response)) if watch is not None else None
+        try:
+            if watch is not None and watch.cancelled:
+                raise McpAbortError()
+            if stateless_request and 400 <= response.status < 500 and response.status != 401:
+                try:
+                    error_body, _truncated = await _read_body_text(response, MAX_ERROR_BODY_BYTES)
+                except Exception:
+                    error_body = ""
+                owned = await self._discard(response)
+                error = json_rpc_error_in(error_body)
+                if error is None:
+                    raise McpHttpError(response.status, _describe_http_failure(response.status, error_body), error_body)
+                _raise_if_cancelled_first(owned, watch)
+                self._emit_message({"jsonrpc": "2.0", "id": message["id"], "error": error})
+                return
+            await self._check_response(response)
+            self._capture_session(response)
 
-        if not is_json_rpc_request(message):
-            # Notifications and responses are acknowledged with 202 and carry no reply; ignore any body.
-            await self._discard(response)
-            # The server-to-client stream may only open once the session is initialized.
-            if message.get("method") == "notifications/initialized":
-                self._start_get_stream()
-            return
-        if response.status in (202, 204):
-            await self._discard(response)
-            raise McpHttpError(response.status, f"MCP server accepted request {message['method']} without a response")
-        content_type = _content_type(response)
-        if content_type == "application/json":
-            max_bytes = self.options.max_message_bytes
-            if max_bytes is None:
-                max_bytes = DEFAULT_MAX_MESSAGE_BYTES
-            try:
-                text, truncated = await _read_body_text(response, max_bytes)
-                if truncated:
-                    raise RuntimeError(f"MCP JSON response exceeds {max_bytes} bytes")
-                body = parse_json(text)
-            finally:
-                # Closing a response not read to the end aborts the rest of it.
+            if not is_json_rpc_request(message):
+                # Notifications and responses are acknowledged with 202 and carry no reply; ignore any body.
                 await self._discard(response)
-            for item in body if isinstance(body, list) else [body]:
-                self._emit_message(parse_json_rpc_message(item))
-            return
-        if content_type == "text/event-stream":
-            tonio.spawn.without_tracking(self._consume_response_stream(response, message["id"]))
-            return
-        await self._discard(response)
-        raise McpHttpError(response.status, f"Unsupported MCP response content type: {content_type or 'missing'}")
+                # The server-to-client stream may only open once the session is initialized.
+                if message.get("method") == "notifications/initialized":
+                    self._start_get_stream()
+                return
+            if response.status in (202, 204):
+                await self._discard(response)
+                raise McpHttpError(
+                    response.status, f"MCP server accepted request {message['method']} without a response"
+                )
+            content_type = _content_type(response)
+            if content_type == "application/json":
+                max_bytes = self.options.max_message_bytes
+                if max_bytes is None:
+                    max_bytes = DEFAULT_MAX_MESSAGE_BYTES
+                try:
+                    text, truncated = await _read_body_text(response, max_bytes)
+                    if truncated:
+                        raise RuntimeError(f"MCP JSON response exceeds {max_bytes} bytes")
+                    body = parse_json(text)
+                finally:
+                    # Closing a response not read to the end aborts the rest of it.
+                    owned = await self._discard(response)
+                _raise_if_cancelled_first(owned, watch)
+                for item in body if isinstance(body, list) else [body]:
+                    self._emit_message(parse_json_rpc_message(item))
+                return
+            if content_type == "text/event-stream":
+                # The reader unregisters the token's callback when it is done with the stream.
+                reader_unsubscribe, unsubscribe = unsubscribe, None
+                tonio.spawn.without_tracking(
+                    self._consume_response_stream(response, message["id"], watch, reader_unsubscribe)
+                )
+                return
+            await self._discard(response)
+            raise McpHttpError(response.status, f"Unsupported MCP response content type: {content_type or 'missing'}")
+        finally:
+            if unsubscribe is not None:
+                unsubscribe()
+
+    def _cancel_response(self, response: McpResponse) -> None:
+        """A stateless request's token fired: close its response, unless it
+        carried the answer already or its reader or the close took it. Runs
+        on the thread that fired the token, which may hold the client's lock
+        (the client's lock, then this one); synchronous, the close runs
+        detached."""
+        with self._lock:
+            owned = response in self._responses and response not in self._answered
+            if owned:
+                self._responses.discard(response)
+        if owned:
+            tonio.spawn.without_tracking(_close_quietly(response))
 
     async def _open(self, method: str, headers: dict[str, str], body: bytes | None) -> McpResponse:
         """One request, its response registered with the transport. The close
         cancels it while it waits for the response head, and one that starts
         after the close is not sent."""
-        response = await run_cancellable(
-            self._fetch(self.url, method=method, headers=headers, body=body),  # type: ignore[arg-type]
-            self._close_token,
-        )
+        # A response that arrives as the close fires is closed, not dropped.
+        handover = http.ResponseHandover()
+        try:
+            await run_cancellable(
+                handover.take(lambda: self._fetch(self.url, method=method, headers=headers, body=body)),
+                self._close_token,
+            )
+        except BaseException:
+            handover.abandon()
+            raise
+        response: McpResponse = handover.claim()
         with self._lock:
             closed = self._closed
             if not closed:
@@ -453,13 +581,17 @@ class StreamableHttpTransport(TransportEvents):
             raise McpConnectionClosedError()
         return response
 
-    async def _discard(self, response: McpResponse) -> None:
-        """Release a response the transport holds; the close may have taken it already."""
+    async def _discard(self, response: McpResponse) -> bool:
+        """Release a response the transport holds; the close (or a stateless
+        request's token) may have taken it already. Whether it was still
+        held, and so closed here."""
         with self._lock:
             owned = response in self._responses
             self._responses.discard(response)
+            self._answered.discard(response)
         if owned:
             await _close_quietly(response)
+        return owned
 
     async def _authorized_fetch(
         self, method: str, extra: dict[str, str], body: bytes | None, cancel: CancelToken | None = None
@@ -501,18 +633,26 @@ class StreamableHttpTransport(TransportEvents):
         headers = {name.lower(): value for name, value in (self.options.headers or {}).items()}
         for name, value in (extra or {}).items():
             headers[name.lower()] = value
-        if self._session_id:
-            headers["mcp-session-id"] = self._session_id
-        if self._protocol_version:
-            headers["mcp-protocol-version"] = self._protocol_version
+        with self._lock:
+            session_id, protocol_version = self._session_id, self._protocol_version
+        if session_id:
+            headers["mcp-session-id"] = session_id
+        if protocol_version:
+            headers["mcp-protocol-version"] = protocol_version
         if token:
             headers["authorization"] = f"Bearer {token}"
         return headers
 
     def _capture_session(self, response: McpResponse) -> None:
         session_id = response.headers.get("mcp-session-id")
-        if session_id:
-            self._session_id = session_id
+        if not session_id:
+            return
+        # Under the lock with the switch to the stateless revision, which
+        # clears the session: a response of an earlier exchange cannot bring
+        # it back.
+        with self._lock:
+            if not self._stateless:
+                self._session_id = session_id
 
     async def _check_response(self, response: McpResponse) -> None:
         if 200 <= response.status < 300:
@@ -526,7 +666,9 @@ class StreamableHttpTransport(TransportEvents):
         await self._discard(response)
         if response.status == 401:
             raise McpAuthRequiredError(response, body)
-        if response.status == 404 and self._session_id:
+        with self._lock:
+            session_id = self._session_id
+        if response.status == 404 and session_id:
             raise McpSessionExpiredError(body)
         raise McpHttpError(response.status, _describe_http_failure(response.status, body), body)
 
@@ -534,8 +676,11 @@ class StreamableHttpTransport(TransportEvents):
         self,
         response: McpResponse,
         cursor: _StreamCursor,
-        on_message: Callable[[JsonRpcMessage], None] | None = None,
+        on_message: Callable[[JsonRpcMessage], bool] | None = None,
     ) -> None:
+        """`on_message` sees each message before it is delivered, and returns
+        whether to deliver it."""
+
         async def on_id(event_id: str) -> None:
             cursor.last_event_id = event_id
 
@@ -552,8 +697,8 @@ class StreamableHttpTransport(TransportEvents):
             except Exception as error:
                 self._emit_error(error)
                 return
-            if on_message is not None:
-                on_message(message)
+            if on_message is not None and not on_message(message):
+                return
             self._emit_message(message)
 
         await consume_sse_stream(
@@ -566,18 +711,52 @@ class StreamableHttpTransport(TransportEvents):
             ),
         )
 
-    async def _consume_response_stream(self, response: McpResponse, request_id: JsonRpcId) -> None:
+    async def _consume_response_stream(
+        self,
+        response: McpResponse,
+        request_id: JsonRpcId,
+        cancel: CancelToken | None = None,
+        unsubscribe: Callable[[], None] | None = None,
+    ) -> None:
         """Read the SSE stream answering one request. When the stream ends or
         breaks before the response arrives and the server assigned event IDs,
         resume it with GET and `Last-Event-ID`, as the server may close
-        response streams at will. Otherwise only this request fails."""
+        response streams at will. Otherwise, and always on the stateless
+        revision, only this request fails.
+
+        `cancel` is the token of a stateless request, which closes this
+        stream when it fires (`unsubscribe` takes that back once the read is
+        over)."""
+        try:
+            await self._read_response_stream(response, request_id, cancel)
+        finally:
+            if unsubscribe is not None:
+                unsubscribe()
+
+    async def _read_response_stream(
+        self, response: McpResponse, request_id: JsonRpcId, cancel: CancelToken | None
+    ) -> None:
         cursor = _StreamCursor()
         answered = False
 
-        def on_message(message: JsonRpcMessage) -> None:
+        def on_message(message: JsonRpcMessage) -> bool:
             nonlocal answered
-            if is_json_rpc_response(message) and normalize_own_request_id(message["id"]) == request_id:
-                answered = True
+            if not is_json_rpc_response(message) or normalize_own_request_id(message["id"]) != request_id:
+                return True
+            answered = True
+            if cancel is None:
+                return True
+            # The token fires when the request settles, also when this answer
+            # settles it: marked answered before the answer is delivered, the
+            # stream is left alone by the token, read to its end and its
+            # connection reused (the close still reaches it). When the token
+            # (or the close) took it first, the request settled without this
+            # answer, which is not delivered.
+            with self._lock:
+                held = stream in self._responses
+                if held:
+                    self._answered.add(stream)
+            return held
 
         stream: McpResponse | None = response
         failure: Exception | None = None
@@ -590,11 +769,16 @@ class StreamableHttpTransport(TransportEvents):
                 except Exception as error:
                     failure = error
                 await self._discard(stream)
-            if answered or self._closed:
+            # A fired token: the request settled without this stream (timed
+            # out, cancelled, answered), and closing the stream ended the
+            # read: with an error on HTTP/1, cleanly on HTTP/2.
+            if answered or self._closed or (cancel is not None and cancel.cancelled):
                 return
             if failure is not None and not self._is_retryable(failure):
                 break
-            if cursor.last_event_id is None or attempt >= self._max_retries():
+            with self._lock:
+                stateless = self._stateless
+            if stateless or cursor.last_event_id is None or attempt >= self._max_retries():
                 break
             if cursor.received:
                 attempt = 0
@@ -718,6 +902,14 @@ class StreamableHttpTransport(TransportEvents):
         """False when the transport closed while waiting."""
         await self._closed_event.wait(ms / 1000)
         return not self._closed_event.is_set()
+
+
+def _raise_if_cancelled_first(owned: bool, cancel: CancelToken | None) -> None:
+    """Before a response body's answer is delivered: a stateless request whose
+    token took the response first (it settled while the body was read)
+    delivers nothing, as pi's aborted body does not."""
+    if not owned and cancel is not None and cancel.cancelled:
+        raise McpAbortError()
 
 
 async def _close_quietly(response: McpResponse) -> None:

@@ -556,6 +556,9 @@ ALLOWED_OFF_RUNTIME_BLOCKING = {
     "pidrei/pidrei/utils/temp_file_writer.py:TempFileWriter.__init__",
     # Called only on that same inline path, when its write or close failed.
     "pidrei/pidrei/utils/temp_file_writer.py:TempFileWriter._fail_off_runtime",
+    # Its WSL check may read `/proc/version`. The module calls it once at
+    # import to build `KEYBINDINGS`, before the runtime starts.
+    "pidrei/pidrei/core/keybindings.py:use_windows_keybindings",
 }
 
 

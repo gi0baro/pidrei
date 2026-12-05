@@ -58,7 +58,8 @@ description: Review a diff for correctness, tests, and style. Use when asked to 
 | `disable-model-invocation` | `true` to hide it from the system prompt, so it runs only via `/skill:name` |
 
 The spec's `license`, `compatibility`, `metadata` and `allowed-tools` fields
-are accepted; unknown fields are ignored.
+are accepted; unknown fields are ignored. `allowed-tools` (the spec's
+experimental pre-approved tool list) is parsed but ignored by pidrei.
 
 The description is the single most important field. Write it as "does X; use
 when Y" rather than a bare noun phrase ("Helps with PDFs" gives the agent

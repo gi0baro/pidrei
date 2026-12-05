@@ -38,7 +38,7 @@ from pidrei_ai.api.openai_completions_reasoning import (
     decode_legacy_tool_call_reasoning_detail,
     decode_thinking_signature,
     encode_thinking_signature,
-    is_openai_reasoning_detail,
+    parse_openai_reasoning_detail,
 )
 from pidrei_ai.api.openai_prompt_cache import clamp_openai_prompt_cache_key
 from pidrei_ai.api.simple_options import (
@@ -1482,8 +1482,9 @@ def stream(
 
                     reasoning_details = delta.get("reasoning_details")
                     if isinstance(reasoning_details, list):
-                        for detail in reasoning_details:
-                            if not is_openai_reasoning_detail(detail):
+                        for raw_detail in reasoning_details:
+                            detail = parse_openai_reasoning_detail(raw_detail)
+                            if detail is None:
                                 continue
                             ensure_thinking_block("")
                             if streamed_reasoning_details is None:

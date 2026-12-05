@@ -184,6 +184,33 @@ async def test_keeps_the_selection_when_a_cursor_key_leaves_the_query_unchanged(
         harness.cleanup()
 
 
+# #12676
+@pytest.mark.tonio
+async def test_continues_the_search_term_from_model_term_when_typing():
+    harness = await create_harness(models=[{"id": "alpha-1"}, {"id": "alpha-2"}, {"id": "beta-1"}])
+    try:
+        selected: list = []
+        selector = ModelSelectorComponent(
+            fake_tui(),
+            None,
+            harness.session.model_runtime,
+            [],
+            lambda model, *args: selected.append(model),
+            lambda: None,
+            "alpha",
+        )
+
+        selector.handle_input("-")
+        selector.handle_input("2")
+        assert selector.get_search_input().get_value() == "alpha-2"
+
+        selector.handle_input("\r")
+        assert [model.id for model in selected] == ["alpha-2"]
+        selector.dispose()
+    finally:
+        harness.cleanup()
+
+
 @pytest.mark.tonio
 async def test_uses_the_configured_save_binding():
     set_keybindings(KeybindingsManager.in_memory({"app.models.save": "ctrl+r"}))

@@ -19,6 +19,7 @@ from pidrei_tui.keybindings import TUI_KEYBINDINGS, KeybindingsManager as TuiKey
 
 from ..config import get_agent_dir
 from ..utils.text import strip_bom
+from ..utils.wsl import is_wsl_blocking
 from .key_id_schema import RUNTIME_KEYBINDING_VALUE_SCHEMA
 
 
@@ -29,10 +30,13 @@ def use_windows_keybindings(platform: str = sys.platform, env: Mapping[str, str]
     """Whether a Windows terminal is intercepting chords (pi #8372).
 
     pi also returns True on native win32; that arm is dropped here. WSL is
-    detected by the interop variables rather than `WT_SESSION`, which any
+    detected by the shared WSL check rather than `WT_SESSION`, which any
     Windows Terminal tab exports even for a plain Linux SSH session.
+
+    The check may read `/proc/version`; it runs once at import, before the
+    runtime starts.
     """
-    return platform == "linux" and bool(env.get("WSL_DISTRO_NAME") or env.get("WSL_INTEROP"))
+    return is_wsl_blocking(platform, env)
 
 
 _WINDOWS_KEYBINDINGS = use_windows_keybindings()

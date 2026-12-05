@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from catalog.sources import CatalogSources
-from catalog.sources.models_dev import ModelsDevModel, models_dev_chat_models, models_dev_cost
+from catalog.sources.models_dev import ModelsDevModel, models_dev_cost, models_dev_models_of_type
 
 
 ChatModel = dict[str, Any]
@@ -111,7 +111,7 @@ def models_dev_models(
     None skips it.
     """
     models: list[ChatModel] = []
-    for source in models_dev_chat_models(ctx.sources.models_dev, source_provider):
+    for source in models_dev_models_of_type(ctx.sources.models_dev, source_provider, "chat"):
         if not source.tool_call:
             continue
         if protocol and not any(entry.protocol == protocol for entry in source.apis):
@@ -140,4 +140,41 @@ def models_dev_models(
         if record_reasoning:
             ctx.record_models_dev_source(model, source)
         models.append(model)
+    return models
+
+
+def models_dev_classifiers(
+    ctx: ProviderContext,
+    source_provider: str,
+    *,
+    api: str,
+    protocol: str,
+    compat: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    """Map one models.dev provider's decision models served on `protocol` onto PiDrei classifier models.
+
+    `protocol` is the models.dev API protocol PiDrei's `api` speaks (e.g. "systemone"); its base URL is used.
+    """
+    models: list[dict[str, Any]] = []
+    for source in models_dev_models_of_type(ctx.sources.models_dev, source_provider, "decision"):
+        served = next((entry for entry in source.apis if entry.protocol == protocol), None)
+        # Classifiers only send input, so the input limit is what bounds a request.
+        context_window = (source.source.get("limit") or {}).get("input") or source.context_window
+        # Some models.dev entries list no limit; a classifier without one cannot be sized.
+        if served is None or not context_window:
+            continue
+        models.append(
+            {
+                "type": "classifier",
+                "id": source.id,
+                "name": source.name or source.id,
+                "api": api,
+                "provider": ctx.provider_id,
+                "baseUrl": served.base_url,
+                "input": ["text", "image"] if source.image_input else ["text"],
+                "cost": models_dev_cost(source.cost),
+                "contextWindow": context_window,
+                **({"compat": dict(compat)} if compat is not None else {}),
+            }
+        )
     return models

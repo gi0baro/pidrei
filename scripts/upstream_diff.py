@@ -662,6 +662,8 @@ LIVE_API_AI_TESTS = (
     "interleaved-thinking",
     # 1.6.0 additions (1.6.0 delta port).
     "openai-reasoning-replay-e2e",
+    # 1.8.0 additions (1.8.0 delta port).
+    "openrouter-cache-write-repro",
 )
 DROPPED_PREFIXES += tuple(
     (f"packages/ai/test/{name}.test.ts", "live-API test, not ported") for name in LIVE_API_AI_TESTS
@@ -1589,6 +1591,20 @@ DIVERGED: dict[str, tuple[tuple[str, str], ...]] = {
     "packages/coding-agent/scripts/generate-schemas.ts": (
         ("config-schemas", "SCHEMA_BASE_URL is PiDrei's GitHub raw URL; regenerate with make config-schemas"),
     ),
+    # The mcp.json schema (1.8.0.0).
+    "packages/coding-agent/src/core/mcp-config-schema.ts": (
+        (
+            "config-schemas",
+            "PiDrei's descriptions (describe_namespace(), clientName default pidrei, clientRegistration: "
+            "auto = dcr, cimd = pi's document); regenerate with make config-schemas",
+        ),
+    ),
+    "packages/mcp/src/config-schema.ts": (
+        (
+            "schema-on-jsonschema",
+            "plain dicts; required lists are written by the composing object; the TypedDicts in config.py stay",
+        ),
+    ),
     # The models.json reference page (1.4.0.0), rendered from the same schemas.
     "packages/coding-agent/scripts/generate-references.ts": (
         (
@@ -1705,7 +1721,10 @@ DIVERGED: dict[str, tuple[tuple[str, str], ...]] = {
             "mcp-client",
             "no signal: requests are bounded by MCP_TIMEOUT and run under run_cancellable with a token the "
             "close fires (a head-pending request is cancelled), close spawns the session DELETE (1 s) and the "
-            "closing of held responses and joins both; the DELETE reuses the last request's token",
+            "closing of held responses and joins both; the DELETE reuses the last request's token; on MCP "
+            "2026-07-28 a request's token closes its held response and nothing else (never a network wait), "
+            "the reader marks an answered response first; protocol version, session and stateless flag under "
+            "the transport lock",
         ),
         ("line-pieces", "consumeSseStream's pendingLine is a list of pieces with a running byte count"),
     ),
@@ -1713,7 +1732,9 @@ DIVERGED: dict[str, tuple[tuple[str, str], ...]] = {
         (
             "mcp-client",
             "state under one lock with a published view; pending entries settled once; an abandoned request "
-            "is cleaned up synchronously; incoming requests run detached",
+            "is cleaned up synchronously; incoming requests run detached; on MCP 2026-07-28 the stateless "
+            "flag is set under the lock before server/discover, and a subscription is registered in the hold "
+            "that queues its request (pi's onId) and runs detached",
         ),
     ),
     "packages/mcp/src/oauth/provider.ts": (
@@ -1721,6 +1742,14 @@ DIVERGED: dict[str, tuple[tuple[str, str], ...]] = {
     ),
     "packages/mcp/src/oauth/callback.ts": (
         ("mcp-client", "close() is synchronous: waiters settled, server and connections closed"),
+    ),
+    # The provider flows' callback server (1.8.0.0): the page must be written before the waiter wakes.
+    "packages/ai/src/auth/oauth/callback-server.ts": (
+        (
+            "mcp-client",
+            "the handler records its outcome under _lock where pi calls finish and the page's after_sent "
+            "publishes it; the deadline, the cancel token and close() change nothing once one is recorded",
+        ),
     ),
     "packages/mcp/src/oauth/flow.ts": (
         (
@@ -1745,7 +1774,9 @@ DIVERGED: dict[str, tuple[tuple[str, str], ...]] = {
         (
             "mcp-extension",
             "one published connection snapshot; the shared open runs detached and is joined through an Event; "
-            "close() also ends a connect in flight; on_change is async; factories are async",
+            "close() also ends a connect in flight; on_change is async; factories are async; the MCP "
+            "2026-07-28 restart-once is locals of _open, and the tool-change watch runs detached with locals "
+            "only, ended by the client's close and a bounded _closed_event wait instead of the shutdown signal",
         ),
     ),
     "packages/coding-agent/src/extensions/mcp/oauth.ts": (
@@ -1918,7 +1949,8 @@ TEST_HOMES = {
     "packages/ai/test/models-runtime.test.ts": "covered by packages/ai/tests/test_registry.py (models.ts ported as registry.py)",
     "packages/ai/test/provider-error-body-regression.test.ts": "PARITY GAP: per-adapter 403-body passthrough (4 cases) unmirrored — needs punkreq fault injection per adapter",
     "packages/ai/test/provider-error-body-passthrough.test.ts": (
-        "PARITY GAP: openrouter-images 403-body passthrough (1 case) unmirrored, like provider-error-body-regression"
+        "PARITY GAP: openrouter-chat-images 403-body passthrough (1 case) unmirrored, like "
+        "provider-error-body-regression"
     ),
     "packages/ai/test/openai-responses-partial-json-cleanup.test.ts": "covered by packages/ai/tests/test_openai_responses.py",
     "packages/ai/test/openai-responses-terminal-event.test.ts": "covered by packages/ai/tests/test_openai_responses.py",
@@ -1993,7 +2025,9 @@ TEST_HOMES = {
         "(TestRpcExtensionShutdownRequests, TestRpcShutdownTriggers) and the 1.6.1 kill-after-dispose case "
         "(TestRpcShutdownTriggers); the extension-command and intercepted-input case is a PARITY GAP"
     ),
-    "packages/coding-agent/test/sdk-session-manager.test.ts": "PARITY GAP: SDK session-manager flows unmirrored",
+    "packages/coding-agent/test/sdk-session-manager.test.ts": (
+        "covered by packages/pidrei/tests/test_agent_session_runtime.py (TestSdkSessionManagerDefaults)"
+    ),
     "packages/coding-agent/test/model-runtime-auth-options.test.ts": (
         "covered by packages/pidrei/tests/test_model_runtime.py (the ModelRuntime auth options cases)"
     ),
@@ -2157,6 +2191,22 @@ TEST_HOMES = {
         "pi-decision adapter not ported; its postClassifierRequest cases (classifier-shared.ts, e.g. onResponse "
         "for a body that fails to arrive) are mirrored in packages/ai/tests/test_openai_decisions.py: port "
         "deltas to those there, drop the adapter's own"
+    ),
+    # 1.8.0 additions (1.8.0 delta port).
+    "packages/coding-agent/test/agent-session-auto-compaction-queue.test.ts": (
+        "covered by packages/pidrei/tests/test_agent_session.py (TestAutoCompactionQueue)"
+    ),
+    "packages/coding-agent/test/agent-session-branching.test.ts": (
+        "covered by packages/pidrei/tests/test_agent_session_runtime.py (TestForkingSuite)"
+    ),
+    "packages/coding-agent/test/rpc.test.ts": "covered by packages/pidrei/tests/test_rpc_mode.py (TestRpcMode)",
+    "packages/coding-agent/test/agent-session-dynamic-provider.test.ts": (
+        "PARITY GAP: registerProvider overrides applied to the active model (top level, session_start, "
+        "command time) unmirrored"
+    ),
+    "packages/coding-agent/test/compaction-extensions.test.ts": (
+        "PARITY GAP: session_before_compact / session_compact extension flows unmirrored (pi's suite is "
+        "live-gated; test_compaction_extensions_example.py covers the example extension only)"
     ),
 }
 

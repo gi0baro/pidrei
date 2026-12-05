@@ -95,12 +95,14 @@ def build_openrouter_catalog(
         if "image" not in output:
             continue
         model_input = _modalities(architecture.get("input_modalities"))
+        endpoints = model.get("endpoints") or []
+        uses_images_endpoint = "/api/v1/images" in endpoints and "/api/v1/chat/completions" not in endpoints
         images.append(
             {
                 "type": "image",
                 "id": model["id"],
                 "name": model["name"],
-                "api": "openrouter-images",
+                "api": "openrouter-images" if uses_images_endpoint else "openrouter-chat-images",
                 "provider": "openrouter",
                 "baseUrl": "https://openrouter.ai/api/v1",
                 "input": model_input or ["text"],

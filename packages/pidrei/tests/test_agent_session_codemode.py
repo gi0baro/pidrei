@@ -970,7 +970,9 @@ class ScorerProvider:
         with self._guard:
             self.active -= 1
         text = context.state.get("text")
-        self.observed.append({"base_url": model.base_url, "api_key": options.api_key, "text": text})
+        self.observed.append(
+            {"base_url": model.base_url, "api_key": options.api_key, "session_id": options.session_id, "text": text}
+        )
         base = {"api": model.api, "provider": model.provider, "model": model.id, "timestamp": 0}
         if text == "explode":
             return ClassifierResult(**base, answers={}, stop_reason="error", error_message="classifier exploded")
@@ -986,6 +988,7 @@ class ScorerProvider:
             {
                 "base_url": model.base_url,
                 "api_key": options.api_key,
+                "session_id": options.session_id,
                 "input": context.input,
                 "aspect_ratio": options.aspect_ratio,
                 "size": options.size,
@@ -1069,9 +1072,12 @@ results = await asyncio.gather(
         "probabilities": [0.9, 0.1, 0.9, 0.1, 0.9, 0.1],
         "cost": 0.001,
     }
+    session_id = harness.session.session_manager.get_session_id()
     assert len(provider.observed) == 6
     assert all(
-        entry["base_url"] == "https://classifier.test/v1" and entry["api_key"] == "secret-key"
+        entry["base_url"] == "https://classifier.test/v1"
+        and entry["api_key"] == "secret-key"
+        and entry["session_id"] == session_id
         for entry in provider.observed
     )
     # Six classifications with at most four in flight.
@@ -1133,9 +1139,12 @@ except Exception as error:
         'with models.get_available_of_type("image").',
     }
     assert result.content[2] == ImageContent(data=TINY_PNG_BASE64, mime_type="image/png")
-    assert [(request["base_url"], request["api_key"]) for request in provider.image_requests] == [
-        ("https://images.test/v1", "secret-key"),
-        ("https://images.test/v1", "secret-key"),
+    session_id = harness.session.session_manager.get_session_id()
+    assert [
+        (request["base_url"], request["api_key"], request["session_id"]) for request in provider.image_requests
+    ] == [
+        ("https://images.test/v1", "secret-key", session_id),
+        ("https://images.test/v1", "secret-key", session_id),
     ]
     expected_request = {
         "base_url": "https://images.test/v1",

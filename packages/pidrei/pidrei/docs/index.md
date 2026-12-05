@@ -10,6 +10,7 @@ where this documentation says otherwise.
 
 - [How pidrei works](how-pi-works.md) — the agent loop, context, sessions, and where customization plugs in.
 - [Providers](providers.md) — subscription and API-key setup for the built-in providers.
+- [Subscriptions](subscriptions.md) — use a plan you already pay for, by signing in or with the plan's API key.
 - [CLI reference](cli.md) — modes, options, and the package, auth, and MCP commands.
 - [MCP servers](mcp.md) — connect Model Context Protocol servers and control how their tools reach the model.
 - [Codemode](codemode.md) — Python scripts that call tools and run classifier and image models.

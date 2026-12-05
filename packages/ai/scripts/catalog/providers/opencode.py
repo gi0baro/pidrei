@@ -10,6 +10,7 @@ from catalog.define import (
     ProviderDefinition,
     merge_compat,
     merge_thinking,
+    models_dev_classifiers,
     models_dev_models,
 )
 from catalog.families.anthropic import (
@@ -197,25 +198,19 @@ def finalize_opencode_model(model: ChatModel, _ctx: ProviderContext) -> None:
     enable_openai_mid_convo_system_messages(model, proxy=True)
 
 
-# OpenCode Zen serves Jev through its TypeSafe-compatible System One endpoint.
-# Neither its /inference/openai/v1/models listing nor models.dev carries metadata for it.
-# https://opencode.ai/docs/zen
-def _jev(model_id: str, name: str, input_cost: float) -> dict[str, Any]:
-    return {
-        "type": "classifier",
-        "id": model_id,
-        "name": name,
-        "api": "typesafe-system-one",
-        "provider": "opencode",
-        "baseUrl": "https://opencode.ai/inference/systemone/v1",
-        "input": ["text"],
-        "cost": {"input": input_cost, "output": 0, "cacheRead": 0, "cacheWrite": 0},
-        "contextWindow": 32000,
-    }
-
-
-def _classifiers(_ctx: ProviderContext) -> list[dict[str, Any]]:
-    return [_jev("jev-1.13", "Jev 1.13", 0.042), _jev("jev-1.13-free", "Jev 1.13 Free", 0)]
+def opencode_classifiers(ctx: ProviderContext) -> list[dict[str, Any]]:
+    """OpenCode Zen and Go decision models, on their TypeSafe-compatible System One endpoints.
+    https://opencode.ai/docs/zen, https://opencode.ai/docs/go/#decision-models
+    """
+    return models_dev_classifiers(
+        ctx,
+        ctx.provider_id,
+        api="typesafe-system-one",
+        protocol="systemone",
+        # Images go into the state as data URL parts, without TypeSafe's opt-in header. models.dev lists
+        # `media_input: "state"` for some models; Jev takes it too (checked 2026-12-03).
+        compat={"imageInput": "state-image-urls", "sendImageOptInHeader": False},
+    )
 
 
 def _finalize(model: ChatModel, ctx: ProviderContext) -> None:
@@ -226,7 +221,7 @@ def _finalize(model: ChatModel, ctx: ProviderContext) -> None:
 PROVIDER = ProviderDefinition(
     id="opencode",
     models=opencode_models,
-    classifiers=_classifiers,
+    classifiers=opencode_classifiers,
     compat={"openai-completions": OPENCODE_COMPLETIONS_COMPAT},
     finalize=_finalize,
 )

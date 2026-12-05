@@ -43,8 +43,8 @@ def create_session_manager(
     session_file: str | None = None,
     has_session_file: bool = True,
     session_id: str = "0197f6e4-4cf9-7f44-a2d8-f8f7f49ee9d3",
-    session_dir: str = "/tmp/pidrei-sessions",
-    uses_default_session_dir: bool = True,
+    session_dir: str | None = None,
+    custom_session_dir: str | None = None,
     cwd: str | None = None,
 ) -> SimpleNamespace:
     return SimpleNamespace(
@@ -52,8 +52,11 @@ def create_session_manager(
         get_session_file=lambda: session_file,
         has_session_file=lambda: has_session_file,
         get_session_id=lambda: session_id,
-        get_session_dir=lambda: session_dir,
-        uses_default_session_dir=lambda: uses_default_session_dir,
+        # By default the session file is in the session directory, as for sessions pidrei created.
+        get_session_dir=lambda: (
+            session_dir if session_dir is not None else session_file and os.path.dirname(session_file)
+        ),
+        get_custom_session_dir=lambda: custom_session_dir,
         get_cwd=lambda: cwd if cwd is not None else os.getcwd(),
     )
 
@@ -70,8 +73,7 @@ class TestFormatResumeCommand:
         session_manager = create_session_manager(
             session_file=SESSION_FILE,
             session_id="test-session",
-            session_dir="/tmp/custom-pidrei-sessions",
-            uses_default_session_dir=False,
+            custom_session_dir="/tmp/custom-pidrei-sessions",
         )
 
         assert (
@@ -84,8 +86,7 @@ class TestFormatResumeCommand:
         session_manager = create_session_manager(
             session_file=SESSION_FILE,
             session_id="test-session",
-            session_dir="/tmp/custom pidrei sessions",
-            uses_default_session_dir=False,
+            custom_session_dir="/tmp/custom pidrei sessions",
         )
 
         assert (
@@ -98,8 +99,7 @@ class TestFormatResumeCommand:
         session_manager = create_session_manager(
             session_file=SESSION_FILE,
             session_id="test-session",
-            session_dir="/tmp/custom pidrei's sessions",
-            uses_default_session_dir=False,
+            custom_session_dir="/tmp/custom pidrei's sessions",
         )
 
         assert (
@@ -115,8 +115,7 @@ class TestFormatResumeCommand:
         session_manager = create_session_manager(
             session_file=SESSION_FILE,
             session_id="test-session",
-            session_dir="/tmp/custom-pidrei-agent/sessions",
-            uses_default_session_dir=False,
+            custom_session_dir="/tmp/custom-pidrei-agent/sessions",
         )
 
         assert (
@@ -131,6 +130,14 @@ class TestFormatResumeCommand:
         session_manager = create_session_manager(session_file=SESSION_FILE, session_id="test-session")
 
         assert format_resume_command(session_manager) == f"{APP_NAME} --session test-session"
+
+    def test_resumes_a_session_file_outside_the_session_directory_by_its_path(self, set_stdout_is_tty):
+        set_stdout_is_tty(True)
+        session_manager = create_session_manager(
+            session_file=SESSION_FILE, session_dir="/tmp/pidrei-sessions/--project--"
+        )
+
+        assert format_resume_command(session_manager) == f"{APP_NAME} --session {SESSION_FILE}"
 
     def test_returns_none_when_stdout_is_not_a_tty(self, set_stdout_is_tty):
         set_stdout_is_tty(False)

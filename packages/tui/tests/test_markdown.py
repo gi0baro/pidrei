@@ -340,6 +340,35 @@ def test_should_render_and_wrap_blockquotes_inside_list_items():
     assert lines == ["- │ alpha beta gamma", "  │ delta epsilon zeta"]
 
 
+@pytest.mark.tonio
+async def test_should_keep_the_quote_color_after_list_bullets_inside_blockquotes():
+    quote_color = "123456"
+    theme = {
+        **default_markdown_theme,
+        # Use basic wrappers that do not automatically reopen the outer color after nested resets.
+        "quote": lambda text: f"\x1b[38;2;18;52;86m{text}\x1b[39m",
+        "listBullet": lambda text: f"\x1b[38;2;129;162;190m{text}\x1b[39m",
+    }
+
+    set_capabilities({"images": None, "trueColor": True, "hyperlinks": False})
+    terminal = VirtualTerminal(30, 10)
+    tui = TuiMainScreen(terminal)
+    tui.add_child(Markdown("> - alpha beta gamma delta epsilon\n> 1. one two", 0, 0, theme))
+    await tui.start()
+
+    try:
+        await terminal.wait_for_render()
+        viewport = terminal.get_viewport()
+        for word in ["alpha", "delta", "one"]:
+            row = next((i for i, line in enumerate(viewport) if word in line), -1)
+            assert row != -1, f"Missing {word}: {viewport}"
+            col = viewport[row].index(word)
+            assert terminal.get_cell(row, col).fg == quote_color, f"Wrong color for {word}"
+    finally:
+        await tui.stop()
+        reset_capabilities_cache()
+
+
 def test_should_render_and_wrap_code_blocks_inside_list_items():
     markdown = Markdown(
         "- ```ts\n  alpha beta gamma delta epsilon zeta\n  ```",
@@ -1072,6 +1101,25 @@ def test_should_apply_consistent_styling_to_all_lines_in_lazy_continuation_block
     # Blockquotes should NOT have the default message color (magenta)
     assert "\x1b[35m" not in foo_line, f"Foo line should NOT have magenta color: {foo_line}"
     assert "\x1b[35m" not in bar_line, f"bar line should NOT have magenta color: {bar_line}"
+
+
+# Regression test for https://github.com/earendil-works/pi/issues/12663
+def test_should_not_apply_the_default_message_color_to_html_and_latex_blocks_inside_blockquotes():
+    markdown = Markdown(
+        "> <div>html</div>\n\n> $$\n> latex\n> $$",
+        0,
+        0,
+        default_markdown_theme,
+        {"color": chalk.magenta},
+        {"renderLatex": False},
+    )
+
+    lines = markdown.render(80)
+    for word in ["html", "latex"]:
+        line = next((candidate for candidate in lines if word in candidate), None)
+        assert line, f"Missing {word} line: {lines!r}"
+        assert "\x1b[3m" in line, f"{word} line should have the quote italic: {line}"
+        assert "\x1b[35m" not in line, f"{word} line should NOT have magenta color: {line}"
 
 
 def test_should_apply_consistent_styling_to_explicit_multiline_blockquote():

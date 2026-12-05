@@ -2206,6 +2206,7 @@ provides; action methods act on the session.
 | `send_message(message, options=None)` | Queue a message (custom types allowed) |
 | `send_user_message(content, options=None)` | Queue a user message |
 | `await append_entry(custom_type, data=None)` | Append a custom session entry |
+| `await append_usage(record)` | Record usage the session's messages do not carry |
 | `await set_session_name(name)` / `get_session_name()` | Session name |
 | `await set_label(entry_id, label)` | Label a session entry |
 | `await exec(command, args, *, cwd=None, cancel=None, timeout=None, max_buffer=...)` | Run a subprocess |
@@ -2221,8 +2222,8 @@ provides; action methods act on the session.
 The rows written with `await` return an awaitable and do nothing until you
 await it. Forgetting the `await` is silent — the call appears to succeed and
 the work never happens — so reach for it whenever the table shows it.
-`append_entry`, `set_session_name`, `set_label`, `set_model` and
-`set_thinking_level` write to the session file, and awaiting them is what
+`append_entry`, `append_usage`, `set_session_name`, `set_label`, `set_model`
+and `set_thinking_level` write to the session file, and awaiting them is what
 guarantees the write landed before the next statement runs.
 
 Actions need the session, so most of them raise when called from the factory
@@ -2418,6 +2419,29 @@ async def on_session_start(_event, ctx):
 
 
 pi.on("session_start", on_session_start)
+```
+
+### pi.append_usage(record)
+
+Record model usage that the session's own messages do not carry, such as a
+subagent that runs in its own session. Usage entries are not part of the
+model context and are not shown in the transcript, but the footer's cost,
+session stats and the per-model breakdown in `/session` count them. `kind`
+names the source and `note` optionally qualifies it.
+
+```python
+from pidrei.core.extensions import UsageRecord
+
+# After a subagent run, with `message` the child session's final assistant message
+await pi.append_usage(
+    UsageRecord(
+        kind="subagent",
+        provider=message.provider,
+        model=message.model,
+        usage=message.usage,
+        note="explorer",
+    )
+)
 ```
 
 ### pi.set_session_name(name) / pi.get_session_name()

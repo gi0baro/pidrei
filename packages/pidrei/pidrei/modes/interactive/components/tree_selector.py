@@ -15,6 +15,7 @@ from pidrei_tui import (
     Input,
     Spacer,
     Text,
+    decode_printable_key,
     get_keybindings,
     slice_by_column,
     truncate_to_width,
@@ -983,6 +984,12 @@ class TreeList:
         elif kb.matches(key_data, "app.tree.toggleLabelTimestamp"):
             self._show_label_timestamps = not self._show_label_timestamps
         else:
+            printable = decode_printable_key(key_data)
+            if printable is not None:
+                self._search_query += printable
+                self._folded_nodes.clear()
+                self._apply_filter()
+                return
             has_control_chars = any(ord(ch) < 32 or ord(ch) == 0x7F or 0x80 <= ord(ch) <= 0x9F for ch in key_data)
             if not has_control_chars and len(key_data) > 0:
                 self._search_query += key_data

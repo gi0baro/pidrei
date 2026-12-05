@@ -133,6 +133,9 @@ class OAuthCallbackServer:
             entry.outcome.settle((None, RuntimeError("OAuth callback server closed")))
         if server is not None:
             server.close()
+            # close() only stops accepting new connections. A browser may keep a connection open that has not
+            # sent a request (a preconnect or a spare keep-alive socket). The callback page has been sent by
+            # now, so drop them all.
             server.close_all_connections()
 
     def _expire(self, state: str, pending: _PendingCallback) -> None:

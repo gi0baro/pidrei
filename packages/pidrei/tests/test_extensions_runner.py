@@ -77,6 +77,7 @@ def extension_actions() -> dict:
         "send_message": lambda *args: None,
         "send_user_message": lambda *args: None,
         "append_entry": lambda *args: None,
+        "append_usage": lambda *args: None,
         "set_session_name": lambda *args: None,
         "get_session_name": lambda: None,
         "set_label": lambda *args: None,

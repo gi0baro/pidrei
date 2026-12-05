@@ -45,8 +45,9 @@ async def resolve_credential_for_print(
             providers.append((provider.id, None))
     else:
         models = list(model_runtime.get_models())
+        has_configured_auth = model_runtime.configured_auth_check()
         for provider in model_runtime.get_providers():
-            if provider.id not in credential_types:
+            if provider.id not in credential_types and not has_configured_auth(provider.id):
                 continue
             resolved = resolve_model_reference(
                 ModelReferenceRequest(text=cli_model, provider=provider.id, thinking_suffix="strict", fuzzy=True),

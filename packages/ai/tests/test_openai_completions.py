@@ -448,7 +448,7 @@ def test_defaults_unknown_openai_compatible_endpoints_to_non_strict_tools():
 
 def test_preserves_strict_tools_for_capable_built_in_chat_completions_models():
     # Mirror of openai-completions-tool-choice.test.ts.
-    model = get_builtin_model("groq", "openai/gpt-oss-20b")
+    model = get_builtin_model("deepseek", "deepseek-v4-pro")
     assert model.compat.supports_strict_mode is True
 
     params = build_params(model, _ping_tool_context(), OpenAICompletionsOptions(api_key="test"))
@@ -456,6 +456,18 @@ def test_preserves_strict_tools_for_capable_built_in_chat_completions_models():
     function_tool = params["tools"][0]["function"]
     assert function_tool["strict"] is True
     assert function_tool["parameters"]["required"] == ["required", "optional"]
+
+
+def test_sends_non_strict_tools_to_groq_which_does_not_constrain_tool_call_arguments():
+    # Mirror of openai-completions-tool-choice.test.ts.
+    model = get_builtin_model("groq", "openai/gpt-oss-20b")
+    assert model.compat.supports_strict_mode is False
+
+    params = build_params(model, _ping_tool_context(), OpenAICompletionsOptions(api_key="test"))
+
+    function_tool = params["tools"][0]["function"]
+    assert "strict" not in function_tool
+    assert function_tool["parameters"]["required"] == ["required"]
 
 
 def test_detect_compat_moonshot_and_together():

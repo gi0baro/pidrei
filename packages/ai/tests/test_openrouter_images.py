@@ -1,354 +1,150 @@
-"""Mirror of pi's openrouter-images.test.ts.
+"""Mirror of pi's openrouter-images.test.ts (`POST /api/v1/images`).
 
-pi mocks the `openai` package's `chat.completions.create`. Here the client is
-`api/openrouter_images._OpenRouterImagesClient`, which the adapter constructs in
-`create_client`, so the stub replaces that instead — the same interception point.
+pi passes a mocked `fetch` in the options; here it is a `FetchFunction`
+returning synthetic `http.Response`s, passed as `ImagesOptions.fetch`.
 """
 
-import contextlib
+import json
 
 import pytest
 
-from pidrei_ai.api import openrouter_images
 from pidrei_ai.images import generate_images
-from pidrei_ai.types import (
-    ImageModel,
-    ImagesContext,
-    ImagesOptions,
-    ModelCost,
-    ProviderResponse,
-    TextContent,
-)
+from pidrei_ai.types import ImageContent, ImageModel, ImagesContext, ImagesOptions, ModelCost, TextContent
+from pidrei_http import http
 from pidrei_utils.cancel import CancelToken
 
 
-last_params: list[dict] = []
-# pi's `mockState.nextResponse`: the response the next request gets instead of RESPONSE.
-next_response: list[dict] = []
-
-RESPONSE = {
-    "id": "img-1",
-    "usage": {"prompt_tokens": 12, "completion_tokens": 34, "prompt_tokens_details": {"cached_tokens": 0}},
-    "choices": [
-        {
-            "finish_reason": "stop",
-            "message": {
-                "content": "Here is your image.",
-                "images": [{"image_url": "data:image/png;base64,ZmFrZS1wbmc="}],
-            },
-        }
-    ],
-}
+FLUX_MODEL = ImageModel(
+    id="black-forest-labs/flux-3-image",
+    name="Black Forest Labs: FLUX 3 Image",
+    api="openrouter-images",
+    provider="openrouter",
+    base_url="https://openrouter.ai/api/v1",
+    input=["text", "image"],
+    output=["image"],
+    cost=ModelCost(input=0, output=0, image_output=9.82, cache_read=0, cache_write=0),
+)
 
 
-class _FakeClient:
-    def __init__(self, *_args, **_kwargs):
-        pass
+class MockFetch:
+    """Records every request and answers each with `payload` and `status`."""
 
-    async def create(self, params, *, timeout_ms=None, cancel=None):
-        if cancel is not None and cancel.cancelled:
-            raise RuntimeError("Request aborted")
-        last_params.append(params)
-        response = next_response[-1] if next_response else RESPONSE
-        return response, ProviderResponse(status=200, headers={})
+    def __init__(self, payload: dict, status: int = 200):
+        self.requests: list[http.Request] = []
+        self._payload = payload
+        self._status = status
 
-
-@contextlib.contextmanager
-def _stubbed_client():
-    original = openrouter_images._OpenRouterImagesClient
-    openrouter_images._OpenRouterImagesClient = _FakeClient
-    try:
-        yield
-    finally:
-        openrouter_images._OpenRouterImagesClient = original
-
-
-@pytest.fixture(autouse=True)
-def _reset():
-    last_params.clear()
-    next_response.clear()
-
-
-def _respond_with(response: dict) -> None:
-    next_response.clear()
-    next_response.append(response)
-
-
-def make_model(id: str, output: list[str], headers: dict | None = None, cost: ModelCost | None = None) -> ImageModel:
-    return ImageModel(
-        id=id,
-        name=id,
-        api="openrouter-images",
-        provider="openrouter",
-        base_url="https://openrouter.ai/api/v1",
-        input=["text", "image"],
-        output=output,
-        cost=cost if cost is not None else ModelCost(input=0.015, output=0.03),
-        headers=headers,
-    )
-
-
-def make_context() -> ImagesContext:
-    return ImagesContext(input=[TextContent(text="Generate a dog")])
+    async def __call__(self, request: http.Request, *, env=None) -> http.Response:
+        self.requests.append(request)
+        return http.Response(
+            self._status, headers={"content-type": "application/json"}, json=self._payload, request=request
+        )
 
 
 @pytest.mark.tonio
-async def test_returns_text_plus_images_in_final_output():
-    model = make_model(
-        "google/gemini-3.1-flash-image-preview",
-        ["text", "image"],
-        headers={"HTTP-Referer": "https://example.com"},
+async def test_posts_prompt_options_and_input_references_to_post_api_v1_images_and_parses_inline_images_and_usage():
+    mock = MockFetch(
+        {
+            "created": 1790885807,
+            "data": [{"b64_json": "ZmFrZS1wbmc=", "media_type": "image/png"}],
+            "usage": {"prompt_tokens": 12, "completion_tokens": 4175, "total_tokens": 4187, "cost": 0.041},
+        }
+    )
+    context = ImagesContext(
+        input=[TextContent(text="Generate a dog"), ImageContent(mime_type="image/jpeg", data="/9j/4AAQ")]
     )
 
-    with _stubbed_client():
-        output = await generate_images(model, make_context(), ImagesOptions(api_key="test"))
+    async def on_payload(payload, _model):
+        return {**payload, "provider": {"data_collection": "deny"}}
+
+    output = await generate_images(
+        FLUX_MODEL,
+        context,
+        ImagesOptions(api_key="test", aspect_ratio="16:9", size="2K", fetch=mock, on_payload=on_payload),
+    )
 
     assert output.stop_reason == "stop"
-    assert output.response_id == "img-1"
-    assert output.output[0].type == "text"
-    assert output.output[0].text == "Here is your image."
-    assert output.output[1].type == "image"
-    assert output.output[1].mime_type == "image/png"
-    assert output.output[1].data == "ZmFrZS1wbmc="
-
-    params = last_params[0]
-    assert params["stream"] is False
-    assert params["modalities"] == ["image", "text"]
-    assert params["messages"][0]["content"][0] == {"type": "text", "text": "Generate a dog"}
+    assert output.output == [ImageContent(mime_type="image/png", data="ZmFrZS1wbmc=")]
+    # pi's `toMatchObject`: a subset check.
+    assert output.usage is not None
+    assert output.usage.input == 12
+    assert output.usage.output == 4175
+    assert output.usage.total_tokens == 4187
+    assert output.usage.cost.total == 0.041
+    assert output.usage.cost.total_from_provider is True
+    assert output.usage.image_output is None
+    assert [(str(request.url), json.loads(request.content)) for request in mock.requests] == [
+        (
+            "https://openrouter.ai/api/v1/images",
+            {
+                "model": "black-forest-labs/flux-3-image",
+                "prompt": "Generate a dog",
+                "response_format": "b64_json",
+                "aspect_ratio": "16:9",
+                "resolution": "2K",
+                "input_references": [
+                    {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,/9j/4AAQ"}},
+                ],
+                "provider": {"data_collection": "deny"},
+            },
+        )
+    ]
 
 
 @pytest.mark.tonio
-async def test_passes_through_the_cancel_token_and_returns_an_aborted_result():
-    model = make_model("black-forest-labs/flux.2-pro", ["image"])
+async def test_passes_through_abort_signal_and_returns_aborted_result():
+    mock = MockFetch({"data": []})
     cancel = CancelToken()
     cancel.cancel()
 
-    with _stubbed_client():
-        output = await generate_images(model, make_context(), ImagesOptions(api_key="test", cancel=cancel))
+    output = await generate_images(
+        FLUX_MODEL,
+        ImagesContext(input=[TextContent(text="Generate a dog")]),
+        ImagesOptions(api_key="test", cancel=cancel, fetch=mock),
+    )
 
-    # pi asserts the SDK received the aborted AbortSignal; the pidrei client
-    # takes the token and refuses before sending, so the stub sees it too.
     assert output.stop_reason == "aborted"
     assert output.error_message == "Request aborted"
+    # pi asserts its fetch received the aborted signal. A pidrei fetch takes no
+    # token: the request honours it before sending, so nothing is sent.
+    assert mock.requests == []
 
 
 @pytest.mark.tonio
-async def test_generate_images_resolves_the_final_assistant_images_result():
-    model = make_model("black-forest-labs/flux.2-pro", ["image"])
+async def test_returns_stop_reason_error_on_http_failure_without_retrying_by_default_on_empty_data_and_on_a_missing_media_type():
+    failing_fetch = MockFetch({"error": {"message": "Resolution not supported"}}, status=500)
 
-    with _stubbed_client():
-        output = await generate_images(model, make_context(), ImagesOptions(api_key="test"))
-
-    assert any(item.type == "image" for item in output.output)
-
-
-@pytest.mark.tonio
-async def test_image_only_models_ask_for_the_image_modality_alone():
-    model = make_model("black-forest-labs/flux.2-pro", ["image"])
-
-    with _stubbed_client():
-        await generate_images(model, make_context(), ImagesOptions(api_key="test"))
-
-    assert last_params[0]["modalities"] == ["image"]
-    assert "image_config" not in last_params[0]
-
-
-@pytest.mark.tonio
-async def test_maps_aspect_ratio_and_size_options_to_openrouter_image_config():
-    model = make_model(
-        "google/gemini-2.5-flash-image",
-        ["image", "text"],
-        cost=ModelCost(input=0.3, output=2.5, cache_read=0.03, cache_write=0.083333),
+    http_fail = await generate_images(
+        FLUX_MODEL,
+        ImagesContext(input=[TextContent(text="A compass")]),
+        ImagesOptions(api_key="test", fetch=failing_fetch),
     )
-    context = ImagesContext(input=[TextContent(text="A landscape")])
+    assert http_fail.stop_reason == "error"
+    assert "500" in http_fail.error_message
+    assert "Resolution not supported" in http_fail.error_message
+    assert len(failing_fetch.requests) == 1
 
-    with _stubbed_client():
-        output = await generate_images(model, context, ImagesOptions(api_key="test", aspect_ratio="16:9", size="2K"))
+    empty_data = await generate_images(
+        FLUX_MODEL,
+        ImagesContext(input=[TextContent(text="A compass")]),
+        ImagesOptions(api_key="test", fetch=MockFetch({"data": []})),
+    )
+    assert empty_data.stop_reason == "error"
+    assert empty_data.error_message == "Provider returned no images"
 
-    assert output.stop_reason == "stop"
-    assert last_params[0]["image_config"] == {"aspect_ratio": "16:9", "image_size": "2K"}
-
-
-GPT_5_IMAGE_COST = ModelCost(input=10, output=10, cache_read=1.25, cache_write=0)
-
-
-def _compass_rose() -> ImagesContext:
-    return ImagesContext(input=[TextContent(text="A compass rose")])
-
-
-@pytest.mark.tonio
-async def test_returns_stop_reason_error_and_preserves_reported_zero_cost_on_openrouter_finish_reason_error():
-    _respond_with(
-        {
-            "id": "gen-err-1",
-            "usage": {
-                "prompt_tokens": 12,
-                "completion_tokens": 556,
-                "cost": 0,
-                "is_byok": False,
-                "cost_details": {
-                    "upstream_inference_cost": 0.00568,
-                    "upstream_inference_prompt_cost": 0.00012,
-                    "upstream_inference_completions_cost": 0.00556,
-                },
-            },
-            "choices": [
+    missing_media_type = await generate_images(
+        FLUX_MODEL,
+        ImagesContext(input=[TextContent(text="A compass")]),
+        ImagesOptions(
+            api_key="test",
+            fetch=MockFetch(
                 {
-                    "finish_reason": "error",
-                    "native_finish_reason": None,
-                    "message": {"role": "assistant", "content": None},
+                    "created": 1,
+                    "data": [{"b64_json": "ZmFrZS1wbmc=", "media_type": "image/png"}, {"b64_json": "ZmFrZS1wbmc="}],
                 }
-            ],
-        }
+            ),
+        ),
     )
-    model = make_model("openai/gpt-5-image", ["image", "text"], cost=GPT_5_IMAGE_COST)
-
-    with _stubbed_client():
-        output = await generate_images(model, _compass_rose(), ImagesOptions(api_key="test"))
-
-    assert output.stop_reason == "error"
-    assert output.error_message == "Provider finish_reason: error"
-    assert output.output == []
-    assert output.response_id == "gen-err-1"
-    assert output.usage is not None
-    assert output.usage.cost.total == 0
-    assert output.usage.cost.total_from_provider is True
-
-
-@pytest.mark.tonio
-async def test_returns_stop_reason_error_when_openrouter_returns_no_choices_or_a_choice_error():
-    model = make_model("openai/gpt-5-image", ["image", "text"], cost=GPT_5_IMAGE_COST)
-
-    _respond_with({"id": "gen-empty", "error": {"message": None, "code": None}, "choices": []})
-    with _stubbed_client():
-        empty = await generate_images(model, _compass_rose(), ImagesOptions(api_key="test"))
-    assert empty.stop_reason == "error"
-    assert empty.error_message == "Provider returned no choices"
-
-    _respond_with(
-        {
-            "id": "gen-choice-err",
-            "error": {"code": 503, "message": "Top-level error"},
-            "choices": [
-                {
-                    "finish_reason": "error",
-                    "error": {"message": "   ", "code": ""},
-                    "message": {"role": "assistant", "content": None},
-                }
-            ],
-        }
-    )
-    with _stubbed_client():
-        fallback_err = await generate_images(model, _compass_rose(), ImagesOptions(api_key="test"))
-    assert fallback_err.stop_reason == "error"
-    assert fallback_err.error_message == "Top-level error"
-
-    _respond_with(
-        {
-            "id": "gen-native-reason",
-            "choices": [
-                {
-                    "finish_reason": "error",
-                    "native_finish_reason": "IMAGE_SAFETY",
-                    "message": {"role": "assistant", "content": None},
-                }
-            ],
-        }
-    )
-    with _stubbed_client():
-        native_reason = await generate_images(model, _compass_rose(), ImagesOptions(api_key="test"))
-    assert native_reason.stop_reason == "error"
-    assert native_reason.error_message == "Provider finish_reason: error (native_finish_reason: IMAGE_SAFETY)"
-
-
-@pytest.mark.tonio
-async def test_applies_openrouter_reported_usage_cost_on_successful_image_generation():
-    _respond_with(
-        {
-            "id": "gen-ok-1",
-            "usage": {
-                "prompt_tokens": 15,
-                "completion_tokens": 1290,
-                "cost": 0.042,
-                "is_byok": False,
-                "cost_details": None,
-            },
-            "choices": [
-                {
-                    "finish_reason": "stop",
-                    "message": {"content": None, "images": [{"image_url": "data:image/png;base64,ZmFrZS1wbmc="}]},
-                }
-            ],
-        }
-    )
-    model = make_model(
-        "google/gemini-2.5-flash-image",
-        ["image", "text"],
-        cost=ModelCost(input=0.3, output=2.5, cache_read=0.03, cache_write=0.083333),
-    )
-
-    with _stubbed_client():
-        output = await generate_images(model, _compass_rose(), ImagesOptions(api_key="test"))
-
-    assert output.stop_reason == "stop"
-    assert output.usage is not None
-    assert output.usage.cost.total == 0.042
-    assert output.usage.cost.total_from_provider is True
-    assert output.usage.reasoning == 0
-    assert output.usage.image_output is None
-
-
-@pytest.mark.tonio
-async def test_reports_reasoning_and_image_tokens_as_subsets_of_output_tokens():
-    _respond_with(
-        {
-            "id": "gen-reasoning-1",
-            "usage": {
-                "prompt_tokens": 15,
-                "completion_tokens": 2290,
-                "completion_tokens_details": {"reasoning_tokens": 1000, "image_tokens": 1120},
-            },
-            "choices": [
-                {
-                    "finish_reason": "stop",
-                    "message": {"content": None, "images": [{"image_url": "data:image/png;base64,ZmFrZS1wbmc="}]},
-                }
-            ],
-        }
-    )
-    model = make_model(
-        "google/gemini-3-pro-image",
-        ["image", "text"],
-        cost=ModelCost(input=2, output=12, image_output=120, cache_read=0.2, cache_write=0.375),
-    )
-
-    with _stubbed_client():
-        output = await generate_images(model, _compass_rose(), ImagesOptions(api_key="test"))
-
-    assert output.usage is not None
-    assert output.usage.output == 2290
-    assert output.usage.reasoning == 1000
-    assert output.usage.image_output == 1120
-    # Without a reported cost, 1120 image tokens cost $120/M and the other 1170 output tokens $12/M.
-    assert output.usage.cost.output == pytest.approx((1120 * 120 + 1170 * 12) / 1_000_000, abs=5e-10)
-    assert output.usage.cost.total_from_provider is False
-
-
-@pytest.mark.tonio
-async def test_a_missing_api_key_is_an_error_result_not_a_raise():
-    model = make_model("black-forest-labs/flux.2-pro", ["image"])
-
-    with _stubbed_client():
-        output = await generate_images(model, make_context(), ImagesOptions())
-
-    assert output.stop_reason == "error"
-    assert "No API key for provider: openrouter" in output.error_message
-
-
-@pytest.mark.tonio
-async def test_a_mismatched_api_is_rejected_by_the_registry():
-    model = make_model("black-forest-labs/flux.2-pro", ["image"])
-    model.api = "some-other-images-api"
-
-    with pytest.raises(ValueError, match="No API provider registered"):
-        await generate_images(model, make_context(), ImagesOptions(api_key="test"))
+    assert missing_media_type.stop_reason == "error"
+    assert missing_media_type.output == []
+    assert missing_media_type.error_message == "Provider returned an image without a media type"

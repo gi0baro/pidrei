@@ -166,7 +166,7 @@ async def _walk_directory_with_fd(
         args.append("--full-path")
 
     if query:
-        args.append(_build_fd_path_query(query))
+        args.extend(["--", _build_fd_path_query(query)])
 
     if signal.cancelled:
         return []
@@ -208,7 +208,8 @@ async def _walk_directory_with_fd(
     results: list[dict] = []
 
     for line in lines:
-        display_line = _to_display_path(line)
+        # fd prefixes paths that start with "-" with "./" (e.g. "./-config.ts") so they are not read as options.
+        display_line = _to_display_path(line).removeprefix("./")
         has_trailing_separator = display_line.endswith("/")
         normalized_path = display_line[:-1] if has_trailing_separator else display_line
         if normalized_path == ".git" or normalized_path.startswith(".git/") or "/.git/" in normalized_path:

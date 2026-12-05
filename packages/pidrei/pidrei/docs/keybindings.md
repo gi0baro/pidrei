@@ -125,7 +125,7 @@ The prompt editor and every list share these `tui.*` actions:
 | `home`, `ctrl+a` / `end`, `ctrl+e` | `tui.editor.cursorLineStart` / `cursorLineEnd` |
 | `ctrl+]` / `ctrl+alt+]` | `tui.editor.jumpForward` / `jumpBackward` (to a typed character) |
 | `pageUp`, `ctrl+pageUp` / `pageDown`, `ctrl+pageDown` | `tui.editor.pageUp` / `pageDown` |
-| `backspace` / `delete`, `ctrl+d` | `tui.editor.deleteCharBackward` / `deleteCharForward` |
+| `backspace`, `shift+backspace` / `delete`, `shift+delete`, `ctrl+d` | `tui.editor.deleteCharBackward` / `deleteCharForward` |
 | `ctrl+w`, `alt+backspace` / `alt+d`, `alt+delete` | `tui.editor.deleteWordBackward` / `deleteWordForward` |
 | `ctrl+u` / `ctrl+k` | `tui.editor.deleteToLineStart` / `deleteToLineEnd` |
 | `ctrl+y` / `alt+y` | `tui.editor.yank` / `yankPop` (kill ring) |

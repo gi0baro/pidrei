@@ -740,7 +740,7 @@ async def test_cancel_during_time_to_first_byte_aborts_the_request():
             head_pending.set()
             await tonio.Event().wait(None)  # never answered
 
-    model = get_builtin_model("anthropic", "claude-sonnet-4-5")
+    model = get_builtin_model("anthropic", "claude-sonnet-4-6")
     cancel = CancelToken()
     stream = stream_anthropic(
         model,

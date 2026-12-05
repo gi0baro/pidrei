@@ -3,7 +3,7 @@
 from catalog.define import ChatModel, ProviderContext, ProviderDefinition, models_dev_models
 from catalog.families.google import google_thinking_levels
 from catalog.providers.google import GOOGLE_ALIAS_TARGETS
-from catalog.sources.models_dev import ModelsDevModel, models_dev_chat_models
+from catalog.sources.models_dev import ModelsDevModel, models_dev_models_of_type
 
 
 def _include(source: ModelsDevModel) -> bool:
@@ -11,7 +11,7 @@ def _include(source: ModelsDevModel) -> bool:
 
 
 def _models(ctx: ProviderContext) -> list[ChatModel]:
-    sources = {model.id: model for model in models_dev_chat_models(ctx.sources.models_dev, "google-vertex")}
+    sources = {model.id: model for model in models_dev_models_of_type(ctx.sources.models_dev, "google-vertex", "chat")}
 
     def map_model(model: ChatModel, alias_source: ModelsDevModel) -> ChatModel:
         target = GOOGLE_ALIAS_TARGETS.get(model["id"])

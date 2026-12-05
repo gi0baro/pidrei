@@ -41,7 +41,7 @@ type KnownApi = Literal[
 ]
 type Api = str  # KnownApi or any custom string
 
-type KnownImageApi = Literal["openrouter-images", "pi-image"]
+type KnownImageApi = Literal["openrouter-chat-images", "openrouter-images", "pi-image"]
 type ImageApi = str  # KnownImageApi or any custom string
 
 type KnownClassifierApi = Literal[
@@ -1151,6 +1151,8 @@ class ImagesOptions(ProviderRequestOptions):
     aspect_ratio: str | None = None
     # Desired resolution, e.g. "1K", "2K", "4K". Sent to the provider unchanged; supported values depend on the model.
     size: str | None = None
+    # Optional session identifier.
+    session_id: str | None = None
     metadata: dict[str, Any] | None = None
 
 
@@ -1250,6 +1252,8 @@ class ClassifierOptions(ProviderRequestOptions):
     # probabilities. Values above 1 soften the distribution; values below 1
     # sharpen it. Must be positive. APIs that cannot apply it ignore it.
     temperature: float | None = None
+    # Optional session identifier.
+    session_id: str | None = None
 
 
 class ProviderClassifier(Protocol):

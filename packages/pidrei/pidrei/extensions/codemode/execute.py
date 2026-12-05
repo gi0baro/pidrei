@@ -670,7 +670,11 @@ async def execute_codemode(
     else:
         globals = _create_discovery_globals(reachable, samples, options)
         if models:
-            globals.extend(_create_model_globals(ctx.model_registry, tool_call_id, cancel, state))
+            globals.extend(
+                _create_model_globals(
+                    ctx.model_registry, tool_call_id, ctx.session_manager.get_session_id(), cancel, state
+                )
+            )
         sandbox = CodemodeSandbox(
             pool,
             tools=[_create_sandbox_tool(item, by_name[item.tool.name], tool_call_id, ctx, state) for item in rendered],
@@ -810,7 +814,9 @@ def _create_discovery_globals(
     ]
 
 
-def _create_model_globals(registry: Any, tool_call_id: str, cancel: Any, state: _ScriptState) -> list[CodemodeGlobal]:
+def _create_model_globals(
+    registry: Any, tool_call_id: str, session_id: str | None, cancel: Any, state: _ScriptState
+) -> list[CodemodeGlobal]:
     """`models.*` for scripts: the model registry methods documented in
     docs/codemode.md. Classifier and image calls appear as nested call rows so
     the renderer shows them, and their usage is added to the result. Rows show
@@ -818,6 +824,8 @@ def _create_model_globals(registry: Any, tool_call_id: str, cancel: Any, state: 
     limiter = Semaphore(_MAX_CONCURRENT_MODEL_CALLS)
     counter_guard = threading.Lock()
     call_count = 0
+    # pi's `...(sessionId ? { sessionId } : {})`: an empty id is not sent.
+    request_session_id = session_id or None
 
     def next_call_number() -> int:
         nonlocal call_count
@@ -925,7 +933,9 @@ def _create_model_globals(registry: Any, tool_call_id: str, cancel: Any, state: 
             "classifier",
             bound,
             _check_classifier_context,
-            lambda resolved, context: registry.classify(resolved, context, ClassifierOptions(cancel=cancel)),
+            lambda resolved, context: registry.classify(
+                resolved, context, ClassifierOptions(cancel=cancel, session_id=request_session_id)
+            ),
         )
 
     async def generate_images(args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
@@ -937,7 +947,9 @@ def _create_model_globals(registry: Any, tool_call_id: str, cancel: Any, state: 
 
         async def run(resolved: AnyModel, checked: tuple[ImagesContext, dict[str, str]]) -> Any:
             context, options = checked
-            result = await registry.generate_images(resolved, context, ImagesOptions(**options, cancel=cancel))
+            result = await registry.generate_images(
+                resolved, context, ImagesOptions(**options, cancel=cancel, session_id=request_session_id)
+            )
             state.add_generated_images(sum(1 for block in result.output if block.type == "image"))
             return result
 

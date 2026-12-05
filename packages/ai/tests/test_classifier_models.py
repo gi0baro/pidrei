@@ -162,14 +162,16 @@ def test_exposes_jev_only_through_classifier_catalog_accessors():
     [
         ("vercel-ai-gateway", "typesafe-ai/jev", "https://ai-gateway.vercel.sh/typesafe/v1/systemone"),
         ("opencode", "jev-1.13", "https://opencode.ai/inference/systemone/v1/systemone"),
-        ("opencode", "jev-1.13-free", "https://opencode.ai/inference/systemone/v1/systemone"),
+        ("opencode-go", "jev-1.14", "https://opencode.ai/inference/go/systemone/v1/systemone"),
+        # #12712
+        ("baseten", "decision-models/baseten-elephant-9b-latest", "https://inference.baseten.co/v1/systemone"),
     ],
 )
-async def test_routes_jev_to_its_typesafe_compatible_endpoint(provider, id, url):
+async def test_routes_to_its_typesafe_compatible_endpoint(provider, id, url):
     models = builtin_models()
     jev = models.get_model_of_type("classifier", provider, id)
-    assert jev is not None, f"missing {provider} Jev model"
-    assert (jev.api, jev.context_window) == ("typesafe-system-one", 32000)
+    assert jev is not None, f"missing {provider} classifier {id}"
+    assert jev.api == "typesafe-system-one"
     assert models.get_model(provider, id) is None
 
     with stub_system_one(

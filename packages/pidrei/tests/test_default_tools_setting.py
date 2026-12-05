@@ -68,7 +68,7 @@ async def create_session(dirs, default_tools, options=None, extension_factories=
     session_options = CreateAgentSessionOptions(
         cwd=dirs.root,
         agent_dir=dirs.agent_dir,
-        model=get_builtin_model("anthropic", "claude-sonnet-4-5"),
+        model=get_builtin_model("anthropic", "claude-sonnet-4-6"),
         settings_manager=settings_manager,
         session_manager=SessionManager.in_memory(dirs.root),
         resource_loader=resource_loader,
@@ -232,7 +232,7 @@ async def create_file_session(dirs, options=None):
     session_options = CreateAgentSessionOptions(
         cwd=dirs.root,
         agent_dir=dirs.agent_dir,
-        model=get_builtin_model("anthropic", "claude-sonnet-4-5"),
+        model=get_builtin_model("anthropic", "claude-sonnet-4-6"),
         settings_manager=settings_manager,
         session_manager=SessionManager.in_memory(dirs.root),
         resource_loader=resource_loader,
@@ -358,7 +358,7 @@ async def resume(dirs, session_manager: SessionManager, options=None):
     session_options = CreateAgentSessionOptions(
         cwd=dirs.root,
         agent_dir=dirs.agent_dir,
-        model=get_builtin_model("anthropic", "claude-sonnet-4-5"),
+        model=get_builtin_model("anthropic", "claude-sonnet-4-6"),
         settings_manager=settings_manager,
         session_manager=session_manager,
         resource_loader=resource_loader,
@@ -499,7 +499,7 @@ async def test_applies_through_service_based_session_creation(dirs):
         CreateAgentSessionFromServicesOptions(
             services=services,
             session_manager=SessionManager.in_memory(dirs.root),
-            model=get_builtin_model("anthropic", "claude-sonnet-4-5"),
+            model=get_builtin_model("anthropic", "claude-sonnet-4-6"),
         )
     )
     session = result.session

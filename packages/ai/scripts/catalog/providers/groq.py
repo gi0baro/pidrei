@@ -18,5 +18,7 @@ def _models(ctx: ProviderContext) -> list[ChatModel]:
 PROVIDER = ProviderDefinition(
     id="groq",
     models=_models,
-    compat={"openai-completions": {"supportsStrictMode": True}},
+    # Groq enforces strict schemas only for response_format, not for tool calls: it validates generated tool arguments
+    # against the schema without constraining them, so strict tools turn omitted optional arguments into 400 errors.
+    compat={"openai-completions": {"supportsStrictMode": False}},
 )

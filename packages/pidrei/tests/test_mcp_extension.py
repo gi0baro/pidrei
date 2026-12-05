@@ -13,12 +13,18 @@ Translations:
 - The connect retry delays are shortened through the module constant, so the
   retry cases do not sleep a quarter second.
 - The `~` case runs a Python stdio server where pi's runs a node one.
+- Where pi polls the requests a fake server received (`vi.waitFor`), the
+  test waits on an Event the recorder sets once they arrived.
+- The MCP 2026-07-28 case with a 50 ms timeout records the client's timers
+  (`manual_ui_timers`) and fires the one of `server/discover` once the fake
+  server ignored it, where pi waits the 50 ms.
 """
 
 import json
 import os
 import re
 import sys
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -57,6 +63,7 @@ from pidrei_mcp.oauth import McpOAuthAuthorizationRequiredError
 from pidrei_mcp.testing import create_in_memory_transport_pair
 
 from .mcp_oauth_server import loopback_servers
+from .ui_timer_helpers import manual_ui_timers
 
 
 # Config values are resolved at connect time, so the literal reference must survive loading.
@@ -601,6 +608,127 @@ class _FakeServers:
         await server.start()
         return client
 
+    async def create_stateless(self, requests: _Requests, kind: str = "stay", list_changed: bool = False):
+        """In-memory server that only speaks MCP 2026-07-28 and records
+        requests: it rejects `initialize`. After that, `exit`: it is gone, as
+        rmcp servers are; `refuse`: it refuses stateless requests on that
+        connection, as Python servers tie a process to the revision of its
+        first message; `ignore`: it does not answer them. `list_changed`
+        advertises tool list changes."""
+        client, server = create_in_memory_transport_pair()
+        self.servers.append(server)
+        # Read and written by the server's message listener only, one message at a time.
+        rejected = False
+
+        async def on_message(message):
+            nonlocal rejected
+            if "id" not in message or "method" not in message:
+                return
+            method = message["method"]
+            requests.append(method, message.get("params"))
+
+            def reply(payload) -> None:
+                server.send({"jsonrpc": "2.0", "id": message["id"], **payload})
+
+            if rejected and kind == "exit":
+                tonio.spawn.without_tracking(server.close())
+            elif rejected and kind == "refuse":
+                reply({"error": {"code": -32600, "message": "This connection serves the handshake protocol era"}})
+            elif rejected and kind == "ignore":
+                # No answer.
+                pass
+            elif method == "initialize":
+                reply(
+                    {
+                        "error": {
+                            "code": -32022,
+                            "message": "Unsupported protocol version",
+                            "data": {"supported": ["2026-07-28"]},
+                        }
+                    }
+                )
+                rejected = True
+            elif method == "server/discover":
+                reply(
+                    {
+                        "result": {
+                            "supportedVersions": ["2026-07-28"],
+                            "capabilities": {"tools": {"listChanged": list_changed}},
+                        }
+                    }
+                )
+            elif method == "subscriptions/listen":
+                server.send(
+                    {
+                        "jsonrpc": "2.0",
+                        "method": "notifications/subscriptions/acknowledged",
+                        "params": {
+                            "_meta": {"io.modelcontextprotocol/subscriptionId": message["id"]},
+                            "notifications": {"toolsListChanged": True},
+                        },
+                    }
+                )
+            elif method == "tools/list":
+                reply({"result": {"tools": [{"name": "echo", "inputSchema": {"type": "object"}}]}})
+            else:
+                reply({"result": {"resultType": "complete", "content": [{"type": "text", "text": "ok"}]}})
+
+        server.on_message(on_message)
+        await server.start()
+        return client
+
+
+class _Requests:
+    """The requests a fake server received, in arrival order. `when(method,
+    count)` is an Event set once `count` requests of `method` arrived."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._items: list[dict] = []
+        self._waits: list[tuple[str, int, tonio.Event]] = []
+
+    def _count_locked(self, method: str) -> int:
+        return sum(1 for item in self._items if item["method"] == method)
+
+    def append(self, method: str, params) -> None:
+        with self._lock:
+            self._items.append({"method": method, "params": params})
+            reached = [event for wanted, count, event in self._waits if self._count_locked(wanted) >= count]
+        for event in reached:
+            event.set()
+
+    def when(self, method: str, count: int = 1) -> tonio.Event:
+        event = tonio.Event()
+        with self._lock:
+            self._waits.append((method, count, event))
+            reached = self._count_locked(method) >= count
+        if reached:
+            event.set()
+        return event
+
+    def clear(self) -> None:
+        with self._lock:
+            self._items = []
+
+    @property
+    def items(self) -> list[dict]:
+        with self._lock:
+            return list(self._items)
+
+    def methods(self) -> list[str]:
+        return [item["method"] for item in self.items]
+
+
+def _assert_matches(actual, expected: dict) -> None:
+    """pi's `toMatchObject`: every expected entry present and equal, recursively for nested objects."""
+    for key, value in expected.items():
+        assert key in actual, key
+        if isinstance(value, dict):
+            assert isinstance(actual[key], dict), key
+            _assert_matches(actual[key], value)
+        else:
+            assert actual[key] == value, key
+
 
 def _expire_tool_calls(transport) -> None:
     """Simulates the HTTP transport's 404 for a session the server no longer knows."""
@@ -1013,6 +1141,146 @@ async def test_connects_to_servers_with_resources_without_listing_them(fake_serv
     await connection.close()
 
 
+def _entry(**config) -> McpServerEntry:
+    return McpServerEntry(name="fake", config={"command": "unused", **config}, source="test")
+
+
+@pytest.mark.tonio
+async def test_connects_to_servers_that_only_speak_mcp_2026_07_28_asking_for_log_messages(fake_servers, tmp_path):
+    requests = _Requests()
+    log = McpServerLog(str(tmp_path / "unused-mcp.log"))
+    connection = _Connected(_entry(), [lambda: fake_servers.create_stateless(requests)], log=log).connection
+    assert (await connection.get_client()).protocol_version == "2026-07-28"
+    assert [tool["name"] for tool in connection.tools] == ["echo"]
+    assert await connection.call_tool("echo", {}) == {
+        "resultType": "complete",
+        "content": [{"type": "text", "text": "ok"}],
+    }
+    assert requests.methods() == ["initialize", "server/discover", "tools/list", "tools/call"]
+    _assert_matches(
+        requests.items[1]["params"],
+        {
+            "_meta": {
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientInfo": {"name": "pidrei"},
+                "io.modelcontextprotocol/clientCapabilities": {"roots": {}},
+                "io.modelcontextprotocol/logLevel": "info",
+            }
+        },
+    )
+    await connection.close()
+
+    # Pinned, the server is not asked to initialize.
+    requests.clear()
+    pinned = _Connected(_entry(protocol="2026-07-28"), [lambda: fake_servers.create_stateless(requests)]).connection
+    await pinned.get_client()
+    assert requests.methods() == ["server/discover", "tools/list"]
+    await pinned.close()
+
+
+@pytest.mark.tonio
+async def test_starts_a_stdio_server_again_with_mcp_2026_07_28_when_it_is_gone_after_rejecting_initialize(
+    fake_servers,
+):
+    requests = _Requests()
+    connected = _Connected(
+        _entry(),
+        [
+            lambda: fake_servers.create_stateless(requests, "exit"),
+            lambda: fake_servers.create_stateless(requests, "exit"),
+        ],
+    )
+    connection = connected.connection
+    assert (await connection.get_client()).protocol_version == "2026-07-28"
+    assert connected.opened == 2
+    assert requests.methods() == ["initialize", "server/discover", "server/discover", "tools/list"]
+    await connection.close()
+
+    # Only once, and not for servers that answer `initialize`.
+    legacy = _Connected(_entry(), [fake_servers.create])
+    await legacy.connection.get_client()
+    assert legacy.opened == 1
+    await legacy.connection.close()
+
+
+@pytest.mark.tonio
+async def test_starts_a_stdio_server_again_with_mcp_2026_07_28_when_it_refuses_it_after_rejecting_initialize(
+    fake_servers,
+):
+    requests = _Requests()
+    connected = _Connected(
+        _entry(),
+        [
+            lambda: fake_servers.create_stateless(requests, "refuse"),
+            lambda: fake_servers.create_stateless(requests, "refuse"),
+        ],
+    )
+    connection = connected.connection
+    assert (await connection.get_client()).protocol_version == "2026-07-28"
+    assert connected.opened == 2
+    assert requests.methods() == ["initialize", "server/discover", "server/discover", "tools/list"]
+    await connection.close()
+
+
+@pytest.mark.tonio
+async def test_reports_the_first_failure_when_starting_the_server_again_does_not_help_and_not_after_a_timeout(
+    fake_servers,
+):
+    requests = _Requests()
+
+    async def no_tools():
+        return await fake_servers.create(no_tools=True)
+
+    refusing = _Connected(_entry(), [lambda: fake_servers.create_stateless(requests, "refuse"), no_tools])
+    # The rejection proved a server of 2026-07-28, so its refusal of server/discover is the error.
+    with pytest.raises(
+        Exception,
+        match=re.escape('MCP server "fake" failed to connect: This connection serves the handshake protocol era'),
+    ):
+        await refusing.connection.get_client()
+    assert refusing.opened == 2
+
+    ignored = _Requests()
+    discovering = ignored.when("server/discover")
+    with manual_ui_timers() as timers:
+        ignoring = _Connected(_entry(timeout=0.05), [lambda: fake_servers.create_stateless(ignored, "ignore")])
+        opening = tonio.spawn(ignoring.connection.get_client())
+        try:
+            await discovering.wait(_WAIT_S)
+            assert discovering.is_set()
+            # The timeout of server/discover, armed before it was sent, runs out.
+            delay_ms, _cancelled, fire = timers.scheduled[-1]
+            assert delay_ms == 50
+            fire()
+            with pytest.raises(ExceptionGroup) as raised:
+                await opening
+        finally:
+            await ignoring.connection.close()
+    (error,) = raised.value.exceptions
+    assert "MCP request timed out after 50ms" in str(error)
+    assert ignoring.opened == 1
+
+
+@pytest.mark.tonio
+async def test_follows_tool_changes_of_mcp_2026_07_28_servers_through_a_subscription(fake_servers):
+    requests = _Requests()
+    listening = requests.when("subscriptions/listen")
+    relisted = requests.when("tools/list", 2)
+    connection = _Connected(
+        _entry(protocol="2026-07-28"), [lambda: fake_servers.create_stateless(requests, "stay", True)]
+    ).connection
+    await connection.get_client()
+    await listening.wait(_WAIT_S)
+    assert listening.is_set()
+    listen = next(request for request in requests.items if request["method"] == "subscriptions/listen")
+    _assert_matches(listen["params"], {"notifications": {"toolsListChanged": True}})
+
+    fake_servers.servers[-1].send({"jsonrpc": "2.0", "method": "notifications/tools/list_changed", "params": {}})
+    await relisted.wait(_WAIT_S)
+    assert relisted.is_set()
+    await connection.close()
+
+
 @pytest.mark.tonio
 async def test_marks_a_dropped_connection_and_reconnects_on_the_next_call(fake_servers):
     disconnected = tonio.Event()
@@ -1240,9 +1508,9 @@ async def test_stops_waiting_to_retry_a_connection_when_closed(fake_servers, mon
     failed = tonio.Event()
     connect_once = connection._connect_once
 
-    async def failing_connect_once():
+    async def failing_connect_once(*args):
         try:
-            return await connect_once()
+            return await connect_once(*args)
         except Exception:
             failed.set()
             raise

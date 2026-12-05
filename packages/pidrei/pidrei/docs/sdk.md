@@ -135,6 +135,10 @@ subscriptions must be re-bound afterwards.
 A prompt sent while the session is streaming must say whether it steers the
 current run or follows it —
 `PromptOptions(streaming_behavior="steer" | "followUp")` — or it is rejected.
+This also applies to prompts sent while the session is idle: if another
+prompt starts a run while this one runs its `input` handlers or auth checks,
+for example two `prompt()` calls made at the same time, it is queued into that
+run or rejected the same way.
 `steer()` and `follow_up()` do the same directly and return `"queued"` if the
 input was queued (including after an extension transformed it), or `"handled"`
 if an extension consumed it. `abort()` stops the active

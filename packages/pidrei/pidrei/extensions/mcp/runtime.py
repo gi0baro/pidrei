@@ -43,6 +43,7 @@ from pidrei_ai.utils.tasks import unwrap_spawn_error
 from pidrei_http.http import TransportError
 from pidrei_mcp import (
     JSON_RPC_ERROR_CODES,
+    STATELESS_PROTOCOL_VERSION,
     AuthProvider,
     CallToolResult,
     ListResourcesResult,
@@ -51,7 +52,10 @@ from pidrei_mcp import (
     McpClient,
     McpError,
     McpHttpError,
+    McpInitializeRejectedError,
+    McpProtocolMode,
     McpSessionExpiredError,
+    McpTimeoutError,
     McpTransport,
     ReadResourceResult,
     Resource,
@@ -66,6 +70,7 @@ from pidrei_mcp.oauth import (
     McpSignInCancelledError,
     OAuthChallenge,
 )
+from pidrei_utils import clock
 from pidrei_utils.cancel import CancelToken
 
 from ...config import VERSION
@@ -90,6 +95,15 @@ _DEFAULT_TIMEOUT_SECONDS = 60
 _STDERR_TAIL_CHARS = 2_000
 # Delays between attempts to connect to an HTTP server that failed with a transient error.
 _CONNECT_RETRY_DELAYS_MS = (250, 1_000)
+# Delays before reopening the tool change subscription of a server on MCP
+# 2026-07-28 after it ended, by the number of ends in a row. A subscription
+# open longer than the last delay resets the count; after the last delay,
+# tool changes are not followed until the next connection.
+_LISTEN_RETRY_DELAYS_MS = (1_000, 5_000, 30_000)
+# Bounds `server/discover` of a stdio server started again after it rejected
+# `initialize`. It already answered once; a legacy server that ignores the
+# request must not hold up the error.
+_RESTART_CONNECT_TIMEOUT_MS = 10_000
 
 # `disconnected`: the connection dropped (for example the stdio server
 # exited); the next call reconnects.
@@ -509,29 +523,55 @@ class McpServerConnection:
         with self._lock:
             self._publish_locked(state="connecting")
         await self._changed()
-        retries = _CONNECT_RETRY_DELAYS_MS if "url" in self.entry.config else ()
+        config = self.entry.config
+        retries = _CONNECT_RETRY_DELAYS_MS if "url" in config else ()
+        # pi tells an absent `protocol` (`undefined`) from `"auto"`: only an
+        # entry without it is started again below.
+        configured = "protocol" in config
+        protocol: McpProtocolMode = config.get("protocol", "auto")
+        # Set once a stdio server was started again with the stateless revision; reported if that fails too.
+        rejected: McpInitializeRejectedError | None = None
         attempt = 0
         while True:
             self._stderr_tail = None
             try:
-                return await self._connect_once()
+                return await self._connect_once(protocol, _RESTART_CONNECT_TIMEOUT_MS if rejected is not None else None)
             except Exception as error:
+                # A stdio server that only speaks the stateless revision may exit after rejecting `initialize`
+                # (rmcp servers do), or refuse it on that process; start it once more with that revision.
+                # Not after a timeout: that server ignores requests it does not know.
+                restart = (
+                    not configured
+                    and rejected is None
+                    and "url" not in config
+                    and isinstance(error, McpInitializeRejectedError)
+                    and not isinstance(error.discover_error, McpTimeoutError)
+                )
+                if restart and not self._closed:
+                    rejected = error
+                    protocol = STATELESS_PROTOCOL_VERSION
+                    continue
+                reported = rejected if rejected is not None else error
                 delay = retries[attempt] if attempt < len(retries) else None
+                attempt += 1
                 if self._closed or delay is None or not _is_transient_error(error):
-                    raise await self._connect_failed(error) from None
+                    raise await self._connect_failed(reported) from None
                 await self._closed_event.wait(delay / 1000)
                 if self._closed:
-                    raise await self._connect_failed(error) from None
-            attempt += 1
+                    raise await self._connect_failed(reported) from None
 
-    async def _connect_once(self) -> McpClient:
+    async def _connect_once(self, protocol: McpProtocolMode, connect_timeout_ms: float | None = None) -> McpClient:
+        log = self._log
         client = McpClient(
             name="pidrei",
             version=VERSION,
+            protocol=protocol,
             request_timeout_ms=self.timeout_ms,
+            connect_timeout_ms=None if connect_timeout_ms is None else min(connect_timeout_ms, self.timeout_ms),
             roots=[{"uri": pathlib.Path(self._cwd).as_uri(), "name": os.path.basename(self._cwd)}],
+            # Servers on the stateless revision send log messages only for requests that ask for them.
+            log_level="info" if log is not None else None,
         )
-        log = self._log
         name = self.entry.name
         if log is not None:
 
@@ -578,6 +618,14 @@ class McpServerConnection:
                 )
             self._on_tools(self)
             await self._changed()
+            tools_capability = capabilities.get("tools")
+            if (
+                client.protocol_version == STATELESS_PROTOCOL_VERSION
+                and isinstance(tools_capability, dict)
+                and tools_capability.get("listChanged")
+            ):
+                # pi's `void`: the watch runs on its own while `client` is the connection's.
+                tonio.spawn.without_tracking(self._watch_tool_changes(client))
             return client
         except Exception:
             with self._lock:
@@ -610,6 +658,45 @@ class McpServerConnection:
                 state="disconnected", error=f"Connection closed\n{stderr}" if stderr else "Connection closed"
             )
         await self._changed()
+
+    async def _watch_tool_changes(self, client: McpClient) -> None:
+        """Servers on MCP 2026-07-28 send tool list changes only on a
+        `subscriptions/listen` stream. Keep one open while `client` is the
+        connection, reopen it when it ends, and refresh the tools after
+        reopening: changes in between were missed.
+
+        Runs detached, with locals only. pi hands `listen` and the delay the
+        connection's shutdown signal; here `close()` closes `client`, which
+        ends the subscription, and sets `_closed_event`, which ends the delay.
+        Every client that stops being the connection's is closed too (or, for
+        an expired session, closed with the connection)."""
+
+        def current() -> bool:
+            return self._client is client and not self._closed and client.connection_state == "connected"
+
+        last_delay = _LISTEN_RETRY_DELAYS_MS[-1]
+        ends = 0
+        opened = 0
+        while current():
+            opened_at = clock.monotonic()
+            try:
+                subscription = await client.listen({"toolsListChanged": True})
+                if not subscription.notifications.get("toolsListChanged"):
+                    subscription.close()
+                    return
+                if opened > 0:
+                    tonio.spawn.without_tracking(self._refresh_tools(client))
+                await subscription.closed
+            except Exception:
+                # A failed subscription is reopened below, like one that ended.
+                pass
+            ends = 1 if (clock.monotonic() - opened_at) * 1000 > last_delay else ends + 1
+            delay = _LISTEN_RETRY_DELAYS_MS[ends - 1] if ends <= len(_LISTEN_RETRY_DELAYS_MS) else None
+            if delay is None or not current():
+                return
+            # A close cuts the delay short; the loop then finds the client no longer current.
+            await self._closed_event.wait(delay / 1000)
+            opened += 1
 
     async def _refresh_tools(self, client: McpClient) -> None:
         try:

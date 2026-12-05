@@ -1,12 +1,14 @@
 """Partial mirror of pi's suite/agent-session-prompt.test.ts: the 0.87.0
-image-normalization case and the 1.2.0 cases for runs started by a custom
-message. The rest of the prompt characterization suite is not mirrored here.
+image-normalization case, the 1.2.0 cases for runs started by a custom
+message, and the 1.8.0 cases for concurrent prompts on an idle session. The
+rest of the prompt characterization suite is not mirrored here.
 
 pi mocks `processImage`; here `agent_session.process_image` is swapped, which
 is the name the prompt path calls.
 """
 
 import base64
+import threading
 
 import pytest
 import tonio.colored as tonio
@@ -26,7 +28,7 @@ from pidrei_ai.types import (
 )
 from pidrei_ai.utils.transcript import get_current_system_prompt
 
-from .harness import create_harness
+from .harness import create_harness, get_message_text
 
 
 TINY_PNG_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=="
@@ -274,3 +276,130 @@ async def test_aborts_a_run_when_abort_is_requested_while_before_agent_start_run
     assert last.error_message == "Operation was aborted"
     assert harness.get_pending_response_count() == 1
     assert harness.session.is_idle is True
+
+
+# Issue #12186: two prompts reaching an idle session in the same tick both started a run.
+# Here the two prompts run in parallel, so either one may start the run. pi's prompts both
+# decide before the run's first request; here the first response waits for both verdicts,
+# so the prompt that does not start the run decides while that run is active.
+
+_WAIT_S = 5
+
+_SPECIFY_STREAMING_BEHAVIOR = (
+    "Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message."
+)
+
+
+def _verdict_recorder(verdicts: list[tuple[str, str]], both_decided: tonio.Event):
+    def recorder(text: str):
+        def preflight_result(verdict: str) -> None:
+            verdicts.append((text, verdict))
+            if len(verdicts) == 2:
+                both_decided.set()
+
+        return preflight_result
+
+    return recorder
+
+
+def _response_after(event: tonio.Event, text: str):
+    async def respond(*_args):
+        await event.wait(_WAIT_S)
+        return faux_assistant_message(text)
+
+    return respond
+
+
+@pytest.mark.tonio
+async def test_queues_the_second_prompt_into_the_run_the_first_one_started(harnesses):
+    harness = await create_harness()
+    harnesses.append(harness)
+    verdicts: list[tuple[str, str]] = []
+    both_decided = tonio.Event()
+    record = _verdict_recorder(verdicts, both_decided)
+    harness.set_responses([_response_after(both_decided, "one"), faux_assistant_message("two")])
+
+    await tonio.spawn(
+        harness.session.prompt("first", PromptOptions(streaming_behavior="followUp", preflight_result=record("first"))),
+        harness.session.prompt(
+            "second", PromptOptions(streaming_behavior="followUp", preflight_result=record("second"))
+        ),
+    )
+
+    assert sorted(verdict for _text, verdict in verdicts) == ["queued", "started"]
+    started = next(text for text, verdict in verdicts if verdict == "started")
+    queued = next(text for text, verdict in verdicts if verdict == "queued")
+    assert len(harness.events_of_type("agent_start")) == 1
+    assert [
+        get_message_text(message) for message in harness.session.messages if message.role in ("user", "assistant")
+    ] == [started, "one", queued, "two"]
+    assert harness.get_pending_response_count() == 0
+
+
+@pytest.mark.tonio
+async def test_queues_prompts_released_together_from_async_input_handlers(harnesses):
+    release_input = tonio.Event()
+    both_held = tonio.Event()
+    held_lock = threading.Lock()
+    held_inputs = 0
+
+    async def factory(pi) -> None:
+        async def on_input(_event, _ctx):
+            nonlocal held_inputs
+            with held_lock:
+                held_inputs += 1
+                both = held_inputs == 2
+            if both:
+                both_held.set()
+            await release_input.wait(_WAIT_S)
+
+        pi.on("input", on_input)
+
+    harness = await create_harness(extension_factories=[factory])
+    harnesses.append(harness)
+    verdicts: list[tuple[str, str]] = []
+    both_decided = tonio.Event()
+    record = _verdict_recorder(verdicts, both_decided)
+    harness.set_responses([_response_after(both_decided, "one"), faux_assistant_message("two")])
+
+    async with tonio.scope(cancel_on_exc=True) as scope:
+        for text in ("first", "second"):
+            scope.spawn(
+                harness.session.prompt(
+                    text, PromptOptions(streaming_behavior="followUp", preflight_result=record(text))
+                )
+            )
+        await both_held.wait(_WAIT_S)
+        assert both_held.is_set(), "the input handlers never held both prompts"
+        release_input.set()
+
+    assert sorted(verdict for _text, verdict in verdicts) == ["queued", "started"]
+    assert harness.get_pending_response_count() == 0
+
+
+@pytest.mark.tonio
+async def test_rejects_the_second_prompt_without_a_streaming_behavior_and_keeps_the_first_run(harnesses):
+    harness = await create_harness()
+    harnesses.append(harness)
+    rejected = tonio.Event()
+    harness.set_responses([_response_after(rejected, "one")])
+    outcomes: dict[str, Exception | None] = {}
+
+    async def prompt(text: str) -> None:
+        try:
+            await harness.session.prompt(text)
+        except Exception as error:
+            outcomes[text] = error
+            rejected.set()
+        else:
+            outcomes[text] = None
+
+    await tonio.spawn(prompt("first"), prompt("second"))
+
+    # Either prompt may be the one that starts the run.
+    assert sorted(outcomes) == ["first", "second"]
+    errors = [error for error in outcomes.values() if error is not None]
+    assert len(errors) == 1
+    assert str(errors[0]) == _SPECIFY_STREAMING_BEHAVIOR
+    assert harness.session.is_idle is True
+    assert harness.get_pending_response_count() == 0

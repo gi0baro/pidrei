@@ -717,7 +717,7 @@ class TestPersistedDefaultModelScoping:
 def _sonnet():
     from pidrei_ai.providers.all import get_builtin_model
 
-    return get_builtin_model("anthropic", "claude-sonnet-4-5")
+    return get_builtin_model("anthropic", "claude-sonnet-4-6")
 
 
 def _opus():

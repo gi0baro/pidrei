@@ -27,7 +27,7 @@ import subprocess
 
 import tonio.colored as tonio
 
-from pidrei_tui import Input, matches_key, truncate_to_width, visible_width
+from pidrei_tui import Input, decode_printable_key, matches_key, truncate_to_width, visible_width
 from pidrei_utils import clock
 
 
@@ -634,8 +634,13 @@ class PassiveDemoController(BaseOverlay):
             self._done(None)
         elif matches_key(data, "backspace"):
             self._typed = self._typed[:-1]
-        elif len(data) == 1 and ord(data) >= 32:
-            self._typed += data
+        else:
+            # decode_printable_key also covers keys sent as Kitty CSI-u or xterm modifyOtherKeys sequences.
+            printable = decode_printable_key(data)
+            if printable is None and len(data) == 1 and ord(data) >= 32:
+                printable = data
+            if printable is not None:
+                self._typed += printable
 
     def render(self, width: int) -> list[str]:
         th = self._theme
@@ -989,8 +994,13 @@ class StreamingInputPanel:
             self._on_close()
         elif matches_key(data, "backspace"):
             self._typed = self._typed[:-1]
-        elif len(data) == 1 and ord(data) >= 32:
-            self._typed += data
+        else:
+            # decode_printable_key also covers keys sent as Kitty CSI-u or xterm modifyOtherKeys sequences.
+            printable = decode_printable_key(data)
+            if printable is None and len(data) == 1 and ord(data) >= 32:
+                printable = data
+            if printable is not None:
+                self._typed += printable
 
     def render(self, width: int) -> list[str]:
         th = self._theme

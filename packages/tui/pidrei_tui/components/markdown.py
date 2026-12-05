@@ -264,6 +264,10 @@ class Markdown:
         self._default_style_prefix = styled[:sentinel_index] if sentinel_index >= 0 else ""
         return self._default_style_prefix
 
+    def _apply_block_text_style(self, text: str, style_context: dict | None = None) -> str:
+        """Style plain block text with the enclosing context (e.g. a blockquote's), else the default text style."""
+        return style_context["applyText"](text) if style_context is not None else self._apply_default_style(text)
+
     def _get_style_prefix(self, style_fn) -> str:
         styled = style_fn(_SENTINEL)
         sentinel_index = styled.find(_SENTINEL)
@@ -332,7 +336,7 @@ class Markdown:
             if rendered is None or any(visible_width(line) > width for line in rendered.split("\n")):
                 rendered = token["raw"].strip()
             for line in rendered.split("\n"):
-                lines.append(self._apply_default_style(line))
+                lines.append(self._apply_block_text_style(line, style_context))
             if next_token_type and next_token_type != "space":
                 lines.append("")
 
@@ -435,7 +439,7 @@ class Markdown:
             # Render HTML as plain text (escaped for terminal), without its comments
             raw = token.get("raw")
             if isinstance(raw, str):
-                lines.append(self._apply_default_style(strip_html_comments(raw).strip()))
+                lines.append(self._apply_block_text_style(strip_html_comments(raw).strip(), style_context))
 
         elif token_type == "space":
             # Space tokens represent blank lines in markdown
@@ -588,7 +592,11 @@ class Markdown:
                 bullet = (self._get_unordered_list_marker(item) or "- ") if preserve_markers else "- "
             task_marker = f"[{'x' if item['checked'] else ' '}] " if item["task"] else ""
             marker = bullet + task_marker
-            first_prefix = indent + self._theme["listBullet"](marker)
+            first_prefix = (
+                indent
+                + self._theme["listBullet"](marker)
+                + (style_context["stylePrefix"] if style_context is not None else "")
+            )
             continuation_prefix = indent + " " * visible_width(marker)
             item_width = max(1, width - visible_width(first_prefix))
             rendered_any_line = False

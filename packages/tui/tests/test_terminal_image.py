@@ -405,6 +405,15 @@ def test_forces_hyperlinks_false_when_term_starts_with_screen():
         assert caps["images"] is None
 
 
+# pi #10618
+def test_ignores_an_inherited_colorterm_under_screen():
+    with clean_env({"TERM": "screen.xterm-256color", "COLORTERM": "truecolor"}):
+        assert detect_capabilities()["trueColor"] is False
+    # A direct-color terminfo entry is set inside screen, so it still counts.
+    with clean_env({"TERM": "screen-direct"}):
+        assert detect_capabilities()["trueColor"] is True
+
+
 # pi #10573
 def test_enables_hyperlinks_and_kitty_images_for_herdr():
     with clean_env(

@@ -12,6 +12,8 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from pidrei_ai.types import Usage
+
 from ..mcp_servers import McpServerRegistry
 
 
@@ -247,6 +249,19 @@ class BoundaryContextPreview:
     can_continue: bool
 
 
+@dataclass(slots=True, frozen=True, kw_only=True)
+class UsageRecord:
+    """Usage recorded with `pi.append_usage()`: `kind` names its source (e.g. "subagent"), `note` qualifies it.
+
+    pi's `Pick<UsageEntry, "kind" | "provider" | "model" | "usage" | "note">`."""
+
+    kind: str
+    provider: str
+    model: str
+    usage: Usage
+    note: str | None = None
+
+
 @dataclass(slots=True)
 class ExtensionError:
     """Error surfaced from an extension handler (pi's ExtensionError)."""
@@ -450,6 +465,7 @@ class ExtensionRuntime:
         self.send_message: Callable[..., None] | None = None
         self.send_user_message: Callable[..., None] | None = None
         self.append_entry: Callable[..., None] | None = None
+        self.append_usage: Callable[[UsageRecord], Awaitable[None]] | None = None
         self.set_session_name: Callable[..., None] | None = None
         self.get_session_name: Callable[..., Any] | None = None
         self.set_label: Callable[..., None] | None = None

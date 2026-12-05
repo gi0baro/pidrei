@@ -38,7 +38,7 @@ async def _create_runtime_for_test(temp_dir: str, next_diagnostics: dict):
         models_path=os.path.join(temp_dir, "models.json"),
         allow_model_network=False,
     )
-    model = get_builtin_model("anthropic", "claude-sonnet-4-5")
+    model = get_builtin_model("anthropic", "claude-sonnet-4-6")
 
     async def create_runtime(*, cwd, agent_dir, session_manager, session_start_event=None, **_kwargs):
         services = AgentSessionServices(

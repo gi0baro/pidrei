@@ -5,7 +5,7 @@ from node's `http.createServer`, is tested in pidrei-http
 
 import errno
 from dataclasses import dataclass
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 import pytest
 import tonio.colored as tonio
@@ -235,6 +235,43 @@ async def test_fails_instead_of_picking_another_port_when_the_requested_port_is_
     finally:
         for blocker in blockers:
             blocker.close()
+
+
+# #12724
+@pytest.mark.tonio
+async def test_closes_a_browsers_unused_connection_so_a_later_login_on_the_same_port_gets_its_callback():
+    """pi's 2 s race against the spare socket's `close` event is a bounded
+    read that must see end of file: without `close_all_connections()` the
+    connection stays open until httpunk's 30 s header timeout."""
+    first = await start(state="state-1")
+    servers = [first]
+    port = urlsplit(first.redirect_uri).port
+    spare = await net.open_tcp_stream("127.0.0.1", port)
+    try:
+
+        async def wait_then_close() -> str:
+            try:
+                return await first.wait()
+            finally:
+                first.close()
+
+        wait = tonio.spawn(wait_then_close())
+        response = await fetch_page(callback_url(first.redirect_uri, {"code": "first", "state": "state-1"}))
+        # close() runs as soon as wait() settles; the page must still arrive in full.
+        assert response.status == 200
+        assert "Signed in to Example." in response.body
+        assert await wait == "completed:first"
+        chunk, completed = await tonio.time.timeout(spare.receive_some(), 2)
+        assert (chunk, completed) == (b"", True), "the spare connection is still open"
+
+        second = await start(port=port, state="state-2")
+        servers.append(second)
+        await fetch_page(callback_url(second.redirect_uri, {"code": "second", "state": "state-2"}))
+        assert await second.wait() == "completed:second"
+    finally:
+        spare.close()
+        for server in servers:
+            server.close()
 
 
 # waitForCallbackOrManualInput

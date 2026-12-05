@@ -43,7 +43,7 @@ class TestPrintModeJsonOutputOfSessionStartEvents:
     @pytest.mark.tonio
     async def test_streams_entries_appended_by_session_start_at_startup_and_after_ctx_new_session(self, tmp_path):
         temp_dir = str(tmp_path)
-        model = get_builtin_model("anthropic", "claude-sonnet-4-5")
+        model = get_builtin_model("anthropic", "claude-sonnet-4-6")
         model_runtime = await _create_model_runtime(temp_dir)
 
         async def create_runtime(*, cwd, agent_dir, session_manager, session_start_event=None, **_kwargs):

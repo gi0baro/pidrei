@@ -1792,6 +1792,20 @@ async def test_undoes_newlines_and_signals_next_word_to_capture_state():
 
 
 @pytest.mark.tonio
+async def test_deletes_with_shift_backspace_and_shift_delete():
+    editor = Editor(create_test_tui(), default_editor_theme)
+    editor.set_text("abcdef")
+
+    editor.handle_input("\x1b[27;2;127~")  # modifyOtherKeys Shift+Backspace
+    editor.handle_input("\x1b[127;2u")  # Kitty CSI-u Shift+Backspace
+    assert editor.get_text() == "abcd"
+
+    editor.handle_input("\x1b[H")  # Home
+    editor.handle_input("\x1b[3;2~")  # Shift+Delete
+    assert editor.get_text() == "bcd"
+
+
+@pytest.mark.tonio
 async def test_undoes_backspace():
     editor = Editor(create_test_tui(), default_editor_theme)
 

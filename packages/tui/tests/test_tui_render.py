@@ -1482,6 +1482,7 @@ async def test_draws_the_focused_fake_cursor_in_reverse_video_and_omits_it_when_
     tui = TuiMainScreen(terminal)
     input_component = Input()
     input_component.set_value("abc")
+    input_component.handle_input("\x01")  # Ctrl+A: the cursor on "a"
     tui.add_child(input_component)
     tui.set_focus(input_component)
     await tui.start()
@@ -1504,6 +1505,7 @@ async def test_keeps_the_fake_cursor_of_an_unfocused_input_when_the_hardware_cur
     tui = TuiMainScreen(terminal, True)
     input_component = Input()
     input_component.set_value("abc")
+    input_component.handle_input("\x01")  # Ctrl+A: the cursor on "a"
     tui.add_child(input_component)
     await tui.start()
     await terminal.wait_for_render()

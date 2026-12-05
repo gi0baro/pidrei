@@ -9,7 +9,7 @@ Start pidrei with this extension:
     pidrei -e ./examples/extensions/overlay_test.py
 """
 
-from pidrei_tui import CURSOR_MARKER, matches_key, render_fake_cursor, visible_width
+from pidrei_tui import CURSOR_MARKER, decode_printable_key, matches_key, render_fake_cursor, visible_width
 
 
 class OverlayTestComponent:
@@ -56,10 +56,15 @@ class OverlayTestComponent:
                 current["cursor"] = max(0, current["cursor"] - 1)
             elif matches_key(data, "right"):
                 current["cursor"] = min(len(current["text"]), current["cursor"] + 1)
-            elif len(data) == 1 and ord(data) >= 32:
-                cursor = current["cursor"]
-                current["text"] = current["text"][:cursor] + data + current["text"][cursor:]
-                current["cursor"] += 1
+            else:
+                # decode_printable_key also covers keys sent as Kitty CSI-u or xterm modifyOtherKeys sequences.
+                printable = decode_printable_key(data)
+                if printable is None and len(data) == 1 and ord(data) >= 32:
+                    printable = data
+                if printable is not None:
+                    cursor = current["cursor"]
+                    current["text"] = current["text"][:cursor] + printable + current["text"][cursor:]
+                    current["cursor"] += len(printable)
 
     def render(self, _width: int) -> list[str]:
         w = self.width

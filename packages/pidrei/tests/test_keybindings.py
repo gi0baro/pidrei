@@ -6,29 +6,55 @@ dropped and the `tui.editor.undo` expectation loses its native-Windows
 branch. The rest is pi's, including that `WT_SESSION` alone is not WSL.
 
 pi's "keeps ctrl+v as a paste key on WSL" re-imports the module under a
-stubbed `WSL_DISTRO_NAME`. `KEYBINDINGS` is built once at import here too,
+stubbed WSL check. `KEYBINDINGS` is built once at import here too,
 and reloading the module in the shared runtime would leave a second
 `KEYBINDINGS` behind, so that case is not mirrored; the WSL value is asserted
 by "applies the detected defaults consistently" on a WSL host.
+
+WSL detection itself is covered by test_wsl.py; the cases that pass their own
+platform and env stub it, so the results do not depend on the host. pi stubs
+it for "applies the detected defaults consistently" too, where its re-import
+built `KEYBINDINGS` with the stub; here `KEYBINDINGS` was built with the real
+check at import, so that case keeps the real check.
 """
 
 import json
 
 import pytest
 
+from pidrei.core import keybindings
 from pidrei.core.keybindings import KEYBINDINGS, KeybindingsManager, use_windows_keybindings
 
 
-def test_uses_windows_keybindings_in_wsl_without_relying_on_windows_terminal_detection():
-    assert use_windows_keybindings("linux", {"WSL_DISTRO_NAME": "Ubuntu"}) is True
-    assert use_windows_keybindings("linux", {"WSL_INTEROP": "/run/WSL/123_interop"}) is True
+class _WslCheck:
+    def __init__(self) -> None:
+        self.calls: list[tuple] = []
+        self.result = False
+
+    def __call__(self, *args):
+        self.calls.append(args)
+        return self.result
 
 
-def test_does_not_use_windows_keybindings_from_wt_session_alone():
+@pytest.fixture
+def wsl_check(monkeypatch):
+    fake = _WslCheck()
+    monkeypatch.setattr(keybindings, "is_wsl_blocking", fake)
+    return fake
+
+
+def test_uses_windows_keybindings_in_wsl_detected_by_the_shared_wsl_check(wsl_check):
+    wsl_check.result = True
+    env = {"WSL_DISTRO_NAME": "Ubuntu"}
+    assert use_windows_keybindings("linux", env) is True
+    assert wsl_check.calls == [("linux", env)]
+
+
+def test_does_not_use_windows_keybindings_from_wt_session_alone(wsl_check):
     assert use_windows_keybindings("linux", {"WT_SESSION": "session"}) is False
 
 
-def test_keeps_non_windows_defaults_on_other_platforms():
+def test_keeps_non_windows_defaults_on_other_platforms(wsl_check):
     assert use_windows_keybindings("linux", {}) is False
     assert use_windows_keybindings("darwin", {}) is False
 

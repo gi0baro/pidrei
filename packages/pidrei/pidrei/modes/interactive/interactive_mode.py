@@ -58,6 +58,7 @@ from pidrei_tui import (
 from pidrei_tui.tui import call_sync
 from pidrei_utils import clock
 from pidrei_utils.cancel import CancelToken as AiCancelToken
+from pidrei_utils.timers import Timeout
 
 from ...config import (
     APP_NAME,
@@ -73,7 +74,7 @@ from ...config import (
     get_share_viewer_url,
     uses_default_agent_dir,
 )
-from ...core.agent_session import PromptOptions, ScopedModel, parse_skill_block
+from ...core.agent_session import PromptOptions, ScopedModel, parse_skill_block, resolve_tree_navigation_target
 from ...core.agent_session_runtime import SessionImportFileNotFoundError
 from ...core.agent_session_services import AgentSessionRuntimeDiagnostic
 from ...core.bash_executor import BashResult
@@ -304,8 +305,10 @@ def _is_usage_session_entry(item) -> bool:
     return isinstance(item, dict) and item.get("type") == "usage"
 
 
+# Error codes on stdin, stdout or stderr that mean the terminal is gone:
 # EIO: tty reads/ioctls from an orphaned background process group, or writes after hangup.
 # ENOTTY: the tty was revoked (macOS) and stdin is no longer a terminal.
+# EPIPE: writes after the reader closed.
 _DEAD_TERMINAL_ERRNOS = {errno.EIO, errno.EPIPE, errno.ENOTCONN, errno.ENOTTY}
 
 
@@ -317,6 +320,11 @@ def is_dead_terminal_error(error) -> bool:
     if isinstance(error, termios.error):
         return bool(error.args) and error.args[0] in _DEAD_TERMINAL_ERRNOS
     return False
+
+
+# How long session cleanup may run after the terminal is lost. Nobody is left to press Ctrl+C or
+# close the window, so a hung session_shutdown handler must not keep a headless pidrei alive (#4144).
+_TERMINAL_LOST_EXIT_TIMEOUT_MS = 5000
 
 
 def _partial_truncation_result(content: str) -> TruncationResult:
@@ -352,12 +360,14 @@ def _is_unknown_model(model) -> bool:
     return model is not None and model.provider == "unknown" and model.id == "unknown" and model.api == "unknown"
 
 
-def _llama_cpp_post_login_guidance(action_label: str, loaded_model_count: int) -> str:
-    return (
-        f"{action_label}. No llama.cpp models are loaded. Use /llama to load a model, then /model to select it."
-        if loaded_model_count == 0
-        else f"{action_label}. Use /model to select a loaded llama.cpp model, or /llama to manage models."
-    )
+def _llama_cpp_post_login_guidance(action_label: str, available_model_count: int) -> tuple[str | None, str | None]:
+    """`(status, error)`: pi's `{ status }` or `{ error }`."""
+    if available_model_count == 0:
+        return None, (
+            f"{action_label}. No llama.cpp models are available. Use /llama to download or load a model, "
+            "then /model to select it."
+        )
+    return f"{action_label}. Use /model to select a llama.cpp model.", None
 
 
 _SAFE_SHELL_VALUE_RE = re.compile(r"[^a-zA-Z0-9_\-./~:@]")
@@ -383,9 +393,12 @@ def _get_resume_args(session_manager) -> list[str] | None:
     args = [APP_NAME]
     if not uses_default_agent_dir():
         args.extend(["--agent-dir", resolve_path(get_agent_dir())])
-    if not session_manager.uses_default_session_dir():
-        args.extend(["--session-dir", session_manager.get_session_dir()])
-    args.extend(["--session", session_manager.get_session_id()])
+    custom_session_dir = session_manager.get_custom_session_dir()
+    if custom_session_dir:
+        args.extend(["--session-dir", custom_session_dir])
+    # An ID only finds files in the session directory; a file opened from elsewhere is resumed by its path.
+    in_session_dir = paths_equal(os.path.dirname(session_file), session_manager.get_session_dir())
+    args.extend(["--session", session_manager.get_session_id() if in_session_dir else session_file])
     return args
 
 
@@ -831,6 +844,8 @@ class InteractiveMode:
         self._last_sigint_time = 0.0
         self._last_escape_time = 0.0
         self._is_shutting_down = False
+        # Set once by `_handle_terminal_lost`; under `_shutdown_guard` too.
+        self._terminal_lost = False
         # Check-and-set of `_is_shutting_down` for the paths that claim the one
         # shutdown: they run on different tasks (spawned key actions, the
         # signal watcher, /quit, extensions, the crash guard).
@@ -3703,8 +3718,10 @@ class InteractiveMode:
             elif entry.get("type") == "custom":
                 self._add_custom_entry_to_chat(entry)
                 self.ui.request_render()
-            elif entry.get("type") == "usage" and entry.get("kind") == "cache_warm":
-                self._add_cache_warming_usage(entry)
+            elif entry.get("type") == "usage":
+                # Every usage entry changes the footer's totals; only cache warming has a transcript notice.
+                if entry.get("kind") == "cache_warm":
+                    self._add_cache_warming_usage(entry)
                 self.ui.request_render()
             elif entry.get("type") == "custom_message" and entry.get("display"):
                 self._add_message_to_chat(
@@ -4569,16 +4586,19 @@ class InteractiveMode:
             # cleanup (session_shutdown) BEFORE touching the terminal.
             # Extension teardown such as removing sockets does not write to
             # the tty, so it must not be skipped if a later terminal-restore
-            # write fails on a dead or stalled terminal (see pi #4144).
+            # write fails on a dead or stalled terminal (see pi #4144). If the
+            # terminal is gone, the rest of the restore is skipped and the
+            # shutdown carries on: `_handle_terminal_lost` only bounds it with
+            # its exit timeout.
             await self.runtime_host.dispose()
             await self._theme_controller.disable_auto_sync()
             try:
                 await self.ui.terminal.drain_input(1000)
                 await self.stop()
             except OSError as error:
-                if is_dead_terminal_error(error):
-                    self._emergency_terminal_exit()
-                raise
+                if not is_dead_terminal_error(error):
+                    raise
+                self._handle_terminal_lost()
             # `hard_exit` skips everything still queued.
             await drain_output()
             kill_tracked_detached_children()
@@ -4598,9 +4618,10 @@ class InteractiveMode:
                 self._program_resume.clear()
             await self.stop()
         except OSError as error:
-            if is_dead_terminal_error(error):
-                self._emergency_terminal_exit()
-            raise
+            if not is_dead_terminal_error(error):
+                raise
+            # As on the signal path: the restore is cut short, the shutdown carries on, bounded.
+            self._handle_terminal_lost()
         await self.runtime_host.dispose()
 
         resume_command = format_resume_command(self.session_manager)
@@ -4616,13 +4637,47 @@ class InteractiveMode:
         kill_tracked_detached_children()
         hard_exit(0)
 
-    def _emergency_terminal_exit(self) -> None:
+    def _handle_terminal_lost(self) -> None:
+        """Shut down after the terminal went away (see `_DEAD_TERMINAL_ERRNOS`).
+        No output can be shown and no input can arrive anymore, so running on
+        would leave a headless process nobody can reach. A hangup usually sends
+        SIGHUP as well, which starts the signal shutdown; an orphaned background
+        process group or a revoked tty gets no signal, only failing reads.
+
+        Like the signal shutdown, it disposes the runtime, which emits
+        session_shutdown, so the aborted turn is saved and extensions can stop
+        their work; but it writes nothing to the terminal. A shutdown that is
+        already running finishes on its own. Either way the process exits with
+        129 (128 + SIGHUP) after at most `_TERMINAL_LOST_EXIT_TIMEOUT_MS`,
+        unless that shutdown exits first.
+
+        Synchronous, callable from any thread and more than once: only the
+        first call acts.
+        """
         with self._shutdown_guard:
+            if self._terminal_lost:
+                return
+            self._terminal_lost = True
+            already_shutting_down = self._is_shutting_down
             self._is_shutting_down = True
+
+        def exit_lost() -> None:
+            # dispose() only starts killing a running `!` command (see shutdown()).
+            kill_tracked_detached_children()
+            hard_exit(129)
+
+        Timeout(_TERMINAL_LOST_EXIT_TIMEOUT_MS, exit_lost)
+        if already_shutting_down:
+            return
         kill_tracked_detached_children()
-        # The terminal is gone. Do not run normal shutdown because TUI and
-        # extension cleanup can write restore sequences and re-trigger EIO.
-        hard_exit(129)
+
+        async def dispose_then_exit() -> None:
+            try:
+                await self.runtime_host.dispose()
+            finally:
+                exit_lost()
+
+        tonio.spawn.without_tracking(dispose_then_exit())
 
     async def _uncaught_crash(self, error: BaseException) -> None:
         """Last-resort handler for uncaught exceptions. The TUI puts stdin into
@@ -4630,17 +4685,24 @@ class InteractiveMode:
         tears down the process while leaving the terminal in raw mode with no
         cursor, requiring ``stty sane && reset`` to recover.
 
-        Unlike _emergency_terminal_exit, the terminal is still alive here, so
-        ui.stop() restores cooked mode, the cursor, and disables bracketed
-        paste / Kitty / modifyOtherKeys sequences.
+        Apart from a dead-terminal error, which goes to _handle_terminal_lost,
+        the terminal is still alive here, so ui.stop() restores cooked mode,
+        the cursor, and disables bracketed paste / Kitty / modifyOtherKeys
+        sequences.
 
         Deviation: Node registers this for the process-wide uncaughtException
         event; Python has no equivalent hook with the runtime still usable, so
         the interactive run loop calls it from its own crash guard instead.
         """
-        # A dead terminal is not a pidrei crash. Do not try to restore it.
+        # A dead terminal is not a pidrei crash. Departs from pi, which dropped
+        # this check because Node delivers terminal errors on the std streams,
+        # never here: a failed stdin read and a raw-mode failure arrive through
+        # this handler. The cost: an EPIPE or EIO from something other than the
+        # terminal that escapes a flow exits with 129 quietly, where pi reports
+        # a crash.
         if is_dead_terminal_error(error):
-            self._emergency_terminal_exit()
+            self._handle_terminal_lost()
+            return
         with self._shutdown_guard:
             already_shutting_down = self._is_shutting_down
             self._is_shutting_down = True
@@ -4677,7 +4739,8 @@ class InteractiveMode:
         SIGHUP does not hard-exit: graceful shutdown emits session_shutdown
         first, then attempts terminal restore. A genuinely dead terminal
         surfaces as OSError(EIO) on the restore writes, which shutdown()
-        converts into _emergency_terminal_exit (see pi #4144, #5080).
+        hands to _handle_terminal_lost: that turns the rest of the shutdown
+        into a bounded wait instead of cutting it short (see pi #4144, #5080).
 
         Deviation: pi prepends process listeners and hooks stdout/stderr
         "error" events plus uncaughtException; here the handlers go on the
@@ -5978,8 +6041,14 @@ class InteractiveMode:
             # shows the first summary prompt) before its first await; the
             # navigation runs on its own task.
             def select_entry(entry_id: str) -> None:
-                # Selecting the current leaf is a no-op (already there)
-                if entry_id == self.session_manager.get_leaf_id():
+                # Selecting the current leaf is a no-op (already there), unless it is a user or custom message,
+                # which moves the leaf to its parent.
+                entry = self.session_manager.get_entry(entry_id)
+                if (
+                    entry_id == self.session_manager.get_leaf_id()
+                    and entry is not None
+                    and resolve_tree_navigation_target(entry).new_leaf_id == entry_id
+                ):
                     done()
                     self.show_status("Already at this point")
                     return
@@ -6144,12 +6213,10 @@ class InteractiveMode:
 
             selector = SessionSelectorComponent(
                 lambda on_progress, cancel: SessionManager.list(
-                    self.session_manager.get_cwd(), self.session_manager.get_session_dir(), on_progress, cancel
+                    self.session_manager.get_cwd(), self.session_manager.get_custom_session_dir(), on_progress, cancel
                 ),
-                lambda on_progress, cancel: (
-                    SessionManager.list_all(on_progress=on_progress, cancel=cancel)
-                    if self.session_manager.uses_default_session_dir()
-                    else SessionManager.list_all(self.session_manager.get_session_dir(), on_progress, cancel)
+                lambda on_progress, cancel: SessionManager.list_all(
+                    self.session_manager.get_custom_session_dir(), on_progress, cancel
                 ),
                 select_session,
                 on_cancel,
@@ -6204,7 +6271,7 @@ class InteractiveMode:
     async def _switch_to_forked_session(self, source_path: str, cwd: str, with_session=None) -> dict:
         """Fork a session whose stored cwd is gone into `cwd` and switch to the fork, like
         `--session <id>` from another project (#11060)."""
-        fork = await SessionManager.fork_from(source_path, cwd, self.session_manager.get_session_dir())
+        fork = await SessionManager.fork_from(source_path, cwd, self.session_manager.get_custom_session_dir())
         fork_path = fork.get_session_file()
         result = await self.runtime_host.switch_session(
             fork_path,
@@ -6516,26 +6583,32 @@ class InteractiveMode:
                 pending_steps.pop(0)()
 
         session = self.session
+        # Matches LLAMA_PROVIDER_ID from pi's built-in llama extension, which pidrei does not
+        # ship; kept inline so a provider registered under that id gets the same guidance.
+        is_llama_cpp = provider_id == "llama.cpp"
         # Dynamic catalogs may be empty until the first authenticated network refresh.
-        defer_selection = (
-            _is_unknown_model(previous_model)
-            and provider_id in DEFAULT_MODEL_PER_PROVIDER
-            and not any(
-                model.provider == provider_id and model.id == DEFAULT_MODEL_PER_PROVIDER[provider_id]
-                for model in session.model_runtime.get_available_snapshot()
+        defer_selection = _is_unknown_model(previous_model) and (
+            is_llama_cpp
+            or (
+                provider_id in DEFAULT_MODEL_PER_PROVIDER
+                and not any(
+                    model.provider == provider_id and model.id == DEFAULT_MODEL_PER_PROVIDER[provider_id]
+                    for model in session.model_runtime.get_available_snapshot()
+                )
             )
         )
 
         async def finish_authentication(then: Callable[[], None] | None = None) -> None:
             selected_model = None
+            selection_status: str | None = None
             selection_error: str | None = None
             if _is_unknown_model(previous_model):
                 available_models = self.session.model_runtime.get_available_snapshot()
                 provider_models = [model for model in available_models if model.provider == provider_id]
-                # Matches LLAMA_PROVIDER_ID from pi's built-in llama extension, which pidrei does not
-                # ship; kept inline so a provider registered under that id gets the same guidance.
-                if provider_id == "llama.cpp":
-                    selection_error = _llama_cpp_post_login_guidance(action_label, len(provider_models))
+                if is_llama_cpp:
+                    selection_status, selection_error = _llama_cpp_post_login_guidance(
+                        action_label, len(provider_models)
+                    )
                 elif provider_id not in DEFAULT_MODEL_PER_PROVIDER:
                     selection_error = (
                         f'{action_label}, but no default model is configured for provider "{provider_id}". '
@@ -6578,6 +6651,9 @@ class InteractiveMode:
                         f"{action_label}. Selected {selected_model.id}. Credentials saved to {get_auth_path()}"
                     )
                     self._spawn_flow(self._maybe_warn_about_anthropic_subscription_auth(selected_model))
+                elif selection_status:
+                    self.show_status(f"{selection_status} Credentials saved to {get_auth_path()}")
+                    self._spawn_flow(self._maybe_warn_about_anthropic_subscription_auth())
                 else:
                     self.show_status(f"{action_label}. Credentials saved to {get_auth_path()}")
                     if selection_error:

@@ -83,7 +83,7 @@ async def test_records_a_native_reason_hidden_behind_a_successful_finish_reason_
 
 
 @pytest.mark.tonio
-async def test_retries_a_stop_after_reasoning_only_when_the_native_reason_is_not_a_clean_stop():
+async def test_retries_a_stop_after_reasoning_only_when_the_native_reason_is_malformed_response():
     client = FakeClient(
         chunk_body(
             [
@@ -105,12 +105,12 @@ async def test_retries_a_stop_after_reasoning_only_when_the_native_reason_is_not
 
 
 @pytest.mark.tonio
-async def test_retries_an_empty_stop_whose_native_reason_openrouter_counts_as_clean_but_its_provider_documents_as_a_failure():
+async def test_matches_malformed_response_case_insensitively_on_whitespace_only_stops():
     client = FakeClient(
         chunk_body(
             [
                 {"id": "gen-9", "choices": [{"index": 0, "delta": {"content": "  "}, "finish_reason": None}]},
-                _stop("gen-9", "stop", "OTHER"),
+                _stop("gen-9", "stop", "malformed_response"),
             ]
         )
     )
@@ -122,23 +122,14 @@ async def test_retries_an_empty_stop_whose_native_reason_openrouter_counts_as_cl
 
 
 @pytest.mark.tonio
-async def test_keeps_an_empty_stop_whose_native_reason_is_a_clean_stop():
-    client = FakeClient(chunk_body([_stop("gen-10", "stop", "end_turn")]))
+@pytest.mark.parametrize("native_reason", ["end_turn", "OTHER", "SAFETY"])
+async def test_keeps_an_empty_stop_with_native_finish_reason_as_stop(native_reason):
+    client = FakeClient(chunk_body([_stop("gen-10", "stop", native_reason)]))
 
     message = await consume(client, OPEN_ROUTER_MODEL)
 
     assert message.stop_reason == "stop"
-    assert message.raw_stop_reason == "stop.end_turn"
-    assert message.error_message is None
-
-
-@pytest.mark.tonio
-async def test_matches_clean_stop_reasons_case_insensitively():
-    client = FakeClient(chunk_body([_stop("gen-11", "stop", "End_Turn")]))
-
-    message = await consume(client, OPEN_ROUTER_MODEL)
-
-    assert message.stop_reason == "stop"
+    assert message.raw_stop_reason == f"stop.{native_reason}"
     assert message.error_message is None
 
 

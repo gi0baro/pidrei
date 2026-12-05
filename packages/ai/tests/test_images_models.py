@@ -396,14 +396,18 @@ async def test_builtin_models_exposes_openrouter_image_models_under_the_openrout
     assert len(images) > 0
     assert all(is_model_type(model, "chat") for model in provider.get_models())
     assert any(is_model_type(model, "image") for model in provider.get_all_models())
-    assert all(m.type == "image" and m.api == "openrouter-images" for m in images)
-    assert all(m.provider == "openrouter" for m in models.get_models_of_type("image"))
+    assert all(m.type == "image" and m.api in ("openrouter-chat-images", "openrouter-images") for m in images)
+    assert all(
+        m.provider == "openrouter"
+        for m in models.get_models_of_type("image")
+        if m.api in ("openrouter-chat-images", "openrouter-images")
+    )
 
     # One upstream id can expose separate chat and image operations.
     chat = models.get_model("openrouter", "google/gemini-3-pro-image")
     image = models.get_model_of_type("image", "openrouter", "google/gemini-3-pro-image")
     assert chat.api == "openai-completions"
-    assert image.api == "openrouter-images"
+    assert image.api == "openrouter-chat-images"
 
     # One credential covers both.
     assert (await models.get_auth(images[0])).auth.api_key == "or-key"

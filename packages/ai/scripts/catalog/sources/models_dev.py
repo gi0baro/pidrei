@@ -6,7 +6,7 @@ https://github.com/anomalyco/models.dev/blob/dev/packages/core/src/schema-v2.ts
 """
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 
 MODELS_DEV_URL = "https://models.dev/experimental/v2.0/api.json"
@@ -209,9 +209,10 @@ def models_dev_cost(cost: ModelsDevCost) -> dict[str, Any]:
     return {**base, "tiers": tiers} if tiers else base
 
 
-def models_dev_chat_models(catalog: dict[str, Any], provider: str) -> list[ModelsDevModel]:
-    """Chat models of one models.dev provider. Specialized types (image, speech,
-    realtime, decision, ...) only appear in v2 and are left out here."""
+def models_dev_models_of_type(
+    catalog: dict[str, Any], provider: str, model_type: Literal["chat", "decision"]
+) -> list[ModelsDevModel]:
+    """Models of one type (`chat`, `decision`, ...) of one models.dev provider."""
     models = ((catalog.get(provider) or {}).get("models") or {}).values()
     # Unlike PiDrei models, models.dev v2 always states the type.
-    return [normalize_models_dev_model(model) for model in models if model.get("type") == "chat"]
+    return [normalize_models_dev_model(model) for model in models if model.get("type") == model_type]

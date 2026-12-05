@@ -1329,8 +1329,12 @@ async def _parse_websocket(
             raise _extract_websocket_close_error(event)
 
 
+# max_output_tokens only limits the new response: the clamp to the context window changes it as the input grows,
+# and OpenAI applies a changed limit to a continued response (#12444).
 def _request_body_without_input(body: dict) -> dict:
-    return {key: value for key, value in body.items() if key not in ("input", "previous_response_id")}
+    return {
+        key: value for key, value in body.items() if key not in ("input", "previous_response_id", "max_output_tokens")
+    }
 
 
 def _canonical_json(value: Any) -> str:

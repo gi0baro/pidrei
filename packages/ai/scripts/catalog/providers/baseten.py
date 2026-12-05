@@ -3,7 +3,7 @@
 import copy
 from typing import Any
 
-from catalog.define import ChatModel, ProviderContext, ProviderDefinition, models_dev_models
+from catalog.define import ChatModel, ProviderContext, ProviderDefinition, models_dev_classifiers, models_dev_models
 from catalog.reasoning import get_effort_thinking_level_map
 from catalog.sources.models_dev import ModelsDevModel
 
@@ -98,8 +98,21 @@ def _models(ctx: ProviderContext) -> list[ChatModel]:
     )
 
 
+# Baseten's decision models, on its TypeSafe-compatible System One endpoint. Images go into the
+# state as data URL parts. https://docs.baseten.co/reference/inference-api/system-one
+def _classifiers(ctx: ProviderContext) -> list[dict[str, Any]]:
+    return models_dev_classifiers(
+        ctx,
+        "baseten",
+        api="typesafe-system-one",
+        protocol="systemone",
+        compat={"imageInput": "state-image-urls", "sendImageOptInHeader": False},
+    )
+
+
 PROVIDER = ProviderDefinition(
     id="baseten",
     models=_models,
+    classifiers=_classifiers,
     compat={"openai-completions": {"supportsStrictMode": True}},
 )

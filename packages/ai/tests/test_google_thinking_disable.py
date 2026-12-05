@@ -99,17 +99,6 @@ async def test_disables_thinking_with_the_minimal_level_for_gemma_4():
 
 
 @pytest.mark.tonio
-async def test_vertex_disables_thinking_with_a_zero_budget_for_gemini_2_5():
-    config = await _config_for(
-        google_vertex,
-        get_builtin_model("google-vertex", "gemini-2.5-flash"),
-        SimpleStreamOptions(api_key="test-key"),
-    )
-
-    assert config["thinkingConfig"] == {"thinkingBudget": 0}
-
-
-@pytest.mark.tonio
 async def test_vertex_disables_thinking_with_the_minimal_level_for_gemini_3_flash():
     config = await _config_for(
         google_vertex,

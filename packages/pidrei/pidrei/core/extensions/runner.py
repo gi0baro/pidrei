@@ -634,6 +634,7 @@ class ExtensionRunner:
         runtime.send_message = actions["send_message"]
         runtime.send_user_message = actions["send_user_message"]
         runtime.append_entry = actions["append_entry"]
+        runtime.append_usage = actions["append_usage"]
         runtime.set_session_name = actions["set_session_name"]
         runtime.get_session_name = actions["get_session_name"]
         runtime.set_label = actions["set_label"]

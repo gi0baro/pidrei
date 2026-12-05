@@ -748,10 +748,10 @@ class Editor:
         if kb.matches(data, "tui.editor.deleteWordForward"):
             self._delete_word_forward()
             return
-        if kb.matches(data, "tui.editor.deleteCharBackward") or matches_key(data, "shift+backspace"):
+        if kb.matches(data, "tui.editor.deleteCharBackward"):
             self._handle_backspace()
             return
-        if kb.matches(data, "tui.editor.deleteCharForward") or matches_key(data, "shift+delete"):
+        if kb.matches(data, "tui.editor.deleteCharForward"):
             self._handle_forward_delete()
             return
 

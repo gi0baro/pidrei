@@ -56,6 +56,7 @@ from ...utils.text import strip_bom
 
 
 __all__ = [
+    "OVERRIDE_KEYS",
     "LoadedMcpConfig",
     "McpExposure",
     "McpServerConfig",
@@ -97,7 +98,8 @@ class LoadedMcpConfig:
     project_config: str | None = None
 
 
-_OVERRIDE_KEYS = ("enabled", "exposure", "toolExposure")
+# The fields a project entry without `command`, `url`, or `type` may override.
+OVERRIDE_KEYS = ("enabled", "exposure", "toolExposure")
 
 
 def locale_order(text: str) -> tuple[str, str]:
@@ -140,11 +142,11 @@ async def _read_config_file(path: str, scope: Literal["global", "project"], stat
     for name, value in (parsed.get("mcpServers") or {}).items():
         if scope == "project" and _is_record(value) and is_mcp_server_override(value):
             base = servers.get(name)
-            extra = [key for key in value if key not in _OVERRIDE_KEYS]
+            extra = [key for key in value if key not in OVERRIDE_KEYS]
             if base is None:
                 errors.append(f'{path}: server "{name}" needs "command" or "url", or a global server to override')
             elif extra:
-                errors.append(f'{path}: server "{name}": an override can only set {", ".join(_OVERRIDE_KEYS)}')
+                errors.append(f'{path}: server "{name}": an override can only set {", ".join(OVERRIDE_KEYS)}')
             else:
                 merged = validate_mcp_server_config(name, {**base.config, **value})
                 if isinstance(merged, str):

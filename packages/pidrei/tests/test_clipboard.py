@@ -11,6 +11,7 @@ Termux cases are not mirrored: Android is not a pidrei platform.
 """
 
 import base64
+import builtins
 import contextlib
 import io
 import os
@@ -20,7 +21,7 @@ import pytest
 import tonio.colored as tonio
 from tonio.colored import fs
 
-from pidrei.utils import clipboard
+from pidrei.utils import clipboard, wsl
 
 
 _ENV_NAMES = (
@@ -31,9 +32,17 @@ _ENV_NAMES = (
     "DISPLAY",
     "WT_SESSION",
     "WSL_DISTRO_NAME",
+    "WSL_INTEROP",
     "WSLENV",
     "PIDREI_CLIPBOARD_OSC52",
 )
+
+
+def _open_hiding_proc_version(path, *args, **kwargs):
+    if path == "/proc/version":
+        raise FileNotFoundError("ENOENT")
+    return builtins.open(path, *args, **kwargs)
+
 
 LINUX_ONLY = pytest.mark.skipif(sys.platform != "linux", reason="asserts the Linux clipboard candidate chain")
 
@@ -60,9 +69,12 @@ def _clipboard(result=b"", **env: str):
     os.environ.update(env)
     original_run = clipboard.run_clipboard_command
     clipboard.run_clipboard_command = run
+    # Tests select WSL through its variables; hide the host's /proc/version so a WSL host behaves like any Linux host.
+    wsl.open = _open_hiding_proc_version
     try:
         yield calls, io.StringIO()
     finally:
+        del wsl.open
         clipboard.run_clipboard_command = original_run
         for name, value in previous_env.items():
             if value is None:

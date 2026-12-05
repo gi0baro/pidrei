@@ -10,6 +10,7 @@ from dataclasses import replace
 import pytest
 import tonio.colored as tonio
 
+from pidrei.config import ENV_AGENT_DIR, get_sessions_dir
 from pidrei.core import session_manager as session_manager_module
 from pidrei.core.session_manager import (
     SessionContextModel,
@@ -1462,6 +1463,78 @@ async def test_rejects_a_cancelled_session_listing(tmp_path):
         await SessionManager.list_all(tmp_path, on_progress, cancel)
     with pytest.raises(AbortError):
         await SessionManager.list_all(cancel=cancel)
+
+
+class TestSessionDirectory:
+    @pytest.fixture
+    def projects(self, tmp_path, monkeypatch):
+        temp_dir = str(tmp_path)
+        monkeypatch.setenv(ENV_AGENT_DIR, os.path.join(temp_dir, "agent"))
+        project_a = os.path.join(temp_dir, "a")
+        project_b = os.path.join(temp_dir, "b")
+        os.makedirs(project_a)
+        os.makedirs(project_b)
+        return temp_dir, project_a, project_b
+
+    @staticmethod
+    async def _create_session_file(cwd: str, session_dir: str | None = None) -> str:
+        session = await SessionManager(cwd, session_dir)
+        await session.append_message(user_msg("hello"))
+        return session.get_session_file()
+
+    # "Continue in current cwd" at the missing-cwd prompt opens the session with another cwd.
+    @pytest.mark.tonio
+    async def test_creates_new_sessions_in_the_default_directory_of_the_cwd_a_session_is_opened_with(self, projects):
+        _temp_dir, project_a, project_b = projects
+        reopened = await SessionManager(project_b, session_file=await self._create_session_file(project_a))
+
+        default_dir_b = (await SessionManager(project_b)).get_session_dir()
+        assert reopened.get_session_dir() == default_dir_b
+        assert reopened.uses_default_session_dir() is True
+        assert reopened.get_custom_session_dir() is None
+
+        reopened.new_session()
+        await reopened.append_message(user_msg("new"))
+        assert os.path.dirname(reopened.get_session_file()) == default_dir_b
+
+    @pytest.mark.tonio
+    async def test_keeps_a_custom_session_directory(self, projects):
+        temp_dir, project_a, project_b = projects
+        custom_dir = os.path.join(temp_dir, "custom")
+        reopened = await SessionManager(
+            project_b, custom_dir, session_file=await self._create_session_file(project_a, custom_dir)
+        )
+
+        assert reopened.get_session_dir() == custom_dir
+        assert reopened.get_custom_session_dir() == custom_dir
+        assert reopened.uses_default_session_dir() is False
+
+    @pytest.mark.tonio
+    async def test_treats_the_cwds_default_directory_passed_as_session_directory_as_default_storage(self, projects):
+        _temp_dir, project_a, _project_b = projects
+        default_dir_a = (await SessionManager(project_a)).get_session_dir()
+        session = await SessionManager(project_a, default_dir_a)
+
+        assert session.get_session_dir() == default_dir_a
+        assert session.uses_default_session_dir() is True
+
+    @pytest.mark.tonio
+    async def test_creates_the_session_directory_only_when_the_first_session_file_is_written(self, projects):
+        temp_dir, project_a, _project_b = projects
+        file = await self._create_session_file(project_a)
+        with open(file, encoding="utf-8") as handle:
+            header = json.loads(handle.read().split("\n")[0])
+        header["cwd"] = os.path.join(temp_dir, "missing")
+        with open(file, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(header) + "\n")
+        folders_before = os.listdir(get_sessions_dir())
+
+        opened = await SessionManager(session_file=file)
+        assert os.listdir(get_sessions_dir()) == folders_before
+
+        opened.new_session()
+        await opened.append_message(user_msg("new"))
+        assert os.path.exists(opened.get_session_file())
 
 
 class TestSetSessionFileCorrupted:

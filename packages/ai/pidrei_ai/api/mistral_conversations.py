@@ -123,22 +123,26 @@ async def request_mistral_stream(model: Model, payload: dict[str, Any], api_key:
     # Without a caller timeout the reads are bounded by the streaming default, which is longer than
     # pi's 60 s header default: that deadline fires a token that unwinds the wait for the head, as
     # the caller's abort does. A response that arrives anyway is kept; one abandoned by the unwind
-    # is closed by punkreq.
+    # is closed by punkreq, and one that arrives after the wait gave up by the hand-over.
     timeout_ms = options.timeout_ms if options.timeout_ms is not None else 60_000
     header_timeout = CancelToken()
     timer = timers.Timeout(timeout_ms, header_timeout.cancel)
     combined = combine_cancel_tokens(options.cancel, header_timeout)
+    handover = http.ResponseHandover()
     try:
-        response = await run_cancellable(
-            client.post_chat_completions(
-                url,
-                to_mistral_wire_payload(payload),
-                headers=headers,
-                timeout_ms=options.timeout_ms,
-                cancel=options.cancel,
+        await run_cancellable(
+            handover.take(
+                lambda: client.post_chat_completions(
+                    url,
+                    to_mistral_wire_payload(payload),
+                    headers=headers,
+                    timeout_ms=options.timeout_ms,
+                    cancel=options.cancel,
+                )
             ),
             combined.token,
         )
+        response = handover.claim()
     except Exception as error:
         # With a caller timeout, the request's own read timeout bounds the head at the same deadline.
         timed_out = header_timeout.cancelled or isinstance(error, http.RequestTimeout)
@@ -149,6 +153,8 @@ async def request_mistral_stream(model: Model, payload: dict[str, Any], api_key:
     finally:
         timer.cancel()
         combined.cleanup()
+        # Does nothing once the response is claimed.
+        handover.abandon()
 
     await maybe_call(
         options.on_response, ProviderResponse(status=response.status_code, headers=dict(response.headers)), model

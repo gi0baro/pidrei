@@ -10,7 +10,7 @@ from tests.anthropic_helpers import capture_payload
 
 @pytest.mark.tonio
 async def test_sends_thinking_disabled_for_budget_based_reasoning_models_when_thinking_is_off():
-    payload = await capture_payload(get_builtin_model("anthropic", "claude-sonnet-4-5"))
+    payload = await capture_payload(get_builtin_model("anthropic", "claude-haiku-4-5"))
 
     assert payload["thinking"] == {"type": "disabled"}
     assert "output_config" not in payload

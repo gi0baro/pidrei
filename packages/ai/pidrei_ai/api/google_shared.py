@@ -157,8 +157,9 @@ def retain_thought_signature(existing: str | None, incoming: str | None) -> str 
     return existing
 
 
-# Thought signatures must be base64 for Google APIs (TYPE_BYTES).
-_BASE64_SIGNATURE_PATTERN = re.compile(r"^[A-Za-z0-9+/]+={0,2}$")
+# Thought signatures must be base64 for Google APIs (TYPE_BYTES). The proto3 JSON mapping accepts
+# both standard and URL-safe base64, and some Gemini-compatible hosts return URL-safe signatures.
+_BASE64_SIGNATURE_PATTERN = re.compile(r"^[A-Za-z0-9+/_-]+={0,2}$")
 
 
 def _is_valid_thought_signature(signature: str | None) -> bool:

@@ -25,12 +25,9 @@ QWEN_PROVIDERS = {
 }
 
 TEXT_MODELS = [
-    "MiniMax-M2.5",
     "deepseek-v4-pro",
-    "glm-5",
     "glm-5.1",
     "glm-5.2",
-    "kimi-k2.5",
     "kimi-k2.6",
     "kimi-k2.7-code",
     "qwen3.6-flash",
@@ -144,10 +141,8 @@ def test_omits_image_models(provider):
 
 THINKING_MODELS = [
     "deepseek-v4-pro",
-    "glm-5",
     "glm-5.1",
     "glm-5.2",
-    "kimi-k2.5",
     "kimi-k2.6",
     "kimi-k2.7-code",
     "qwen3.6-flash",
@@ -158,7 +153,9 @@ THINKING_MODELS = [
     "qwen3.8-max",
 ]
 
-REASONING_EFFORT_MODELS = ["deepseek-v4-pro", "glm-5", "glm-5.1", "glm-5.2"]
+REASONING_EFFORT_MODELS = ["deepseek-v4-pro", "glm-5.1", "glm-5.2"]
+# Alibaba's DeepSeek API docs list low only for these (models.dev #14664); the undated deepseek-v4-pro stays without it.
+LOW_EFFORT_MODEL_IDS = {"deepseek-v4-flash-0731", "deepseek-v4-pro-0813", "glm-5.3"}
 
 INDIVIDUAL_REASONING_EFFORT_MODELS = [
     "deepseek-v4-flash-0731",
@@ -216,15 +213,11 @@ def test_exposes_qwen_reasoning_effort_levels(provider, model_id):
     model = get_builtin_model(provider, model_id)
     assert model is not None, f"Missing model: {provider}/{model_id}"
 
-    # Deviation: pi 1.7.0 expects `low` for glm-5.3 only. models.dev added the `low` effort to
-    # the two dated DeepSeek V4 models after pi's catalog was built (seen 2026-11-29), and pi's
-    # main branch has not caught up. Back to pi's `model_id == "glm-5.3"` once it does.
-    models_with_low_effort = ("glm-5.3", "deepseek-v4-flash-0731", "deepseek-v4-pro-0813")
     _assert_matches(
         model.thinking_level_map,
         {
             "minimal": None,
-            "low": "low" if model_id in models_with_low_effort else None,
+            "low": "low" if model_id in LOW_EFFORT_MODEL_IDS else None,
             "medium": None,
             "high": "high",
             "xhigh": None,

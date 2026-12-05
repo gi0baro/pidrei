@@ -50,6 +50,7 @@ from .keybindings import (
 from .keys import (
     Key,
     decode_kitty_printable,
+    decode_printable_key,
     is_key_release,
     is_key_repeat,
     is_kitty_protocol_active,
@@ -191,6 +192,7 @@ __all__ = [
     "color_to_rgb",
     "composite_tui_line",
     "decode_kitty_printable",
+    "decode_printable_key",
     "delete_all_kitty_images",
     "delete_kitty_image",
     "detect_capabilities",

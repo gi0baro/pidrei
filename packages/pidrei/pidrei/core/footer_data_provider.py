@@ -12,7 +12,6 @@ mirrored tests can patch and count them separately.
 import os
 import re
 import subprocess
-import sys
 import threading
 
 import tonio.colored as tonio
@@ -21,6 +20,7 @@ from pidrei_utils.timers import Timeout
 
 from ..utils import fs_watch
 from ..utils.fs_watch import close_watcher, unwatch_file, watch_file, watch_with_error_handler
+from ..utils.wsl import is_wsl_blocking
 
 
 _UNSET = object()
@@ -105,20 +105,11 @@ def _resolve_git_branch_blocking(git_paths: dict | None) -> str | None:
         return None
 
 
-def _is_wsl_environment() -> bool:
-
-    return sys.platform == "linux" and bool(os.environ.get("WSL_DISTRO_NAME") or os.environ.get("WSL_INTEROP"))
-
-
 _WINDOWS_MOUNT_RE = re.compile(r"^/mnt/[a-z](?:/|$)", re.IGNORECASE)
 
 
 def _is_windows_mounted_repo_path(repo_dir: str) -> bool:
     return _WINDOWS_MOUNT_RE.match(repo_dir) is not None
-
-
-def _should_poll_git_head(repo_dir: str) -> bool:
-    return _is_wsl_environment() and _is_windows_mounted_repo_path(repo_dir)
 
 
 class FooterDataProvider:
@@ -389,7 +380,11 @@ class FooterDataProvider:
         if not git_paths:
             return
 
-        poll_git_head = _should_poll_git_head(git_paths["repoDir"])
+        # pi's `isWSL() && isWindowsMountedRepoPath(repoDir)`, path first: the WSL check may read
+        # `/proc/version`, so only a repo under a Windows mount pays for it.
+        poll_git_head = _is_windows_mounted_repo_path(git_paths["repoDir"]) and await tonio.spawn_blocking(
+            is_wsl_blocking
+        )
 
         def on_head_dir_event(_event_type: str, filename: str | None) -> None:
             if not filename or filename == "HEAD":

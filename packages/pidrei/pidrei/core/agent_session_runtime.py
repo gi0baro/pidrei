@@ -233,7 +233,9 @@ class AgentSessionRuntime:
             return before_result
 
         previous_session_file = self.session.session_file
-        session_manager = await SessionManager(cwd_override, session_file=session_path)
+        session_manager = await SessionManager(
+            cwd_override, self.session.session_manager.get_custom_session_dir(), session_file=session_path
+        )
         await assert_session_cwd_exists(session_manager, self.cwd)
         await self._teardown_current("resume", session_manager.get_session_file())
         await self._rebind(
@@ -276,7 +278,7 @@ class AgentSessionRuntime:
             return before_result
 
         previous_session_file = self.session.session_file
-        session_dir = self.session.session_manager.get_session_dir()
+        session_dir = self.session.session_manager.get_custom_session_dir()
         session_manager = (
             await SessionManager(self.cwd, session_dir)
             if self.session.session_manager.is_persisted()
@@ -341,7 +343,7 @@ class AgentSessionRuntime:
             current_session_file = self.session.session_file
             if not current_session_file:
                 raise Exception("Persisted session is missing a session file")
-            session_dir = self.session.session_manager.get_session_dir()
+            session_dir = self.session.session_manager.get_custom_session_dir()
             if not target_leaf_id:
                 session_manager = await SessionManager(self.cwd, session_dir)
                 session_manager.new_session({"parentSession": current_session_file})
@@ -362,7 +364,8 @@ class AgentSessionRuntime:
 
             if not await fs.Path(current_session_file).exists():
                 raise Exception("This session has not been saved yet. Send a message before cloning or forking it.")
-            session_manager = await SessionManager(session_dir=session_dir, session_file=current_session_file)
+            # Keep the cwd the session runs in; it differs from the header's after "continue in current cwd".
+            session_manager = await SessionManager(self.cwd, session_dir, session_file=current_session_file)
             forked_session_path = await session_manager.create_branched_session(target_leaf_id)
             if not forked_session_path:
                 raise Exception("Failed to create forked session")
@@ -437,7 +440,9 @@ class AgentSessionRuntime:
             # the exclusive create mirrors pi's COPYFILE_EXCL.
             await tonio.spawn_blocking(_copy_file_exclusive_blocking, resolved_path, destination_path)
 
-        session_manager = await SessionManager(cwd_override, session_dir, session_file=destination_path)
+        session_manager = await SessionManager(
+            cwd_override, self.session.session_manager.get_custom_session_dir(), session_file=destination_path
+        )
         try:
             await assert_session_cwd_exists(session_manager, self.cwd)
         except Exception:

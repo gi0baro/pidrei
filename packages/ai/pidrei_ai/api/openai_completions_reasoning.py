@@ -86,7 +86,7 @@ def _is_openai_completions_reasoning_field(field: str) -> bool:
 
 def _decode_details_signature(signature: str) -> CompletionsThinkingSignature | None:
     parsed = _parse_json(signature)
-    if isinstance(parsed, list) and len(parsed) > 0 and all(is_openai_reasoning_detail(detail) for detail in parsed):
+    if isinstance(parsed, list) and len(parsed) > 0 and all(_is_openai_reasoning_detail(detail) for detail in parsed):
         return {"kind": "details", "details": parsed}
     return None
 
@@ -118,8 +118,8 @@ def _is_json_object(value: Any) -> bool:
     return isinstance(value, dict)
 
 
-def is_openai_reasoning_detail(detail: Any) -> bool:
-    """Whether a wire or stored value is a well-formed `reasoning_details` entry."""
+def _is_openai_reasoning_detail(detail: Any) -> bool:
+    """Whether a stored value is a well-formed `reasoning_details` entry."""
     if not _is_json_object(detail) or not _has_valid_common_reasoning_detail_fields(detail):
         return False
     match detail.get("type"):
@@ -135,6 +135,23 @@ def is_openai_reasoning_detail(detail: Any) -> bool:
             return False
 
 
+def parse_openai_reasoning_detail(detail: Any) -> OpenAIReasoningDetail | None:
+    """Validates a streamed `reasoning_details` delta, normalizing signature-only `reasoning.text` deltas to `text: ""`."""
+    if _is_openai_reasoning_detail(detail):
+        return detail
+    if (
+        _is_json_object(detail)
+        and _has_valid_common_reasoning_detail_fields(detail)
+        and detail.get("type") == "reasoning.text"
+        and detail.get("text") is None
+        and isinstance(detail.get("signature"), str)
+        and len(detail["signature"]) > 0
+    ):
+        # pi's `{ ...detail, text: "" }`: a present `text: null` keeps its key position.
+        return {**detail, "text": ""}
+    return None
+
+
 def _has_valid_common_reasoning_detail_fields(candidate: dict) -> bool:
     return (
         (candidate.get("id") is None or isinstance(candidate["id"], str))
@@ -145,23 +162,20 @@ def _has_valid_common_reasoning_detail_fields(candidate: dict) -> bool:
 
 def append_openai_reasoning_detail(details: list[OpenAIReasoningDetail], detail: OpenAIReasoningDetail) -> None:
     """Appends a streamed `reasoning_details` delta. OpenRouter streams them as deltas: consecutive text and summary
-    deltas merge into one logical entry, while encrypted entries stay opaque and discrete."""
+    deltas for the same entry merge into one logical entry, while entries with a different `index` and encrypted
+    entries stay discrete."""
     last_detail = details[-1] if details else None
-    if (
-        detail.get("type") == "reasoning.text"
-        and last_detail is not None
-        and last_detail.get("type") == "reasoning.text"
-    ):
+    same_index = last_detail is not None and (
+        detail.get("index") is None or last_detail.get("index") is None or detail["index"] == last_detail["index"]
+    )
+    if same_index and detail.get("type") == "reasoning.text" and last_detail.get("type") == "reasoning.text":
         last_detail["text"] += detail["text"]
-        if not last_detail.get("signature") and detail.get("signature") is not None:
+        # pi: `if (detail.signature) lastDetail.signature ||= detail.signature`
+        if detail.get("signature") and not last_detail.get("signature"):
             last_detail["signature"] = detail["signature"]
         _fill_missing_common_reasoning_detail_fields(last_detail, detail)
         return
-    if (
-        detail.get("type") == "reasoning.summary"
-        and last_detail is not None
-        and last_detail.get("type") == "reasoning.summary"
-    ):
+    if same_index and detail.get("type") == "reasoning.summary" and last_detail.get("type") == "reasoning.summary":
         last_detail["summary"] += detail["summary"]
         _fill_missing_common_reasoning_detail_fields(last_detail, detail)
         return
@@ -186,7 +200,7 @@ def decode_legacy_tool_call_reasoning_detail(thought_signature: str | None) -> O
         return None
     parsed = _parse_json(thought_signature)
     if (
-        is_openai_reasoning_detail(parsed)
+        _is_openai_reasoning_detail(parsed)
         and parsed.get("type") == "reasoning.encrypted"
         and isinstance(parsed.get("id"), str)
         and len(parsed["id"]) > 0

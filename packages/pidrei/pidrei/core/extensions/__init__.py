@@ -40,6 +40,7 @@ from .types import (
     ToolDefinition,
     ToolRendererResolver,
     ToolRenderers,
+    UsageRecord,
 )
 from .wrapper import wrap_registered_tool, wrap_registered_tools
 
@@ -70,6 +71,7 @@ __all__ = [
     "ToolDefinition",
     "ToolRendererResolver",
     "ToolRenderers",
+    "UsageRecord",
     "clear_extension_cache",
     "create_extension_runtime",
     "discover_and_load_extensions",

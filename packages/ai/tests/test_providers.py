@@ -233,20 +233,22 @@ def test_enables_mid_conversation_system_messages_only_for_verified_models():
         # #12316
         ("github-copilot", "gpt-5.3-codex"),
         ("github-copilot", "mai-code-2-flash"),
-        ("deepseek", "deepseek-v4-pro"),
+        # #12658
+        ("deepseek", "deepseek-flash"),
         ("openrouter", "openai/gpt-5.6-terra"),
     ]
     unsupported = [
         ("fireworks", "accounts/fireworks/models/deepseek-v4p1-flash"),
         ("openai", "gpt-4.1"),
         ("openai", "gpt-5.2"),
-        ("anthropic", "claude-sonnet-4-5"),
+        ("anthropic", "claude-sonnet-4-6"),
         ("google", "gemini-2.5-pro"),
         ("opencode", "gpt-5.2"),
         ("opencode", "claude-sonnet-4-5"),
         ("github-copilot", "claude-sonnet-4.6"),
         ("github-copilot", "grok-4.7"),
-        ("deepseek", "deepseek-flash"),
+        # #12658
+        ("deepseek", "deepseek-v4-pro"),
         ("openrouter", "anthropic/claude-opus-5"),
         ("openrouter", "moonshotai/kimi-k3"),
         ("openrouter", "openai/gpt-5.6-terra:batch"),

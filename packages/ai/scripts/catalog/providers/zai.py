@@ -4,7 +4,7 @@ from typing import Any
 
 from catalog.define import ChatModel, ProviderContext, ProviderDefinition, models_dev_models
 from catalog.reasoning import get_effort_thinking_level_map
-from catalog.sources.models_dev import ModelsDevModel, models_dev_chat_models, models_dev_cost
+from catalog.sources.models_dev import ModelsDevModel, models_dev_cost, models_dev_models_of_type
 
 
 # Tool-call streaming (`tool_stream`) is rejected by the GLM-4.5 generation.
@@ -14,7 +14,7 @@ _TOOL_STREAM_UNSUPPORTED_MODEL_IDS = frozenset({"glm-4.5", "glm-4.5-air", "glm-4
 def zai_coding_plan_models(ctx: ProviderContext, source: str, base_url: str) -> list[ChatModel]:
     """The Z.AI coding plans. The international and China plans list the same models."""
     # Coding-plan entries carry plan prices; show the pay-as-you-go API rates.
-    api_models = {model.id: model for model in models_dev_chat_models(ctx.sources.models_dev, "zai")}
+    api_models = {model.id: model for model in models_dev_models_of_type(ctx.sources.models_dev, "zai", "chat")}
 
     def map_model(model: ChatModel, source: ModelsDevModel) -> ChatModel:
         thinking_level_map = get_effort_thinking_level_map(source.reasoning_options or [])

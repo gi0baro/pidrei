@@ -52,6 +52,17 @@ async def test_resolves_model_without_provider_only_among_catalog_models_of_conf
 
 
 @pytest.mark.tonio
+async def test_resolves_model_without_provider_for_a_key_from_an_environment_variable(monkeypatch):
+    # #12667: only auth.json credentials were considered, so env and models.json keys gave "Model not found".
+    monkeypatch.setenv("OPENAI_API_KEY", "env-test-key")
+    runtime = await create_runtime(AuthStorage.in_memory({}))
+
+    assert await resolve_credential_for_print(parse_args(["--model", "openai/gpt-5.5"]), runtime, "api_key") == (
+        "env-test-key"
+    )
+
+
+@pytest.mark.tonio
 async def test_prints_bearer_tokens_resolved_from_an_authorization_header():
     runtime = await create_runtime(
         AuthStorage.in_memory(
