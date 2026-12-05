@@ -248,27 +248,36 @@ async def test_uses_fetch_for_mistral_and_codex_sse_requests(ambient):
 @pytest.mark.tonio
 async def test_uses_fetch_for_image_generation(ambient):
     custom = CustomFetch(rejected)
-    model = ImageModel(
-        id="test-model",
-        name="Test Model",
-        api="openrouter-images",
-        provider="openrouter",
-        base_url="https://upstream.test/v1",
-        input=["text"],
-        output=["image"],
-        cost=ModelCost(),
-    )
-    result = await generate_images(
-        model,
-        ImagesContext(input=[TextContent(text="draw")]),
-        ImagesOptions(api_key="test-key", fetch=custom, max_retries=0),
-    )
 
-    assert result.stop_reason == "error"
-    assert "upstream rejected request" in result.error_message
-    assert len(custom.requests) == 1
+    def image_model(api: str) -> ImageModel:
+        return ImageModel(
+            id="test-model",
+            name="Test Model",
+            api=api,
+            provider="openrouter",
+            base_url="https://upstream.test/v1",
+            input=["text"],
+            output=["image"],
+            cost=ModelCost(),
+        )
+
+    results = [
+        await generate_images(
+            image_model(api),
+            ImagesContext(input=[TextContent(text="draw")]),
+            ImagesOptions(api_key="test-key", fetch=custom, max_retries=0),
+        )
+        for api in ("openrouter-chat-images", "openrouter-images")
+    ]
+
+    assert [result.stop_reason for result in results] == ["error", "error"]
+    assert all("upstream rejected request" in result.error_message for result in results)
+    assert len(custom.requests) == 2
     assert ambient.sends == 0
-    assert str(custom.requests[0].url) == "https://upstream.test/v1/chat/completions"
+    assert [str(request.url) for request in custom.requests] == [
+        "https://upstream.test/v1/chat/completions",
+        "https://upstream.test/v1/images",
+    ]
 
 
 @pytest.mark.tonio

@@ -2,10 +2,10 @@
 
 pi posts with `fetch` (or the caller's `options.fetch`) and a per-attempt
 `AbortSignal.timeout(timeoutMs)`. Here the one POST goes over the punkreq seam
-through `_JsonRequestClient` — the tests' interception point, like
-`openrouter_images._OpenRouterImagesClient` — and the per-attempt timeout is a
-timer `CancelToken` combined with the caller's, so an expired attempt surfaces
-as pi's "Request timed out after Nms" while a caller cancel stays an abort.
+through `_JsonRequestClient`, which tests can replace as they would `fetch`
+(or they pass `options.fetch`), and the per-attempt timeout is a timer
+`CancelToken` combined with the caller's, so an expired attempt surfaces as
+pi's "Request timed out after Nms" while a caller cancel stays an abort.
 
 pi's `parsePiUsage` is not ported: its only callers are the `pi-decision` and
 `pi-image` adapters, which pidrei does not have.

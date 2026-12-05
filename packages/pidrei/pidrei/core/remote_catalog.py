@@ -8,7 +8,7 @@ client (pidrei-ai's HTTP seam).
 import json
 import urllib.parse
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from email.utils import parsedate_to_datetime
 from typing import Any, Literal
 
@@ -286,6 +286,22 @@ def with_remote_catalog(
     )
 
 
+def _migrate_openrouter_chat_image_api(models: list[AnyModel]) -> list[AnyModel]:
+    """Rewrite a saved OpenRouter list from pidrei 1.7.0.x or older, where `openrouter-images` meant the chat
+    completions image API, to `openrouter-chat-images`. `openrouter-images` now means `POST /images`,
+    so a stale list would send chat-only image models there until the next network refresh, which
+    print mode never runs. A list saved after the rename always holds `openrouter-chat-images` models,
+    so a list with image models but none of those is old. pi removes it once its catalog's minimum
+    version passes 1.7.x; remove it with pi's."""
+    if not any(model.api == "openrouter-images" for model in models):
+        return models
+    if any(model.api == "openrouter-chat-images" for model in models):
+        return models
+    return [
+        replace(model, api="openrouter-chat-images") if model.api == "openrouter-images" else model for model in models
+    ]
+
+
 class PersonalizedCatalogProvider(RemoteCatalogProvider):
     """Like `RemoteCatalogProvider`, but on each network refresh the catalog (built-in models plus a
     newer pi.dev catalog) is passed through `personalize` and the result is saved. The saved entry
@@ -322,11 +338,13 @@ class PersonalizedCatalogProvider(RemoteCatalogProvider):
         return list(personal_models) if personal_models else self._builtin_models()
 
     async def refresh_models(self, context: RefreshModelsContext) -> None:
-        restored = [
-            model
-            for model in (context.stored.models if context.stored is not None else [])
-            if model.provider == self.id
-        ]
+        restored = _migrate_openrouter_chat_image_api(
+            [
+                model
+                for model in (context.stored.models if context.stored is not None else [])
+                if model.provider == self.id
+            ]
+        )
 
         def _apply_restored() -> None:
             self._personal_models = restored
@@ -345,7 +363,7 @@ class PersonalizedCatalogProvider(RemoteCatalogProvider):
                 raise Exception(f"Model catalog request failed for {self.id}: {response.status}")
             models, last_modified, _etag = _read_catalog(self.id, response)
             if _is_newer(last_modified, self._local_generated_at):
-                remote = models
+                remote = _migrate_openrouter_chat_image_api(models)
         personalized = list(await self._personalize(_merge_models(self._builtin_models(), remote), context))
         if context.cancel.cancelled:
             return

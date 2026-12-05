@@ -38,7 +38,7 @@ def _chat_model(id: str) -> Model:
 IMAGE_MODEL = ImageModel(
     id="image",
     name="image",
-    api="openrouter-images",
+    api="openrouter-chat-images",
     provider="openrouter",
     base_url="https://openrouter.ai/api/v1",
     input=["text"],

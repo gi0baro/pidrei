@@ -6,6 +6,7 @@ vitest-spying on global fetch.
 
 import json
 import urllib.parse
+from dataclasses import replace
 from datetime import UTC, datetime
 from email.utils import format_datetime
 
@@ -130,7 +131,7 @@ async def test_overlays_image_and_classifier_models_and_drops_unknown_model_type
             "type": "image",
             "id": "flux",
             "name": "FLUX",
-            "api": "openrouter-images",
+            "api": "openrouter-chat-images",
             "provider": "test-provider",
             "baseUrl": "https://example.test/v1",
             "input": ["text"],
@@ -389,7 +390,7 @@ async def test_personalized_catalogs_keep_the_credential_refresh_of_the_wrapped_
 IMAGE_MODEL = ImageModel(
     id="image",
     name="image",
-    api="openrouter-images",
+    api="openrouter-chat-images",
     provider="test-provider",
     base_url="https://example.test/v1",
     input=["text"],
@@ -441,3 +442,59 @@ async def test_restores_a_saved_list_as_is_and_falls_back_to_the_builtin_models_
     await refresh_provider(provider, store, allow_network=False)
     assert provider.get_models() == []
     assert [entry.id for entry in provider.get_all_models()] == ["image"]
+
+
+async def _unused_personalize(_catalog, _context):
+    raise AssertionError("not used offline")
+
+
+async def _unused_fetch(_url, _headers, _cancel):
+    raise AssertionError("not used offline")
+
+
+@pytest.mark.tonio
+async def test_restores_image_models_saved_by_pidrei_1_7_0_with_the_chat_completions_image_api():
+    # pidrei 1.7.0.x saved chat completions image models as openrouter-images, which now means POST /images.
+    store = InMemoryModelsStore()
+    provider = with_personalized_catalog(builtin_provider(), _unused_personalize, fetch=_unused_fetch)
+    old_image_model = replace(IMAGE_MODEL, api="openrouter-images")
+
+    await store.write(
+        provider.id, ModelsStoreEntry(models=[make_model("test-provider", "allowed"), old_image_model], checked_at=1)
+    )
+    await refresh_provider(provider, store, allow_network=False)
+    assert provider.get_all_models() == [make_model("test-provider", "allowed"), IMAGE_MODEL]
+
+
+@pytest.mark.tonio
+async def test_restores_a_list_saved_after_the_rename_unchanged_keeping_openrouter_images_for_post_images():
+    store = InMemoryModelsStore()
+    provider = with_personalized_catalog(builtin_provider(), _unused_personalize, fetch=_unused_fetch)
+    images_endpoint_model = replace(IMAGE_MODEL, id="images-endpoint", api="openrouter-images")
+
+    await store.write(provider.id, ModelsStoreEntry(models=[IMAGE_MODEL, images_endpoint_model], checked_at=1))
+    await refresh_provider(provider, store, allow_network=False)
+    assert provider.get_all_models() == [IMAGE_MODEL, images_endpoint_model]
+
+
+@pytest.mark.tonio
+async def test_migrates_a_pre_rename_remote_catalog_so_it_does_not_overwrite_chat_image_models_with_openrouter_images():
+    old_image_model = replace(IMAGE_MODEL, api="openrouter-images")
+
+    async def fetch(_url, _headers, _cancel):
+        return CatalogResponse(
+            status=200,
+            headers={"last-modified": "Tue, 01 Dec 2026 12:00:00 GMT"},
+            body=json.dumps([model_dict("remote"), model_to_dict(old_image_model)]),
+        )
+
+    async def personalize(catalog, _context):
+        return catalog
+
+    store = InMemoryModelsStore()
+    provider = with_personalized_catalog(builtin_provider(), personalize, fetch=fetch)
+
+    await refresh_provider(provider, store, allow_network=True)
+    expected = [make_model("test-provider", "static"), make_model("test-provider", "remote"), IMAGE_MODEL]
+    assert provider.get_all_models() == expected
+    assert (await store.read(provider.id)).models == expected

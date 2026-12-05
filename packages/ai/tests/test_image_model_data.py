@@ -65,17 +65,32 @@ def test_keeps_the_image_output_rate_apart_from_the_text_output_rate():
     }
 
 
-def test_emits_image_only_models_from_the_image_listing_as_image_models():
+def test_emits_image_only_models_without_endpoints_as_openrouter_chat_images_models():
     catalog = build_openrouter_catalog([], [IMAGE_ONLY], [])
     assert catalog["chat"] == []
     [image] = catalog["images"]
     assert image["type"] == "image"
     assert image["id"] == "example/image-model"
-    assert image["api"] == "openrouter-images"
+    assert image["api"] == "openrouter-chat-images"
     assert image["input"] == ["text", "image"]
     assert image["output"] == ["image"]
     assert image["cost"]["input"] == 1
     assert image["cost"]["output"] == 2
+
+
+def test_selects_openrouter_images_only_when_endpoints_lists_api_v1_images_without_api_v1_chat_completions():
+    catalog = build_openrouter_catalog(
+        [],
+        [
+            {**IMAGE_ONLY, "id": "example/chat-endpoint", "endpoints": ["/api/v1/chat/completions", "/api/v1/images"]},
+            {**CHAT_WITH_IMAGES, "id": "example/images-only-endpoint", "endpoints": ["/api/v1/images"]},
+        ],
+        [],
+    )
+    assert [{"id": model["id"], "api": model["api"]} for model in catalog["images"]] == [
+        {"id": "example/chat-endpoint", "api": "openrouter-chat-images"},
+        {"id": "example/images-only-endpoint", "api": "openrouter-images"},
+    ]
 
 
 def test_emits_separate_chat_and_image_entries_for_an_id_that_supports_both_operations():
@@ -84,6 +99,7 @@ def test_emits_separate_chat_and_image_entries_for_an_id_that_supports_both_oper
     assert [model["type"] for model in catalog["chat"]] == ["chat", "chat"]
     assert [model["id"] for model in catalog["images"]] == ["example/multimodal", "example/image-model"]
     assert all(model["type"] == "image" for model in catalog["images"])
+    assert [model["api"] for model in catalog["images"]] == ["openrouter-chat-images", "openrouter-chat-images"]
     assert [model["output"] for model in catalog["images"]] == [["text", "image"], ["image"]]
 
 
