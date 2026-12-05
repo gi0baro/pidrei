@@ -102,7 +102,7 @@ async def test_opens_a_transcript_without_a_system_message_and_declares_the_prom
         CreateAgentSessionOptions(
             cwd=str(tmp_path),
             agent_dir=os.path.join(str(tmp_path), "agent"),
-            model=get_builtin_model("anthropic", "claude-sonnet-4-5"),
+            model=get_builtin_model("anthropic", "claude-sonnet-4-6"),
             settings_manager=SettingsManager.in_memory(),
             session_manager=session_manager,
             no_tools="all",

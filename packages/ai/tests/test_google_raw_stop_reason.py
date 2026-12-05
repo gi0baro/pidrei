@@ -9,6 +9,7 @@ from pidrei_ai.api import google_generative_ai, google_vertex
 from pidrei_ai.providers.all import get_builtin_model
 from pidrei_ai.types import Context, StreamOptions, TextContent, UserMessage
 from pidrei_ai.utils.identity import format_user_agent
+from pidrei_ai.utils.retry import is_retryable_assistant_error
 
 from .test_google_stream import ADAPTER_IDS, ADAPTERS, _chunk, _model, _part, _run
 
@@ -26,6 +27,7 @@ async def test_preserves_raw_gemini_finish_reasons_for_google_generative_ai_erro
     assert message.stop_reason == "error"
     assert message.raw_stop_reason == "MALFORMED_FUNCTION_CALL"
     assert message.error_message == "Provider stopped with: MALFORMED_FUNCTION_CALL"
+    assert is_retryable_assistant_error(message) is False
 
 
 @pytest.mark.tonio
@@ -38,6 +40,22 @@ async def test_preserves_raw_gemini_finish_reasons_for_google_vertex_errors():
     assert message.stop_reason == "error"
     assert message.raw_stop_reason == "SAFETY"
     assert message.error_message == "Provider stopped with: SAFETY"
+    assert is_retryable_assistant_error(message) is False
+
+
+# Regression for #12622: native Google MALFORMED_RESPONSE stops are retried like OpenRouter's.
+@pytest.mark.tonio
+@pytest.mark.parametrize("adapter", ADAPTERS, ids=ADAPTER_IDS)
+async def test_marks_malformed_response_as_a_retryable_error(adapter):
+    _events, message = await _run(
+        adapter,
+        [_chunk([_part("hi")], finish_reason="MALFORMED_RESPONSE")],
+    )
+
+    assert message.stop_reason == "error"
+    assert message.raw_stop_reason == "MALFORMED_RESPONSE"
+    assert message.error_message == "Provider stopped with: MALFORMED_RESPONSE"
+    assert is_retryable_assistant_error(message) is True
 
 
 @pytest.mark.tonio

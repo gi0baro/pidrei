@@ -90,7 +90,7 @@ async def test_allows_extensions_to_re_register_tools_without_strict_sampling(ac
             CreateAgentSessionOptions(
                 cwd=cwd,
                 agent_dir=agent_dir,
-                model=get_builtin_model("anthropic", "claude-sonnet-4-5"),
+                model=get_builtin_model("anthropic", "claude-sonnet-4-6"),
                 settings_manager=settings_manager,
                 session_manager=SessionManager.in_memory(cwd),
                 resource_loader=resource_loader,

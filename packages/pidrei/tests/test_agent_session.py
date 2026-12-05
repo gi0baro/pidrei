@@ -597,7 +597,7 @@ class TestRetry:
         session.dispose()
 
 
-_STATS_MODEL = get_builtin_model("anthropic", "claude-sonnet-4-5")
+_STATS_MODEL = get_builtin_model("anthropic", "claude-sonnet-4-6")
 
 
 def _stats_usage(total_tokens: int) -> Usage:

@@ -67,6 +67,17 @@ def test_detects_provider_independent_request_size_overflow(error_message):
     assert is_context_overflow(create_error_message(error_message)) is True
 
 
+# OpenCode Go reports its request body cap as HTTP 400. The "Upstream request failed" prefix also
+# matches a transient retry pattern, so overflow must win to compact instead of resending (#12625).
+def test_detects_opencode_go_request_body_size_overflow_sent_as_http_400():
+    error_message = (
+        '400: {"param":null,"type":"invalid_request_error","code":"invalid_request_error","message":"Upstream '
+        "request failed: [invalid_request_error] decoded body exceeds 50331648 bytes (request_id: "
+        'gw-ede9672ddf8c-33635dd)"}'
+    )
+    assert is_context_overflow(create_error_message(error_message, "opencode-go"), 1_000_000) is True
+
+
 # Regression for #12343: request_too_large must be a complete error code, not part of another identifier.
 @pytest.mark.parametrize(
     "error_message",

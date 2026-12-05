@@ -38,46 +38,17 @@ def apply_openrouter_native_finish_reason(
         message.error_message += f" (native_finish_reason: {native_reason})"
 
 
-# Native reasons OpenRouter treats as a clean stop; see `flag_openrouter_empty_stop` for why they matter.
-# Two of OpenRouter's entries are left out because their providers document them as failures:
-# Gemini's "OTHER" ("stopped for a reason not otherwise specified"; `map_stop_reason` in
-# google_shared.py maps it to an error) and DeepSeek's "insufficient_system_resource" ("interrupted
-# due to insufficient resource").
-#
-# OpenRouter does not publish this list, so it can drift. It is an allowlist on purpose: a missing
-# clean reason costs a few retries of an empty turn, while a missing failure reason would end the turn
-# silently. Lowercase, compared case-insensitively, because upstreams differ in case ("STOP", "stop").
-_CLEAN_STOP_NATIVE_REASONS = frozenset(
-    {
-        "stop",
-        "end_turn",
-        "stop_sequence",
-        "eos",
-        "complete",
-        "completed",
-        "pause_turn",
-        "compaction",
-        "end_of_stream",
-    }
-)
-
-
 def flag_openrouter_empty_stop(message: AssistantMessageBuilder, native_reason: str) -> None:
-    """Turns an OpenRouter `stop` that is really an upstream failure into a retryable error.
+    """Turns an OpenRouter `stop` with `native_finish_reason: "MALFORMED_RESPONSE"` and no visible output
+    into a retryable error.
 
-    OpenRouter reports any upstream finish reason it has no failure case for as `finish_reason: "stop"`,
-    so some upstream failures arrive as `stop` and only `native_finish_reason` still names them.
-    Without this, pidrei would end such a turn silently, often with nothing but a thinking block. Example
-    as of November 2026: Gemini's transient MALFORMED_RESPONSE after streamed reasoning arrives as `stop`
-    (OpenRouter already reports it as `finish_reason: "error"` when there is no output at all).
-
-    A legitimately empty turn also arrives as `stop`, e.g. Claude ending with an empty `end_turn` after a
-    tool result, and should still end quietly. Only the native reason tells the two apart: a turn without
-    visible output (text or tool calls; reasoning does not count) is flagged unless its native reason is
-    a clean stop. The message matches the retry pattern for OpenRouter's own "Provider returned an
-    empty response".
+    OpenRouter reports Gemini's transient `MALFORMED_RESPONSE` as `finish_reason: "stop"` when
+    reasoning has already streamed, which would otherwise end the turn silently with only a thinking
+    block. Matching `malformed_response` directly avoids maintaining OpenRouter's unpublished
+    clean-stop mapping; other empty stops keep `stop` with `raw_stop_reason` recorded for diagnostics.
+    The message matches the retry pattern for OpenRouter's own "Provider returned an empty response".
     """
-    if message.stop_reason != "stop" or native_reason.lower() in _CLEAN_STOP_NATIVE_REASONS:
+    if message.stop_reason != "stop" or native_reason.lower() != "malformed_response":
         return
     has_visible_output = any(
         block.type == "toolCall" or (block.type == "text" and len(block.text.strip()) > 0) for block in message.content

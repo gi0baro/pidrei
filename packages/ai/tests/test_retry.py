@@ -146,6 +146,8 @@ class TestProviderRetryClassification:
             "upstream_error: Upstream request failed",
             "upstream_stream_read_error: Upstream response stream was interrupted",
             "Upstream HTTP/2 stream failed",
+            # Regression for #12605.
+            "upstream_error: upstream SSE stream failed",
         ],
     )
     def test_matches_gateway_upstream_failure_wording(self, text):
@@ -261,6 +263,8 @@ class TestProviderRetryClassification:
                 'request right now. Please try again."},"request_id":"req_011CgfE1bTgPTDsor4TsApFv"}'
             ),
             "Provider finish_reason: error",
+            # Regression for #12622: transient Gemini malformed-response stops on native Google adapters.
+            "Provider stopped with: MALFORMED_RESPONSE",
             "Provider returned an empty response",
             "Upstream error from Relace: The model stopped before completing the response.",
         ],
@@ -268,9 +272,22 @@ class TestProviderRetryClassification:
     def test_retries_temporary_provider_failures(self, text):
         assert is_retryable_assistant_error(error_message(text)) is True
 
+    # Regression for #12573: the token throttle was not retried, while the request throttle was.
     @pytest.mark.parametrize(
         "text",
         [
+            "Throttling error: Too many tokens, please wait before trying again.",
+            "Throttling error: Too many requests, please wait before trying again.",
+        ],
+    )
+    def test_retries_bedrock_throttling(self, text):
+        assert is_retryable_assistant_error(error_message(text)) is True
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            # #12573: the Bedrock throttle prefix must start the message.
+            "Validation error: unexpected Throttling error: prefix",
             # A cancellation, usually the user's.
             "The operation was aborted",
             # Only Anthropic's internal error is retried, not other error types.
@@ -280,6 +297,9 @@ class TestProviderRetryClassification:
             ),
             # A refusal ends the stream with a finish reason other than `error`.
             "Provider finish_reason: content_filter",
+            # Non-transient native Google finish reasons (#12622).
+            "Provider stopped with: MALFORMED_FUNCTION_CALL",
+            "Provider stopped with: SAFETY",
             # The quota exclusions are checked before the retryable patterns.
             '{"type":"error","error":{"type":"api_error","message":"Monthly quota exceeded"}}',
         ],

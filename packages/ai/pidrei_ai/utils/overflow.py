@@ -18,6 +18,7 @@ _OVERFLOW_PATTERNS = [
         r"prompt (?:is )?too long",  # Anthropic and z.ai token overflow
         r"prompt exceeds max length",  # z.ai CN endpoint token overflow
         r"(?<![a-z0-9_])request_too_large(?![a-z0-9_])",  # Anthropic request byte-size error code, not a longer identifier
+        r"decoded body exceeds \d+ bytes",  # OpenCode Go request byte-size limit, sent as HTTP 400
         r"input is too long for requested model",  # Amazon Bedrock
         r"exceeds the context window",  # OpenAI (Completions & Responses API)
         # OpenAI-compatible proxies (LiteLLM)

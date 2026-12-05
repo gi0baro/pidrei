@@ -243,6 +243,142 @@ async def test_merges_consecutive_text_and_summary_reasoning_details_deltas_befo
     assert assistant_payload(client.payloads[1])["reasoning_details"] == expected
 
 
+@pytest.mark.tonio
+async def test_preserves_a_signature_delivered_in_a_text_less_reasoning_text_delta():
+    # https://github.com/earendil-works/pi/issues/9534
+    text_delta = {"type": "reasoning.text", "text": "I should call the read tool.", "index": 0}
+    signature_only_delta = {
+        "type": "reasoning.text",
+        "signature": "sha256:late-signature",
+        "format": "anthropic-claude-v1",
+        "index": 0,
+    }
+    expected = [
+        {
+            "type": "reasoning.text",
+            "text": "I should call the read tool.",
+            "index": 0,
+            "signature": "sha256:late-signature",
+            "format": "anthropic-claude-v1",
+        }
+    ]
+
+    client = QueuedClient(
+        [
+            [
+                chunk({"reasoning_details": [text_delta]}),
+                chunk({"reasoning_details": [signature_only_delta]}),
+                tool_call_chunk(),
+                chunk({}, "tool_calls"),
+            ],
+            [chunk({"content": "ok"}), chunk({}, "stop")],
+        ]
+    )
+
+    assistant_message = await run_stream(client)
+    thinking = thinking_block(assistant_message)
+    assert (thinking.thinking, thinking.thinking_signature) == ("", json_stringify(expected))
+
+    await run_stream(client, [assistant_message])
+
+    assert assistant_payload(client.payloads[1])["reasoning_details"] == expected
+
+
+@pytest.mark.tonio
+async def test_normalizes_standalone_signature_only_reasoning_text_deltas_with_null_or_missing_text():
+    # https://github.com/earendil-works/pi/issues/9534
+    signature_only_delta = {
+        "type": "reasoning.text",
+        "text": None,
+        "signature": "sha256:standalone-signature",
+        "format": "anthropic-claude-v1",
+        "index": 0,
+    }
+    expected = [
+        {
+            "type": "reasoning.text",
+            "text": "",
+            "signature": "sha256:standalone-signature",
+            "format": "anthropic-claude-v1",
+            "index": 0,
+        }
+    ]
+
+    client = QueuedClient(
+        [
+            [chunk({"reasoning_details": [signature_only_delta]}), tool_call_chunk(), chunk({}, "tool_calls")],
+            [chunk({"content": "ok"}), chunk({}, "stop")],
+        ]
+    )
+
+    assistant_message = await run_stream(client)
+    await run_stream(client, [assistant_message])
+
+    assert assistant_payload(client.payloads[1])["reasoning_details"] == expected
+
+
+@pytest.mark.tonio
+async def test_keeps_reasoning_text_entries_with_different_indexes_separate_so_both_signatures_survive():
+    # https://github.com/earendil-works/pi/issues/12615
+    expected = [
+        {"type": "reasoning.text", "index": 0, "text": "", "signature": "S0", "format": "anthropic-claude-v1"},
+        {
+            "type": "reasoning.text",
+            "index": 1,
+            "text": "Checking the calendar.",
+            "signature": "S1",
+            "format": "anthropic-claude-v1",
+        },
+    ]
+
+    client = QueuedClient(
+        [
+            [
+                chunk(
+                    {
+                        "reasoning_details": [
+                            {
+                                "type": "reasoning.text",
+                                "index": 0,
+                                "text": "",
+                                "signature": "S0",
+                                "format": "anthropic-claude-v1",
+                            }
+                        ]
+                    }
+                ),
+                chunk(
+                    {
+                        "reasoning_details": [
+                            {
+                                "type": "reasoning.text",
+                                "index": 1,
+                                "text": "Checking the calendar.",
+                                "format": "anthropic-claude-v1",
+                            }
+                        ]
+                    }
+                ),
+                chunk(
+                    {
+                        "reasoning_details": [
+                            {"type": "reasoning.text", "index": 1, "signature": "S1", "format": "anthropic-claude-v1"}
+                        ]
+                    }
+                ),
+                tool_call_chunk(),
+                chunk({}, "tool_calls"),
+            ],
+            [chunk({"content": "ok"}), chunk({}, "stop")],
+        ]
+    )
+
+    assistant_message = await run_stream(client)
+    await run_stream(client, [assistant_message])
+
+    assert assistant_payload(client.payloads[1])["reasoning_details"] == expected
+
+
 # describe("openai-completions reasoning and content in one delta")
 
 

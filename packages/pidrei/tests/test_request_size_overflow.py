@@ -1,4 +1,4 @@
-"""Mirror of pi's suite/regressions/copilot-request-size-overflow.test.ts.
+"""Mirror of pi's suite/regressions/request-size-overflow.test.ts.
 
 pi measures the request with `JSON.stringify(context)`; here the normalized
 context is serialized with `dataclasses.asdict` and `json.dumps`, and the
@@ -18,7 +18,13 @@ from .harness import Harness, create_harness
 
 
 COPILOT_413 = 'github-copilot API error (413): {"message":"failed to parse request","code":""}'
-REQUEST_LIMIT = 32 * 1024 * 1024
+# OpenCode Go sends its 48 MiB body cap as HTTP 400 with a message that also looks like a transient upstream failure.
+OPENCODE_GO_400 = (
+    '400: {"param":null,"type":"invalid_request_error","code":"invalid_request_error","message":"Upstream '
+    "request failed: [invalid_request_error] decoded body exceeds 50331648 bytes (request_id: "
+    'gw-ede9672ddf8c-33635dd)"}'
+)
+OPENCODE_GO_LIMIT = 50_331_648
 RECENT_PROMPT = "Continue the task using the recent notes."
 
 
@@ -45,7 +51,7 @@ async def seed_image_history(harness: Harness, image_data: str) -> None:
         ToolResultMessage(
             tool_call_id="read-images",
             tool_name="read",
-            content=[ImageContent(mime_type="image/png", data=image_data) for _ in range(89)],
+            content=[ImageContent(mime_type="image/png", data=image_data) for _ in range(140)],
             is_error=False,
             timestamp=timestamp,
         )
@@ -80,10 +86,19 @@ def harnesses(request):
 
 
 @pytest.mark.tonio
-async def test_compacts_an_image_heavy_history_and_retries_after_the_real_413(harnesses):
+@pytest.mark.parametrize(
+    ("provider", "error_message"),
+    [
+        ("github-copilot", COPILOT_413),  # #4642
+        ("opencode-go", OPENCODE_GO_400),  # #12625
+    ],
+)
+async def test_compacts_an_image_heavy_history_and_retries_after_the_real_provider_error(
+    harnesses, provider, error_message
+):
     harness = await create_harness(
-        provider="github-copilot",
-        models=[{"id": "faux-copilot", "context_window": 1_000_000}],
+        provider=provider,
+        models=[{"id": f"faux-{provider}", "context_window": 1_000_000}],
     )
     harnesses.append(harness)
     # Synthetic base64 only; no image decoding or network calls are involved.
@@ -94,7 +109,7 @@ async def test_compacts_an_image_heavy_history_and_retries_after_the_real_413(ha
     async def oversized(context, *_rest):
         request_sizes.append(len(json.dumps(dataclasses.asdict(context), default=str).encode()))
         # Raising produces the zero-usage error seen in the affected session.
-        raise RuntimeError(COPILOT_413)
+        raise RuntimeError(error_message)
 
     async def summary(*_rest):
         # The overflow recovery summarization runs on the compacted, image-free context.
@@ -109,7 +124,8 @@ async def test_compacts_an_image_heavy_history_and_retries_after_the_real_413(ha
 
     await harness.session.prompt(RECENT_PROMPT)
 
-    assert request_sizes and request_sizes[0] > REQUEST_LIMIT
+    # Larger than OpenCode Go's 48 MiB cap, the higher of the two providers' byte limits.
+    assert request_sizes and request_sizes[0] > OPENCODE_GO_LIMIT
     assert retried_with_images == [False]
     assert harness.faux.state.call_count == 3
     starts = harness.events_of_type("compaction_start")
@@ -118,5 +134,5 @@ async def test_compacts_an_image_heavy_history_and_retries_after_the_real_413(ha
     assert last_end.reason == "overflow"
     assert last_end.aborted is False
     assert last_end.will_retry is True
-    # The session continued to a final answer instead of dying on the 413.
+    # The session continued to a final answer instead of resending the oversized request.
     assert harness.session.get_last_assistant_text() == "Continued after compaction"

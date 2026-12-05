@@ -67,14 +67,14 @@ class TestRpcClientEndToEnd:
                 cwd=project_dir,
                 env={ENV_AGENT_DIR: agent_dir, "PIDREI_OFFLINE": "1"},
                 provider="anthropic",
-                model="claude-sonnet-4-5",
+                model="claude-sonnet-4-6",
             )
         )
         await client.start()
         try:
             state = await client.get_state()
             assert state["model"]["provider"] == "anthropic"
-            assert state["model"]["id"] == "claude-sonnet-4-5"
+            assert state["model"]["id"] == "claude-sonnet-4-6"
             assert state["isStreaming"] is False
             assert state["messageCount"] == 0
 

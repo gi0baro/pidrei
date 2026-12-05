@@ -67,7 +67,7 @@ async def create_session(dirs, allowed_tool_names=None):
         CreateAgentSessionOptions(
             cwd=dirs.root,
             agent_dir=dirs.agent_dir,
-            model=get_builtin_model("anthropic", "claude-sonnet-4-5"),
+            model=get_builtin_model("anthropic", "claude-sonnet-4-6"),
             settings_manager=settings_manager,
             session_manager=session_manager,
             resource_loader=resource_loader,

@@ -68,7 +68,7 @@ async def _create_model_runtime(temp_dir: str, stream_simple=None) -> ModelRunti
 async def _create_runtime_host(temp_dir: str, extensions: list[Extension], stream_simple=None):
     """pi's createRuntimeHost with inline extensions and a faux provider."""
     temp_dir = str(temp_dir)
-    model = get_builtin_model("anthropic", "claude-sonnet-4-5")
+    model = get_builtin_model("anthropic", "claude-sonnet-4-6")
     model_runtime = await _create_model_runtime(temp_dir, stream_simple)
     extensions_result = LoadExtensionsResult(extensions=extensions, runtime=ExtensionRuntime())
 
@@ -490,7 +490,7 @@ class TestForkingSuite:
     @pytest.mark.tonio
     async def test_supports_in_memory_forking_in_no_session_mode(self, tmp_path):
         temp_dir = str(tmp_path)
-        model = get_builtin_model("anthropic", "claude-sonnet-4-5")
+        model = get_builtin_model("anthropic", "claude-sonnet-4-6")
         model_runtime = await _create_model_runtime(temp_dir)
         extensions_result = LoadExtensionsResult(runtime=ExtensionRuntime())
 
@@ -579,7 +579,7 @@ class TestSdkSessionManagerDefaults:
         os.makedirs(cwd)
         os.makedirs(agent_dir)
 
-        model = get_builtin_model("anthropic", "claude-sonnet-4-5")
+        model = get_builtin_model("anthropic", "claude-sonnet-4-6")
         result = await create_agent_session(CreateAgentSessionOptions(cwd=cwd, agent_dir=agent_dir, model=model))
         session = result.session
 
@@ -600,7 +600,7 @@ class TestSdkSessionManagerDefaults:
         os.makedirs(cwd)
         os.makedirs(agent_dir)
 
-        model = get_builtin_model("anthropic", "claude-sonnet-4-5")
+        model = get_builtin_model("anthropic", "claude-sonnet-4-6")
         session_manager = SessionManager.in_memory(cwd)
         result = await create_agent_session(
             CreateAgentSessionOptions(cwd=cwd, agent_dir=agent_dir, model=model, session_manager=session_manager)
@@ -619,7 +619,7 @@ class TestSdkSessionManagerDefaults:
         session_cwd = os.path.join(str(tmp_path), "session-project")
         os.makedirs(session_cwd)
 
-        model = get_builtin_model("anthropic", "claude-sonnet-4-5")
+        model = get_builtin_model("anthropic", "claude-sonnet-4-6")
         session_manager = SessionManager.in_memory(session_cwd)
         result = await create_agent_session(
             CreateAgentSessionOptions(agent_dir=agent_dir, model=model, session_manager=session_manager)
@@ -645,7 +645,7 @@ class TestSdkSessionManagerDefaults:
         os.makedirs(cwd)
         os.makedirs(agent_dir)
 
-        model = get_builtin_model("anthropic", "claude-sonnet-4-5")
+        model = get_builtin_model("anthropic", "claude-sonnet-4-6")
         result = await create_agent_session(
             CreateAgentSessionOptions(cwd=cwd, agent_dir=agent_dir, model=model, thinking_level="high")
         )

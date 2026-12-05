@@ -150,6 +150,17 @@ def test_preserves_valid_thought_signature_when_present_for_the_same_provider_an
     assert function_call_parts[1].get("thoughtSignature") is None
 
 
+def test_preserves_url_safe_base64_thought_signature_for_the_same_provider_and_model():
+    # #12637
+    model = make_gemini3_model("google-generative-ai", "google")
+    url_safe_sig = "AY89a18tFAnVDb0ig_7rIyoV"
+    contents = convert_messages(model, make_context(model, url_safe_sig))
+    model_turn = next((c for c in contents if c["role"] == "model"), None)
+    function_call_parts = [p for p in model_turn["parts"] if p.get("functionCall") is not None]
+
+    assert function_call_parts[0].get("thoughtSignature") == url_safe_sig
+
+
 def test_does_not_add_a_thought_signature_for_non_gemini_3_models():
     model = make_gemini3_model("google-generative-ai", "google", "gemini-2.5-flash")
     contents = convert_messages(model, make_context(replace(model, id="other-model")))

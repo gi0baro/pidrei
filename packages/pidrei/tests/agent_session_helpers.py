@@ -138,7 +138,7 @@ async def create_agent_session(
     """AgentSession over an in-memory session with a stubbed provider auth."""
     temp_dir = str(temp_dir)
     if model is None:
-        model = get_builtin_model("anthropic", "claude-sonnet-4-5")
+        model = get_builtin_model("anthropic", "claude-sonnet-4-6")
 
     async def get_api_key(_provider):
         return "test-key"

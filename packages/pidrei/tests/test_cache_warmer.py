@@ -45,7 +45,7 @@ ADAPTIVE_MODEL = dataclasses.replace(
     get_builtin_model("anthropic", "claude-opus-4-6"), prompt_cache={"short": 300, "long": 3600}
 )
 BUDGET_MODEL = dataclasses.replace(
-    get_builtin_model("anthropic", "claude-sonnet-4-5"), prompt_cache={"short": 300, "long": 3600}
+    get_builtin_model("anthropic", "claude-haiku-4-5"), prompt_cache={"short": 300, "long": 3600}
 )
 OPENAI_MODEL = dataclasses.replace(get_builtin_model("openai", "gpt-5"), prompt_cache={"short": 300, "long": 86_400})
 UNKNOWN_MODEL = dataclasses.replace(ADAPTIVE_MODEL, prompt_cache=None)

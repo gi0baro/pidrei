@@ -687,7 +687,7 @@ class TestRpcMode:
             response = await harness.request({"id": "r1", "type": "get_state"})
             state = response["data"]
             assert state["model"]["provider"] == "anthropic"
-            assert state["model"]["id"] == "claude-sonnet-4-5"
+            assert state["model"]["id"] == "claude-sonnet-4-6"
             assert state["isStreaming"] is False
             assert state["messageCount"] == 0
         finally:
