@@ -46,7 +46,9 @@ def get_marker_states(selector: ScopedModelsSelectorComponent, models: list[dict
 
 
 async def create_selector(harnesses: list, models: list[dict]) -> ScopedModelsSelectorComponent:
-    harness = await create_harness(models=[{"id": model["id"], "name": model["name"]} for model in models])
+    harness = await create_harness(
+        models=[{key: model[key] for key in ("id", "name", "rank", "label") if key in model} for model in models]
+    )
     harnesses.append(harness)
     provider = harness.models[0].provider
 
@@ -148,6 +150,28 @@ async def test_restores_the_all_enabled_state_after_re_enabling_the_last_disable
     assert [model["enabled"] for model in models] == [True, True, True]
     assert get_marker_states(selector, models) == [True, True, True]
     assert "all enabled" in render(selector)
+
+
+@pytest.mark.tonio
+async def test_shows_model_labels_and_orders_search_matches_by_rank(harnesses):
+    selector = await create_selector(
+        harnesses,
+        [
+            {"id": "z-lab/Qwen3.8-27B-DFlash2-GGUF:Q4_K_M", "name": "", "enabled": True, "rank": 3, "label": "draft"},
+            {"id": "unsloth/Qwen3.8-27B-GGUF:Q4_K_M", "name": "", "enabled": True, "rank": 2, "label": "same repo"},
+        ],
+    )
+    provider = harnesses[0].models[0].provider
+
+    # By score alone, the draft's earlier "qwen" wins.
+    for char in "qwen":
+        selector.handle_input(char)
+
+    rows = [line[4:].rstrip() for line in render(selector).split("\n") if f"[{provider}]" in line]
+    assert rows == [
+        f"unsloth/Qwen3.8-27B-GGUF:Q4_K_M · same repo [{provider}]",
+        f"z-lab/Qwen3.8-27B-DFlash2-GGUF:Q4_K_M · draft [{provider}]",
+    ]
 
 
 # Regression test for #12245: the /login fix applied to /scoped-models.

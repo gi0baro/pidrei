@@ -344,8 +344,12 @@ def _select_fuzzy(matches: list[Model], usable: Callable[[str], bool]) -> ModelR
 def _best_fuzzy_match(matches: list[Model]) -> Model | None:
     """Prefer aliases (`claude-sonnet-4-5`) over dated versions (`claude-sonnet-4-5-20250929`), then
     the latest."""
-    aliases = [model for model in matches if _is_alias(model.id)]
-    return max(aliases or matches, key=lambda model: model.id, default=None)
+    # A provider's rank goes first: "qwen3.8" must not pick llama.cpp's draft model over the preset using it.
+    # The default only applies to no matches, which leaves `ranked` empty and the result None.
+    lowest_rank = min((model.rank if model.rank is not None else 0 for model in matches), default=0)
+    ranked = [model for model in matches if (model.rank if model.rank is not None else 0) == lowest_rank]
+    aliases = [model for model in ranked if _is_alias(model.id)]
+    return max(aliases or ranked, key=lambda model: model.id, default=None)
 
 
 def _build_fallback_model(provider_models: list[Model], model_id: str) -> Model:

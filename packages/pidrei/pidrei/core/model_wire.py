@@ -292,4 +292,8 @@ def model_to_dict(model: AnyModel) -> dict[str, Any]:
         raw["inputLimits"] = input_limits_to_dict(model.input_limits)
     if model.headers is not None:
         raw["headers"] = dict(model.headers)
+    if model.rank is not None:
+        raw["rank"] = model.rank
+    if model.label is not None:
+        raw["label"] = model.label
     return raw

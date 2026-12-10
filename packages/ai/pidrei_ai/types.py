@@ -758,6 +758,12 @@ class Model:
     sampling_params_by_thinking_level: SamplingParamsByThinkingLevel | None = None
     thinking_level_map: ThinkingLevelMap | None = None
     headers: dict[str, str] | None = None
+    # Place among similar matches in model lists and fuzzy model lookups. Lower sorts first; unset is 0.
+    # One scale across all providers: lookups compare it between models of different providers.
+    # Providers set it to demote secondary entries, such as llama.cpp's cached copy of a preset's model file.
+    rank: float | None = None
+    # Short note that model lists show next to the model and search, such as "preset" or "hf cache".
+    label: str | None = None
     # Compatibility overrides; when None, auto-detected from base_url (API-specific).
     compat: ModelCompat | None = None
     # Optional: chat is the default model type, so models without `type` are chat
@@ -1098,6 +1104,12 @@ class ImageModel:
     # Provider input limits and cache-safe preprocessing metadata.
     input_limits: ModelInputLimits | None = None
     headers: dict[str, str] | None = None
+    # Place among similar matches in model lists and fuzzy model lookups. Lower sorts first; unset is 0.
+    # One scale across all providers: lookups compare it between models of different providers.
+    # Providers set it to demote secondary entries, such as llama.cpp's cached copy of a preset's model file.
+    rank: float | None = None
+    # Short note that model lists show next to the model and search, such as "preset" or "hf cache".
+    label: str | None = None
     type: Literal["image"] = "image"
 
 
@@ -1116,6 +1128,12 @@ class ClassifierModel:
     # Provider input limits and cache-safe preprocessing metadata.
     input_limits: ModelInputLimits | None = None
     headers: dict[str, str] | None = None
+    # Place among similar matches in model lists and fuzzy model lookups. Lower sorts first; unset is 0.
+    # One scale across all providers: lookups compare it between models of different providers.
+    # Providers set it to demote secondary entries, such as llama.cpp's cached copy of a preset's model file.
+    rank: float | None = None
+    # Short note that model lists show next to the model and search, such as "preset" or "hf cache".
+    label: str | None = None
     # Compatibility overrides for System One APIs. If not set, auto-detected from provider, base URL, and id.
     compat: SystemOneCompat | None = None
     type: Literal["classifier"] = "classifier"

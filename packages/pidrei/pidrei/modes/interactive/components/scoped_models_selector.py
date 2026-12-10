@@ -15,7 +15,7 @@ from pidrei_tui import (
     matches_key,
 )
 
-from ..model_search import get_distinct_model_name, get_model_search_text
+from ..model_search import get_distinct_model_name, get_model_search_penalty, get_model_search_text
 from ..theme import theme
 from .dynamic_border import DynamicBorder
 from .keybinding_hints import key_display_text
@@ -222,11 +222,17 @@ class ScopedModelsSelectorComponent(Container):
                 query,
                 lambda item: (
                     get_model_search_text(
-                        {"id": item["model"].id, "provider": item["model"].provider, "name": item["model"].name}
+                        {
+                            "id": item["model"].id,
+                            "provider": item["model"].provider,
+                            "name": item["model"].name,
+                            "label": item["model"].label,
+                        }
                     )
                     if item["model"] is not None
                     else item["fullId"]
                 ),
+                lambda item: get_model_search_penalty(item["model"]) if item["model"] is not None else 0,
             )
         else:
             self._filtered_items = items
@@ -262,11 +268,16 @@ class ScopedModelsSelectorComponent(Container):
             model_text = theme.fg("accent", styled_id) if is_selected else styled_id
             name = get_distinct_model_name(item["model"].id, item["model"].name) if item["model"] is not None else None
             name_text = theme.fg("muted", f" ({name})") if name else ""
+            label_text = (
+                theme.fg("muted", f" · {item['model'].label}")
+                if item["model"] is not None and item["model"].label
+                else ""
+            )
             provider_badge = theme.fg(
                 "muted", f" [{item['model'].provider}]" if item["model"] is not None else " [unavailable]"
             )
             status = theme.fg("accent", "✓ ") if item["model"] is not None and item["enabled"] else "  "
-            rows.append(Text(f"{prefix}{status}{model_text}{name_text}{provider_badge}", 0, 0))
+            rows.append(Text(f"{prefix}{status}{model_text}{name_text}{label_text}{provider_badge}", 0, 0))
 
         # Add scroll indicator if needed
         if start_index > 0 or end_index < len(self._filtered_items):

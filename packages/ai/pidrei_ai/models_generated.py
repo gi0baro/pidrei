@@ -172,8 +172,16 @@ def _parse_model(raw: dict[str, Any]) -> Model:
         max_tokens=raw["maxTokens"],
         input_limits=parse_input_limits(raw["inputLimits"]) if "inputLimits" in raw else None,
         prompt_cache=dict(raw["promptCache"]) if "promptCache" in raw else None,
+        sampling_params=dict(raw["samplingParams"]) if "samplingParams" in raw else None,
+        sampling_params_by_thinking_level=(
+            {level: dict(params) for level, params in raw["samplingParamsByThinkingLevel"].items()}
+            if "samplingParamsByThinkingLevel" in raw
+            else None
+        ),
         thinking_level_map=dict(raw["thinkingLevelMap"]) if "thinkingLevelMap" in raw else None,
         headers=dict(raw["headers"]) if "headers" in raw else None,
+        rank=raw.get("rank"),
+        label=raw.get("label"),
         compat=_parse_compat(raw["api"], raw["compat"]) if "compat" in raw else None,
         type="chat" if raw.get("type") == "chat" else None,
     )
@@ -191,6 +199,8 @@ def _parse_image_model(raw: dict[str, Any]) -> ImageModel:
         cost=parse_cost(raw["cost"]),
         input_limits=parse_input_limits(raw["inputLimits"]) if "inputLimits" in raw else None,
         headers=dict(raw["headers"]) if "headers" in raw else None,
+        rank=raw.get("rank"),
+        label=raw.get("label"),
     )
 
 
@@ -206,6 +216,8 @@ def _parse_classifier_model(raw: dict[str, Any]) -> ClassifierModel:
         context_window=raw["contextWindow"],
         input_limits=parse_input_limits(raw["inputLimits"]) if "inputLimits" in raw else None,
         headers=dict(raw["headers"]) if "headers" in raw else None,
+        rank=raw.get("rank"),
+        label=raw.get("label"),
         compat=_parse_compat(raw["api"], raw["compat"]) if "compat" in raw else None,
     )
 
