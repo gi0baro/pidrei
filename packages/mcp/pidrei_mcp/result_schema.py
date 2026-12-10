@@ -8,6 +8,8 @@ from typing import Any
 # MCP content blocks as one compact type with the fields of text and image blocks, which scripts
 # read most. Rendered into every MCP tool's declaration.
 _CONTENT_BLOCK_SCHEMA: dict[str, Any] = {
+    # Codemode's `api()` declares a titled type once per answer instead of repeating it in every signature.
+    "title": "McpContent",
     "type": "object",
     "properties": {
         "type": {"enum": ["text", "image", "audio", "resource_link", "resource"]},

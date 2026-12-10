@@ -9,9 +9,10 @@ for servers with `direct` tools, and codemode scripts, `tool_search`, and the
 resource tools wait for the servers they need when they run. Tools are
 registered as `mcp__<server>__<tool>`. By default (`"exposure": "codemode"`)
 the tools are only callable from codemode scripts, which keeps MCP tools out of
-the model's tool declarations and the codemode description: scripts find the
-tools with `search_tools()` and the server instructions with
-`describe_namespace()`. The codemode tool is activated for that unless
+the model's tool declarations: the prompt lists each server as a namespace (in
+the `mcp_servers` section until it is connected, then in the `codemode`
+section) and scripts look up its tools with `api()`. The codemode tool is
+activated for that unless
 `autoEnableCodemode` is false. `"deferred"` declares the tools to the model once
 the `tool_search` tool loads them, and activates `tool_search` instead of
 codemode. `"exposure": "direct"` declares them to the model right away, and
@@ -69,7 +70,7 @@ from typing import Any
 import tonio.colored as tonio
 
 from pidrei_ai.utils.tasks import gather
-from pidrei_mcp import create_mcp_tool_name, mcp_namespace, mcp_server_summary
+from pidrei_mcp import create_mcp_tool_name, is_mcp_input_schema_declarable, mcp_namespace, mcp_server_summary
 from pidrei_utils import clock
 from pidrei_utils.cancel import CancelToken, combine_cancel_tokens
 
@@ -105,7 +106,7 @@ from .runtime import (
     create_default_transport,
     sign_in_mcp_server,
 )
-from .tools import create_mcp_tool_definition, create_mcp_tool_renderers
+from .tools import create_mcp_tool_definition, create_mcp_tool_renderers, to_tool_exposure
 from .ui import McpManagerView, McpMenu, Subscribe, show_mcp_manager
 
 
@@ -162,6 +163,15 @@ def _exposure_of(entry: McpServerEntry) -> McpExposure:
 def _configured_exposures(entry: McpServerEntry) -> set[McpExposure]:
     """Exposures the server's tools can have, known from its config before it connects."""
     return {_exposure_of(entry), *(entry.config.get("toolExposure") or {}).values()}
+
+
+def _is_demoted(entry: McpServerEntry, tool: Any) -> bool:
+    """Whether a tool configured `direct` has parameter names providers reject.
+    Declared, it would make every request fail, so it gets tool exposure
+    `codemode`: callable from scripts, never declared, not even by tool_search."""
+    return get_mcp_tool_exposure(entry.config, tool["name"]) == "direct" and not is_mcp_input_schema_declarable(
+        tool["inputSchema"]
+    )
 
 
 def _has_direct_tools(entry: McpServerEntry) -> bool:
@@ -228,7 +238,7 @@ def render_servers_section(servers: Sequence[Any]) -> str | None:
     def omitted(count: int) -> list[str]:
         if count <= 0:
             return []
-        return [f"- … {count} more server{'' if count == 1 else 's'}; find their tools with search_tools()"]
+        return [f"- … {count} more server{'' if count == 1 else 's'}; find their tools with api()"]
 
     def size(kept: int) -> int:
         """Characters of the intro, the first `kept` server lines without descriptions, and the omission line."""
@@ -262,11 +272,18 @@ def render_servers_section(servers: Sequence[Any]) -> str | None:
 def _reaches_server(reach: ToolReach, server: str) -> bool:
     """Whether a call that reaches `reach` (see `ToolDefinition.reaches_tools`)
     needs the server: it reaches every tool, or one of its words contains the
-    server's namespace."""
+    server's namespace, compared without case and punctuation as codemode
+    resolves tool names (`call_tool("MCP__Docs__search")` calls
+    `mcp__docs__search`)."""
     if reach == "all":
         return True
-    namespace = mcp_namespace(server)
-    return any(namespace in word for word in reach)
+    namespace = _comparable(mcp_namespace(server))
+    return any(namespace in _comparable(word) for word in reach)
+
+
+def _comparable(name: str) -> str:
+    """A name without case and punctuation, as codemode compares tool names."""
+    return re.sub(r"[^a-z0-9]", "", name.lower())
 
 
 def _view_of(server: _McpServer) -> ConnectionView | None:
@@ -309,7 +326,7 @@ def _describe_view(server: _McpServer, view: ConnectionView | None, with_error: 
 
 
 _EXPOSURE_DESCRIPTIONS: dict[str, str] = {
-    "codemode": "called from codemode scripts, which find them with search_tools()",
+    "codemode": "called from codemode scripts, which find them with api()",
     "deferred": "not declared until tool_search loads them, then called directly; no codemode needed",
     "direct": "declared to the model like built-in tools",
 }
@@ -620,7 +637,10 @@ class _McpExtension:
             return None
         entry = found.entry
         view = connection.view
-        description = (entry.config.get("description") or "").strip()
+        # The `codemode` section lists the namespace with this summary once the server is connected.
+        description = _truncate(
+            mcp_server_summary(entry.config.get("description"), view.instructions), _MAX_SERVER_DESCRIPTION_CHARS
+        )
         namespace = ToolNamespace(
             name=mcp_namespace(server),
             # `describe_namespace("docs")` finds `mcp__docs`.
@@ -657,7 +677,11 @@ class _McpExtension:
                 server=server,
                 tool=tool,
                 name=assign_name(tool["name"], f"{server}\0{tool['name']}"),
-                exposure=get_mcp_tool_exposure(entry.config, tool["name"]),
+                exposure=(
+                    "codemode"
+                    if _is_demoted(entry, tool)
+                    else to_tool_exposure(get_mcp_tool_exposure(entry.config, tool["name"]))
+                ),
                 namespace=namespace,
                 timeout_ms=connection.timeout_ms,
                 get_client=self._client_resolver(server, tool["name"]),
@@ -774,12 +798,17 @@ class _McpExtension:
         them). Either reaches every such tool. Activate the one the tools'
         exposure asks for: codemode for `codemode` unless `autoEnableCodemode`
         is false, tool_search for `deferred`."""
-        # From the config, so the tool is active before the servers connect.
+        # From the config, so the tool is active before the servers connect,
+        # and from connected servers' demoted tools (one snapshot per server).
         # Resource tools share their server's exposure.
         exposures: set[McpExposure] = set()
         for server in self._servers:
-            if _is_enabled(server):
-                exposures |= _configured_exposures(server.entry)
+            if not _is_enabled(server):
+                continue
+            exposures |= _configured_exposures(server.entry)
+            view = _view_of(server)
+            if view is not None and any(_is_demoted(server.entry, tool) for tool in view.tools):
+                exposures.add("codemode")
         needs_codemode = "codemode" in exposures
         needs_tool_search = "deferred" in exposures
         if not needs_codemode and not needs_tool_search:
@@ -994,6 +1023,14 @@ class _McpExtension:
             view = _view_of(server)
             if view is not None and view.state in ("needs-auth", "failed"):
                 lines.append(f"{server.entry.name}: {_describe_view(server, view)}")
+            demoted = [
+                tool["name"] for tool in (view.tools if view is not None else ()) if _is_demoted(server.entry, tool)
+            ]
+            if demoted:
+                lines.append(
+                    f"{server.entry.name}: {', '.join(demoted)} only reachable from codemode (parameter names "
+                    "providers reject)"
+                )
         if not lines:
             return
         body = "\n".join(f"  {line}" for line in lines)
@@ -1732,10 +1769,28 @@ class _McpExtension:
     async def _on_before_agent_start(self, event: Any, ctx: Any) -> None:
         """Every prompt lists the servers in the `mcp_servers` section as they
         are when it starts. pidrei appends the section to the conversation when
-        it changed, for example after a server connected."""
-        await self._wait_for_direct_servers(ctx)
+        it changed, for example after a server connected.
+
+        When codemode wrote its `codemode` section, which lists the namespaces
+        of the registered tools scripts can call, this one lists only the
+        servers that section does not: taken before waiting, as that section
+        saw them. Servers connected meanwhile stay here until the next prompt.
+        pi reads the tool list again to tell; here a server can register its
+        tools between the two handlers, so the answer is read from the section
+        itself, one published string: a server is listed when the section has
+        its `- <namespace>` line."""
         sections = event["systemPromptOptions"].sections
-        section = render_servers_section(self._servers)
+        codemode_section = sections.get(CODEMODE_TOOL_NAME)
+        listed = set(codemode_section.split("\n")) if codemode_section is not None else set()
+
+        def is_listed(server: Any) -> bool:
+            namespace = mcp_namespace(server.entry.name)
+            return f"- {namespace}" in listed or any(line.startswith(f"- {namespace}: ") for line in listed)
+
+        await self._wait_for_direct_servers(ctx)
+        # A connected server's demoted tools need codemode.
+        self._ensure_discovery_active(ctx)
+        section = render_servers_section([server for server in self._servers if not is_listed(server)])
         if section:
             sections[MCP_SERVERS_SECTION] = section
         else:

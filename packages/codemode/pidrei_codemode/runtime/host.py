@@ -18,6 +18,11 @@ tools.
   owner being cancelled) kills its worker with SIGKILL, synchronously: a
   running feed cannot be interrupted otherwise. The pool replaces the worker.
 - At the end, calls still running are cancelled with the scope.
+- A tool or grouped-global member that differs from exactly one member only
+  in case and punctuation is that member (`call_tool('Bash')` calls `bash`,
+  `models.Classify` is `models.classify`). With the type check on, such a
+  spelling written as an attribute (`tools.Bash(...)`) is still rejected
+  before the script runs.
 """
 
 import functools
@@ -109,7 +114,6 @@ RESERVED_GLOBALS = frozenset(
 # Host functions a script may also read as values (`f = text`).
 _HOST_FUNCTIONS = ("text", "image", "exit", "store", "load", "call_tool")
 
-_TOOLS_HINT = "ALL_TOOLS lists every tool; search_tools(query) finds tools by topic."
 _FEED_TIME_LIMIT_PREFIX = "feed time limit exceeded"
 _TYPE_CHECK_FAILED = "The script did not run: type checking failed."
 _GATHER_HINT = (
@@ -127,8 +131,19 @@ def _comparable(name: str) -> str:
     return re.sub(r"[^a-z0-9]", "", name.lower())
 
 
-def missing_member_message(label: str, member: str, names: list[str], *, tools: bool) -> str:
-    """The error for a member that does not exist, naming close matches."""
+def _loose_member(member: str, names: Iterable[str]) -> str | None:
+    """The one name `member` names but for case and punctuation (`Bash` for
+    `bash`, `WebSearch` for `web_search`), or None when none or several do:
+    models trained on other harnesses write such names."""
+    wanted = _comparable(member)
+    exact = [name for name in names if _comparable(name) == wanted]
+    return exact[0] if len(exact) == 1 else None
+
+
+def missing_member_message(label: str, member: str, names: list[str], *, tools: bool, api: bool = False) -> str:
+    """The error for a member that does not exist, naming close matches. A
+    missing tool points to `api()` when the host has it (it answers a
+    namespace or a search alike), else to `ALL_TOOLS`."""
     wanted = _comparable(member)
     exact = [name for name in names if _comparable(name) == wanted]
     close = exact or [name for name in names if wanted and (wanted in _comparable(name) or _comparable(name) in wanted)]
@@ -138,7 +153,8 @@ def missing_member_message(label: str, member: str, names: list[str], *, tools: 
     elif len(names) <= 20:
         message += f" Available: {', '.join(names)}."
     if tools:
-        message += f' {_TOOLS_HINT} Check for a tool with has_tool("{member}").'
+        hint = f'await api("{member}") shows the APIs it may mean.' if api else "ALL_TOOLS lists every tool."
+        message += f' {hint} Check for a tool with has_tool("{member}").'
     return message
 
 
@@ -459,10 +475,13 @@ class _Execution:
 
     def _call_tool(self, call_id: int, identifier: str, args: tuple[Any, ...], kwargs: dict[str, Any], label: str):
         rendered = self._tools.get(identifier)
+        if rendered is None and (loose := _loose_member(identifier, self._tool_names)) is not None:
+            rendered = self._tools[loose]
         if rendered is None:
-            return {
-                "exception": AttributeError(missing_member_message("tools", identifier, self._tool_names, tools=True))
-            }
+            message = missing_member_message(
+                "tools", identifier, self._tool_names, tools=True, api="api" in self._globals
+            )
+            return {"exception": AttributeError(message)}
         if args:
             example = _keyword_example(rendered)
             if label == "call_tool":
@@ -521,7 +540,10 @@ class _Execution:
             item = self._globals.get(f"{namespace}.{name}")
             if item is None:
                 members = [key.partition(".")[2] for key in self._globals if key.startswith(f"{namespace}.")]
-                return {"exception": AttributeError(missing_member_message(namespace, name, members, tools=False))}
+                loose = _loose_member(name, members)
+                if loose is None:
+                    return {"exception": AttributeError(missing_member_message(namespace, name, members, tools=False))}
+                item = self._globals[f"{namespace}.{loose}"]
             return self._call_global(snapshot.call_id, item, args, kwargs)
         if name == "exit":
             return _EXIT

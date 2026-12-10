@@ -27,7 +27,7 @@ from .config import (
     validate_mcp_server_config,
 )
 from .fetch import McpFetch, McpResponse, McpResponseHeaders, default_fetch
-from .input_schema import normalize_mcp_input_schema
+from .input_schema import is_mcp_input_schema_declarable, normalize_mcp_input_schema
 from .model_content import McpModelContentOptions, to_mcp_model_content
 from .naming import create_mcp_tool_name, mcp_namespace, mcp_server_summary
 from .output_limit import MCP_OUTPUT_MAX_BYTES, LimitedMcpContent, McpOutputSaver, limit_mcp_content
@@ -199,6 +199,7 @@ __all__ = [
     "is_json_rpc_notification",
     "is_json_rpc_request",
     "is_json_rpc_response",
+    "is_mcp_input_schema_declarable",
     "is_mcp_server_override",
     "limit_mcp_content",
     "mcp_namespace",

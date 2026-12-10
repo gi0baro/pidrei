@@ -50,8 +50,8 @@ from .config import McpExposure
 
 def to_tool_exposure(exposure: McpExposure) -> ToolExposure:
     """Tool exposure of an MCP exposure. `codemode` and `deferred` both leave
-    tools out of the codemode description; they differ only in which tool the
-    MCP extension activates to reach them."""
+    tools undeclared, with only their namespace in the `codemode` section;
+    they differ only in which tool the MCP extension activates to reach them."""
     return "deferred" if exposure == "codemode" else exposure
 
 
@@ -162,7 +162,7 @@ def create_mcp_tool_definition(
     server: str,
     tool: Tool,
     name: str,
-    exposure: McpExposure,
+    exposure: ToolExposure,
     namespace: ToolNamespace,
     timeout_ms: float,
     get_client: Callable[[], Awaitable[McpToolCaller]],
@@ -209,7 +209,7 @@ def create_mcp_tool_definition(
         description=description,
         parameters=normalize_mcp_input_schema(tool["inputSchema"]),
         output_schema=create_mcp_result_schema(tool.get("outputSchema")),
-        exposure=to_tool_exposure(exposure),
+        exposure=exposure,
         namespace=namespace,
         annotations=annotations,
         render_call=renderers.render_call,

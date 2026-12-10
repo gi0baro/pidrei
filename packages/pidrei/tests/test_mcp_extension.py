@@ -31,7 +31,13 @@ import pytest
 import tonio.colored as tonio
 
 from pidrei.core.auth_storage import InMemoryAuthStorageBackend
-from pidrei.extensions.mcp import MAX_SERVERS_SECTION_CHARS, McpServerListing, render_servers_section, runtime
+from pidrei.extensions.mcp import (
+    MAX_SERVERS_SECTION_CHARS,
+    McpServerListing,
+    _reaches_server,
+    render_servers_section,
+    runtime,
+)
 from pidrei.extensions.mcp.config import (
     McpServerConfigPatch,
     McpServerEntry,
@@ -1588,6 +1594,13 @@ def test_leaves_out_the_last_servers_when_their_names_alone_do_not_fit():
     )
     assert len(section) <= MAX_SERVERS_SECTION_CHARS
     lines = section.split("\n")
-    assert re.fullmatch(r"- … \d+ more servers; find their tools with search_tools\(\)", lines[-1])
+    assert re.fullmatch(r"- … \d+ more servers; find their tools with api\(\)", lines[-1])
     omitted = int(re.search(r"(\d+) more", lines[-1]).group(1))
     assert len(lines) - 2 + omitted == 200
+
+
+def test_reaches_a_server_named_in_any_case_and_punctuation():
+    # pidrei-only: pi covers this through the MCP readiness case's `tools.MCP__Slow__Search`, which the type check
+    # rejects here; a script reaches the spelling through `call_tool`, which already reaches every server.
+    assert _reaches_server(["MCP__Docs__search"], "docs")
+    assert not _reaches_server(["mcp__other__search"], "docs")

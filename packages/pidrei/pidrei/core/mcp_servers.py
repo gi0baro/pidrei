@@ -46,10 +46,10 @@ def is_mcp_tool_name(name: str) -> bool:
     return name.startswith("mcp__") or name in _MCP_RESOURCE_TOOLS
 
 
-# - "codemode": tools are callable from codemode scripts but neither declared
-#   to the model nor listed in the codemode description, which lists only the
-#   server's namespace. Scripts find them with `search_tools()`.
-#   "codemode-deferred" is accepted as an alias.
+# - "codemode": tools are callable from codemode scripts but not declared to
+#   the model; the `codemode` section lists only the server's namespace.
+#   Scripts find them with `api()`. "codemode-deferred" is accepted as an
+#   alias.
 # - "deferred": not declared to the model until the `tool_search` tool loads
 #   them; the model then calls them directly. Does not need codemode.
 # - "direct": tools are declared to the model like any other tool (and callable from codemode).

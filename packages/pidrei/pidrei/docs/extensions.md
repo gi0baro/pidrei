@@ -2713,7 +2713,7 @@ Manage the active tools, built-in and dynamically registered alike.
 ```python
 active = pi.get_active_tools()  # ["read", "bash", ...]
 all_tools = pi.get_all_tools()
-# all_tools[0].name == "read", .description, .parameters,
+# all_tools[0].name == "read", .description, .parameters, .output_schema (None when the tool has none),
 # .prompt_guidelines == ["Use read to examine files instead of cat or sed."],
 # .exposure == "direct",
 # .source_info: path "builtin:read", source "builtin", scope "temporary", origin "top-level"
@@ -4040,17 +4040,17 @@ tool's scripts do:
   active.
 - `"model-only"`: declared to the model while active, never callable. Use it
   for tools that orchestrate other tools or ask the user.
-- `"codemode"`: callable whenever registered, and listed by the `codemode`
-  tool. Not declared to the model unless activated explicitly.
-- `"deferred"`: like `"codemode"`, but the `codemode` tool does not list it;
-  `tool_search` can find and activate it.
+- `"codemode"`: callable whenever registered, and listed in the `codemode`
+  prompt section. Not declared to the model unless activated explicitly.
+- `"deferred"`: like `"codemode"`, but the `codemode` section lists only its
+  namespace; `tool_search` can find and activate it.
 - `"hidden"`: registered but unreachable. Re-register a tool with
   `exposure="hidden"` to withdraw it, since tools cannot be unregistered.
 
 `namespace=ToolNamespace(name=..., aliases=..., description=..., instructions=...)`
-groups related tools, as MCP servers do. The `codemode` tool lists a namespace
-under one heading with its `description`. `instructions` holds longer usage
-guidance; it is not listed, and codemode scripts read it with
+groups related tools, as MCP servers do. Codemode lists a namespace in one
+line with its `description`. `instructions` holds longer usage guidance; it is
+not listed, and codemode scripts see it with `api(name)` (when short) and
 `describe_namespace(name)`. `aliases` are other names scripts may look the
 namespace up by, for example the server name `docs` for `mcp__docs`; a name and
 the same name as a script identifier (`my-docs`, `my_docs`) match alike.

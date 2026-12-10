@@ -189,6 +189,15 @@ def codemode_result(harness):
     return results[-1]
 
 
+def codemode_section(harness) -> str | None:
+    """The `codemode` prompt section as the model currently has it."""
+    section = None
+    for message in harness.session.messages:
+        if message.role == "system" and message.sections and "codemode" in message.sections:
+            section = message.sections["codemode"]
+    return section
+
+
 def result_text(message) -> str:
     """The output after the script header, which is checked on the way."""
     header, *items = message.content
@@ -233,26 +242,29 @@ async def test_presents_callable_tools_per_codemode_mode(harnesses):
         request_prompts.append(get_current_system_prompt(context.messages))
         return faux_assistant_message("ok")
 
-    # on: declared tools say how scripts call them and are not listed again in codemode.
-    harness.session.set_active_tools_by_name(["read", "echo", "codemode"])
-    assert "Codemode: `await tools.echo(...)` takes the parameters as keyword arguments and returns" in description(
-        "echo"
+    # on: declared tools that return a value say how scripts call them, those that resolve to their text say
+    # nothing, and neither is listed in the codemode section.
+    harness.session.set_active_tools_by_name(["read", "echo", "stats", "codemode"])
+    assert description("stats") == (
+        "Return structured stats\n\nCodemode: `await tools.stats(...)` takes the parameters as keyword arguments "
+        "and returns a dict with keys files, names."
     )
-    assert "codemode tool declaration:" not in description("echo")
-    assert "### `echo`" not in description("codemode")
+    assert description("echo") == "Echo text back.\n\nSecond paragraph."
     harness.set_responses([record])
     await harness.session.prompt("on")
     assert {"read", "echo", "codemode"} <= set(request_tools[0])
     assert "\n- read: " in request_prompts[0]
+    assert codemode_section(harness) is None
 
-    # only: codemode lists echo, which stays active but is left out of requests.
+    # only: the codemode section lists echo, which stays active but is left out of requests.
     harness.settings_manager.apply_overrides({"codemode": {"mode": "only"}})
     harness.session.set_active_tools_by_name(["read", "echo", "codemode"])
-    assert "Codemode: `await tools.echo" not in description("echo")
-    assert "### `echo`" in description("codemode")
-    assert "### `stats`" not in description("codemode")
+    assert "Codemode: `await tools.read" not in description("read")
     harness.set_responses([record])
     await harness.session.prompt("only")
+    section = codemode_section(harness) or ""
+    assert "### `echo`" in section
+    assert "### `stats`" not in section
     assert "codemode" in request_tools[1]
     assert "echo" not in request_tools[1]
     assert "read" not in request_tools[1]
@@ -260,13 +272,92 @@ async def test_presents_callable_tools_per_codemode_mode(harnesses):
     assert "\n- read: " not in request_prompts[1]
     assert "\n- codemode: " in request_prompts[1]
     assert "\n- read: " not in harness.session.system_prompt
-    # Hidden tools' guidelines move from the rules to their codemode sections (#10343).
-    assert "Use read to examine files" not in request_prompts[1]
-    assert "- Use read to examine files instead of cat or sed." in description("codemode")
+    # Hidden tools' guidelines move from the rules to their declarations in the codemode section (#10343).
+    assert "- Use read to examine files instead of cat or sed." in section
+    assert "Use read to examine files" not in request_prompts[1].replace(section, "")
 
     # Without codemode, tools keep their plain descriptions.
     harness.session.set_active_tools_by_name(["echo"])
     assert description("echo") == "Echo text back.\n\nSecond paragraph."
+
+
+@pytest.mark.tonio
+async def test_keeps_a_direct_tool_activated_during_a_run_declared_in_mode_only_until_the_codemode_section_lists_it(
+    harnesses,
+):
+    async def register_activate(pi) -> None:
+        async def activate(*_rest):
+            pi.update_active_tools(lambda active: [*active, "echo"])
+            return AgentToolResult(content=[TextContent(text="ok")], details=None)
+
+        pi.register_tool(
+            ToolDefinition(
+                name="activate",
+                label="activate",
+                description="Activate echo.",
+                parameters=EMPTY_SCHEMA,
+                exposure="model-only",
+                execute=activate,
+            )
+        )
+
+    harness = await setup(harnesses, [register_tools, register_activate])
+    harness.settings_manager.apply_overrides({"codemode": {"mode": "only"}})
+    harness.session.set_active_tools_by_name(["activate", "codemode"])
+    request_tools: list[list[str]] = []
+
+    def record(response):
+        async def respond(context, *_rest):
+            request_tools.append([tool.name for tool in get_current_tools(context.messages)])
+            return response
+
+        return respond
+
+    harness.set_responses(
+        [
+            record(faux_assistant_message([faux_tool_call("activate", {})], stop_reason="toolUse")),
+            record(faux_assistant_message("done")),
+        ]
+    )
+    await harness.session.prompt("go")
+    assert "echo" in request_tools[1]
+
+
+@pytest.mark.tonio
+async def test_lists_the_namespaces_of_codemode_and_deferred_tools_and_names_only_the_codemode_tools(harnesses):
+    notes = ToolNamespace(name="notes", description="Shared notes")
+
+    async def register(pi) -> None:
+        pi.register_tool(
+            ToolDefinition(
+                name="note_add",
+                label="note_add",
+                description="Add a note.",
+                parameters=ECHO_SCHEMA,
+                exposure="codemode",
+                execute=_echo,
+            )
+        )
+        pi.register_tool(
+            ToolDefinition(
+                name="note_find",
+                label="note_find",
+                description="Find notes.",
+                parameters=ECHO_SCHEMA,
+                exposure="deferred",
+                namespace=notes,
+                execute=_echo,
+            )
+        )
+
+    harness = await setup(harnesses, [register])
+    harness.set_responses([faux_assistant_message("ok")])
+    await harness.session.prompt("go")
+    assert codemode_section(harness) == (
+        "<codemode>\nTools scripts can call: note_add\n"
+        'Namespaces of tools scripts can call; a namespace is not a tool, api("<namespace>") shows its tools:\n'
+        "- notes: Shared notes\n</codemode>"
+    )
 
 
 # #11501
@@ -328,7 +419,7 @@ async def test_summarizes_union_and_named_output_types_instead_of_inlining_them(
         },
     )
     count = output_tool("count", {"type": "number"})
-    # PiDrei: `describe_tool()` takes the script identifier.
+    # PiDrei: the `api()` pointer names the script identifier.
     listed = output_tool("list-entries", entries.output_schema)
 
     async def register(pi) -> None:
@@ -347,13 +438,12 @@ async def test_summarizes_union_and_named_output_types_instead_of_inlining_them(
         " | a dict with keys action ('list'), processes, truncated (optional)."
     )
     assert description("entries") == (
-        f"entries tool\n\nCodemode: `await tools.entries(...)` {call} a value; `await describe_tool('entries')`"
-        " shows its type."
+        f"entries tool\n\nCodemode: `await tools.entries(...)` {call} a value; `await api('entries')` shows its type."
     )
     assert description("count") == f"count tool\n\nCodemode: `await tools.count(...)` {call} `float`."
     assert description("list-entries") == (
         f"list-entries tool\n\nCodemode: `await tools.list_entries(...)` {call} a value;"
-        " `await describe_tool('list_entries')` shows its type."
+        " `await api('list_entries')` shows its type."
     )
 
 
@@ -417,16 +507,19 @@ async def test_summarizes_output_fields_behind_local_schema_references(harnesses
 
 # #10343
 @pytest.mark.tonio
-async def test_shows_the_guidelines_of_tools_that_do_not_fit_the_inline_budget_through_describe_tool(harnesses):
+async def test_lists_hidden_direct_tools_with_their_guidelines_whatever_the_budget_and_shows_them_through_api(
+    harnesses,
+):
     harness = await setup(harnesses, [register_tools])
     harness.settings_manager.apply_overrides({"codemode": {"mode": "only", "inlineBudget": 0}})
     harness.session.set_active_tools_by_name(["read", "codemode"])
-    codemode = next(tool for tool in harness.session.agent.state.tools if tool.name == "codemode")
-    assert "### `read`" not in codemode.description
 
-    result = await run(harness, "text(await describe_tool('read'))")
+    result = await run(harness, "text(await api('read'))")
 
-    assert "- Use read to examine files instead of cat or sed." in result_text(result)
+    section = codemode_section(harness) or ""
+    assert "### `read`" in section
+    assert "- Use read to examine files instead of cat or sed." in section
+    assert "# - Use read to examine files instead of cat or sed." in result_text(result)
 
 
 @pytest.mark.tonio

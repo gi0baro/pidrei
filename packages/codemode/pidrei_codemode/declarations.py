@@ -466,6 +466,86 @@ class RenderedTool:
         return f"{(self.tool.description or '').strip()}\n\ncodemode tool declaration:\n```python\n{code}\n```"
 
 
+def describe_tool_output(name: str, schema: CodemodeJsonSchema | None) -> str | None:
+    """What a script call of tool `name` returns, in a few words, or None for a
+    string (a tool's text output, which hosts tell the model is the default):
+    the keys of a dict (see `_describe_fields`), the keys of each dict in a
+    union, the rendered type when it shows the whole value, or a pointer to
+    `api()` when the type names `TypedDict`s. Inlining those would send the
+    full type of a large schema with every request (pi #11501)."""
+    rendered = schema_to_type(schema) if schema is not None else RenderedType("Any", ())
+    if rendered.annotation == "str":
+        return None
+    fields = None if schema is None else (_describe_fields(schema, schema, 1) or _describe_union_fields(schema, schema))
+    if fields:
+        return fields
+    if not rendered.definitions:
+        return f"`{rendered.annotation}`"
+    # The identifier, the form scripts call the tool by (`api()` takes any spelling).
+    return f"a value; `await api({to_codemode_identifier(name)!r})` shows its type"
+
+
+def _describe_fields(schema: Any, root: Any, depth: int) -> str | None:
+    """The keys of an object schema, `a dict with keys output, exit_code,
+    full_output_path (optional)`, with the keys of dict-typed keys `depth`
+    levels deep: `a dict with keys content, structuredContent (optional, a dict
+    with keys results)`, and the value of `const` keys: `a dict with keys
+    action ('start'), id`. None for other schemas. Local `$ref`s resolve
+    against `root`."""
+    resolved = _follow_ref(schema, root)
+    if not isinstance(resolved, Mapping) or resolved.get("type") != "object":
+        return None
+    properties = resolved.get("properties")
+    if not isinstance(properties, Mapping):
+        return None
+    required = set(resolved["required"]) if isinstance(resolved.get("required"), list) else set()
+    keys = []
+    for name, field_schema in properties.items():
+        notes = [] if name in required else ["optional"]
+        resolved_field = _follow_ref(field_schema, root)
+        if isinstance(resolved_field, Mapping) and "const" in resolved_field:
+            nested = repr(resolved_field["const"])
+        else:
+            nested = _describe_fields(field_schema, root, depth - 1) if depth > 0 else None
+        if nested:
+            notes.append(nested)
+        keys.append(f"{name} ({', '.join(notes)})" if notes else name)
+    return f"a dict with keys {', '.join(keys)}"
+
+
+def _describe_union_fields(schema: Any, root: Any) -> str | None:
+    """The keys of each variant of an `anyOf`/`oneOf` whose variants are all
+    objects, joined by `|`."""
+    resolved = _follow_ref(schema, root)
+    if not isinstance(resolved, Mapping):
+        return None
+    variants = resolved.get("anyOf", resolved.get("oneOf"))
+    if not isinstance(variants, list) or not variants:
+        return None
+    described = [_describe_fields(variant, root, 0) for variant in variants]
+    return None if None in described else " | ".join(described)
+
+
+def _follow_ref(schema: Any, root: Any) -> Any:
+    """The subschema the local `$ref` chain of `schema` names in `root`, so MCP
+    output schemas that put their models in `$defs` still show key names.
+    Remote, missing, and cyclic references stop at the schema holding them."""
+    # pi's `Set` of schema objects; dicts are unhashable, and every schema
+    # walked stays alive in `root` for the loop, so an `id()` names one.
+    seen: set[int] = set()
+    current = schema
+    while isinstance(current, Mapping) and id(current) not in seen:
+        ref = current.get("$ref")
+        if not isinstance(ref, str):
+            break
+        target = resolve_schema_ref(ref, root)
+        if target is None:
+            break
+        seen.add(id(current))
+        current = target
+    return current
+
+
 def _render_tool(tool: CodemodeTool, identifier: str, names: _Names, input_max_chars: int) -> RenderedTool:
     base = _pascal(identifier)
     definitions: list[str] = []

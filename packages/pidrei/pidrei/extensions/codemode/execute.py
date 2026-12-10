@@ -47,7 +47,14 @@ from pidrei_codemode import (
     CodemodeTool,
     RenderedTool,
     parse_codemode_source,
-    to_codemode_identifier,
+)
+from pidrei_codemode.discovery import (
+    DISCOVERY_GLOBALS,
+    DISCOVERY_SIGNATURES,
+    DiscoveryCatalog,
+    DiscoveryGlobal,
+    DiscoveryTool,
+    discover,
 )
 from pidrei_utils import clock
 
@@ -57,12 +64,6 @@ from ...core.model_wire import model_to_dict
 from ...core.tools.truncate import format_size
 from ...core.usage_totals import combine_usage
 from ...utils.output_files import write_output_file
-from ..tool_search.tool import (
-    DEFAULT_TOOL_SEARCH_LIMIT,
-    Bm25Ranker,
-    create_tool_search_document,
-    is_positive_integer,
-)
 from .tool import (
     CODEMODE_DOCS_PATH,
     CODEMODE_STORE_ENTRY_TYPE,
@@ -75,6 +76,7 @@ from .tool import (
     render_codemode_tools,
     stubs_preamble,
     to_codemode_declaration,
+    to_discovery_namespace,
     type_check_enabled,
 )
 
@@ -654,13 +656,11 @@ async def execute_codemode(
 
     callable_tools = get_codemode_callable_tools(ctx.tools) if ctx is not None else []
     by_name = {tool.name: tool for tool in callable_tools}
-    # ALL_TOOLS entries and `describe_tool()` carry the declaration with the tool's guidelines.
+    # ALL_TOOLS entries, `api()` and `describe_tool()` carry the declaration with the tool's guidelines.
     guidelines = options.get_tool_guidelines() if options.get_tool_guidelines is not None else {}
     rendered = render_codemode_tools(
         (to_codemode_declaration(tool, guidelines.get(tool.name, ())) for tool in callable_tools), models=models
     )
-    samples = {item.tool.name: item.sample for item in rendered}
-    reachable = [by_name[item.tool.name] for item in rendered]
 
     pool = options.get_pool()
     if pool is None:
@@ -668,7 +668,7 @@ async def execute_codemode(
             ok=False, output=(), calls=(), error=CodemodeError(kind="sandbox", message=_NO_POOL_MESSAGE)
         )
     else:
-        globals = _create_discovery_globals(reachable, samples, options)
+        globals = _create_discovery_globals(rendered, options)
         if models:
             globals.extend(
                 _create_model_globals(
@@ -729,88 +729,34 @@ async def execute_codemode(
     )
 
 
-def _is_namespace_name(namespace: ToolNamespace, query: str) -> bool:
-    """Whether `query` names the namespace: its name or one of its aliases, as
-    written or as the same script identifier (`dev-radius` and `dev_radius` are
-    both `dev_radius`)."""
-    query_identifier = to_codemode_identifier(query)
-    return any(
-        name == query or to_codemode_identifier(name) == query_identifier
-        for name in (namespace.name, *(namespace.aliases or ()))
+def _create_discovery_globals(rendered: Sequence[RenderedTool], options: CodemodeToolOptions) -> list[CodemodeGlobal]:
+    """`api()`, `search_tools()`, `describe_tool()`, and `describe_namespace()`:
+    lookup and ranked search over the script's nested tools and their
+    namespaces, answered by pidrei-codemode's `discover`. The catalog holds the
+    declarations rendered with the stubs. pi builds it on the first discovery
+    call; here the discovery calls of one script run in parallel, so it is
+    built before the script starts, which is cheap (it collects what the
+    rendering already produced)."""
+    namespaces: dict[str, ToolNamespace] = {}
+    tools = []
+    for item in rendered:
+        namespace = options.get_tool_namespace(item.tool.name) if options.get_tool_namespace is not None else None
+        if namespace is not None:
+            namespaces.setdefault(namespace.name, namespace)
+        tools.append(DiscoveryTool.of(item, namespace.name if namespace is not None else None))
+    catalog = DiscoveryCatalog(
+        tools=tuple(tools), namespaces=tuple(to_discovery_namespace(namespace) for namespace in namespaces.values())
     )
 
+    def answer(name: DiscoveryGlobal) -> Callable[[tuple[Any, ...], dict[str, Any]], Any]:
+        async def execute(args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
+            return discover(catalog, name, args, kwargs)
 
-def _create_discovery_globals(
-    tools: Sequence[AgentTool], samples: Mapping[str, str], options: CodemodeToolOptions
-) -> list[CodemodeGlobal]:
-    """`search_tools()`, `describe_tool()`, and `describe_namespace()`: ranked
-    search and lookup over the script's nested tools and their namespaces.
-    Tools are named by their identifier, the only form scripts call them by."""
-    ranker = Bm25Ranker()
-    signatures = global_signatures(False)
-
-    def namespace_of(name: str) -> ToolNamespace | None:
-        return options.get_tool_namespace(name) if options.get_tool_namespace is not None else None
-
-    def entry(name: str) -> dict[str, str]:
-        return {"name": to_codemode_identifier(name), "description": samples.get(name, "")}
-
-    async def search_tools(args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
-        bound = _bind("search_tools", args, kwargs, ("query", "limit", "namespace"))
-        query = bound.get("query")
-        if not isinstance(query, str):
-            raise TypeError("search_tools() expects a query string")
-        limit = bound.get("limit")
-        limit = DEFAULT_TOOL_SEARCH_LIMIT if limit is None else limit
-        if not is_positive_integer(limit):
-            raise ValueError("search_tools() limit must be a positive integer")
-        namespace = bound.get("namespace")
-        if namespace is not None and not isinstance(namespace, str):
-            raise TypeError("search_tools() namespace must be a string")
-        documents = []
-        for tool in tools:
-            tool_namespace = namespace_of(tool.name)
-            if namespace and (tool_namespace is None or not _is_namespace_name(tool_namespace, namespace)):
-                continue
-            documents.append(create_tool_search_document(tool, tool_namespace))
-        return [entry(match.name) for match in ranker.rank(query, documents, int(limit))]
-
-    async def describe_tool(args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
-        name = _bind("describe_tool", args, kwargs, ("name",)).get("name")
-        if not isinstance(name, str):
-            raise TypeError("describe_tool() expects a tool name")
-        tool = next((tool for tool in tools if to_codemode_identifier(tool.name) == name), None)
-        return samples.get(tool.name) if tool is not None else None
-
-    async def describe_namespace(args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
-        name = _bind("describe_namespace", args, kwargs, ("name",)).get("name")
-        if not isinstance(name, str):
-            raise TypeError("describe_namespace() expects a namespace name")
-        found: ToolNamespace | None = None
-        names: list[str] = []
-        for tool in tools:
-            tool_namespace = namespace_of(tool.name)
-            if tool_namespace is None or not _is_namespace_name(tool_namespace, name):
-                continue
-            if found is None:
-                found = tool_namespace
-            names.append(to_codemode_identifier(tool.name))
-        if found is None:
-            return None
-        info: dict[str, Any] = {"name": found.name}
-        if found.description:
-            info["description"] = found.description
-        if found.instructions:
-            info["instructions"] = found.instructions
-        info["tools"] = names
-        return info
+        return execute
 
     return [
-        CodemodeGlobal(name="search_tools", execute=search_tools, signature=signatures["search_tools"]),
-        CodemodeGlobal(name="describe_tool", execute=describe_tool, signature=signatures["describe_tool"]),
-        CodemodeGlobal(
-            name="describe_namespace", execute=describe_namespace, signature=signatures["describe_namespace"]
-        ),
+        CodemodeGlobal(name=name, execute=answer(name), signature=DISCOVERY_SIGNATURES[name])
+        for name in DISCOVERY_GLOBALS
     ]
 
 

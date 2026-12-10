@@ -38,7 +38,9 @@ def mcp_namespace(server: str) -> str:
 def mcp_server_summary(description: str | None, instructions: str | None) -> str:
     """A server's one-line summary for the system prompt: the first line of
     its configured `description`, else of the instructions it sent in
-    `initialize`; empty when it has neither."""
+    `initialize`; empty when it has neither. Heading lines that end in `:`
+    ("Azure MCP server usage rules:") are skipped when a line follows."""
     # A blank description falls through to the instructions.
     text = (description or "").strip() or (instructions or "").strip()
-    return text.split("\n", 1)[0].strip()
+    lines = [line.strip() for line in text.split("\n")]
+    return next((line for line in lines if line and not line.endswith(":")), lines[0])

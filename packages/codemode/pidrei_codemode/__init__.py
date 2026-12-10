@@ -2,7 +2,9 @@
 capability is calling injected tools.
 
 Importing the package primes Monty's runtime (see `runtime/pool.py`): import it
-at program start.
+at program start. Tool discovery (`api()`, the `codemode` prompt section, the
+catalog search) is the `pidrei_codemode.discovery` module, pi's
+`pi-codemode/discovery` subpath export.
 """
 
 from .declarations import (
@@ -11,6 +13,7 @@ from .declarations import (
     CodemodeParameter,
     RenderedTool,
     RenderedType,
+    describe_tool_output,
     input_parameters,
     render_stubs,
     render_tools,
@@ -75,6 +78,7 @@ __all__ = [
     "ParsedCodemodeSource",
     "RenderedTool",
     "RenderedType",
+    "describe_tool_output",
     "input_parameters",
     "parse_codemode_source",
     "render_stubs",

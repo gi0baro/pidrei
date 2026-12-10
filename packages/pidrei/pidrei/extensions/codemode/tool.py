@@ -31,10 +31,9 @@ by whoever creates the tool: the codemode extension opens one at
 takes the caller's.
 """
 
-import math
 import os
 import re
-from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence, Set as AbstractSet
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -45,9 +44,19 @@ from pidrei_codemode import (
     CodemodePool,
     CodemodeTool,
     RenderedTool,
+    describe_tool_output,
     render_tools,
     reserved_type_names,
-    resolve_schema_ref,
+    to_codemode_identifier,
+)
+from pidrei_codemode.discovery import (
+    DISCOVERY_SIGNATURES,
+    DISCOVERY_STUBS,
+    DiscoveryCatalog,
+    DiscoveryNamespace,
+    DiscoveryTool,
+    codemode_description,
+    codemode_section,
 )
 
 from ...config import get_docs_path
@@ -102,9 +111,10 @@ class CodemodeToolOptions:
     # The pool scripts run in; None (or a closed pool) fails scripts as a
     # sandbox error.
     get_pool: Callable[[], CodemodePool | None]
-    # Namespace of a tool, for `search_tools()` ranking and its `namespace` filter.
+    # Namespace of a tool, for `api()` and `search_tools()`.
     get_tool_namespace: Callable[[str], ToolNamespace | None] | None = None
-    # Prompt guidelines of every tool, by tool name, shown with declarations by `describe_tool()` and `ALL_TOOLS`.
+    # Prompt guidelines of every tool, by tool name, shown with declarations by `api()`, `describe_tool()` and
+    # `ALL_TOOLS`.
     get_tool_guidelines: Callable[[], Mapping[str, Sequence[str]]] | None = None
     # Expose the `models` namespace to scripts, backed by the session's model
     # registry (`ctx.model_registry`). Without it, `models` is not declared.
@@ -115,8 +125,10 @@ class CodemodeToolOptions:
     append_entry: Callable[[str, dict[str, Any]], Awaitable[None]] | None = None
     # How the tool presents the loadout while active (the `codemode.mode` setting). Default: "on".
     get_mode: Callable[[], CodemodeMode] | None = None
-    # Token budget for tool declarations in the description. Default: `DEFAULT_CODEMODE_INLINE_BUDGET`.
-    get_inline_budget: Callable[[], float | None] | None = None
+    # The direct tools active when the last `codemode` section was written. Mode "only" hides only these, since
+    # the section lists no other (a direct MCP server connecting meanwhile, a tool activated during a run). Unset
+    # or None: every active direct tool.
+    get_listed_tools: Callable[[], AbstractSet[str] | None] | None = None
     # Whether scripts are type-checked before they run (the `codemode.typeCheck` setting). Default: True.
     get_type_check: Callable[[], bool] | None = None
 
@@ -142,73 +154,19 @@ CODEMODE_PROMPT_GUIDELINES = (
 CODEMODE_DOCS_PATH = os.path.join(get_docs_path(), "codemode.md")
 
 
-def _description_intro(type_check: bool) -> str:
-    lines = [
-        (
-            "Run Python that calls other tools. The input is raw Python (not JSON, no code fence), run in a "
-            "sandboxed interpreter: top-level `await` works, and if the last line is an expression, its value is "
-            "added to the output. No third-party packages, file system, network, environment, subprocesses, or "
-            "sleep. The interpreter supports a subset of Python: no `yield`, `del`, class inheritance (so no custom "
-            "exception classes), or `asyncio.create_task`."
-        ),
-        (
-            "- `await tools.<name>(arg=value, ...)` takes keyword arguments only, returns a `str`, or a `dict` if "
-            "the tool's declaration says so, and raises on failure. A tool whose declaration returns a `dict` "
-            "returns it on failure too when the tool produced one; check its fields. Calls still running when the "
-            "script ends are cancelled."
-        ),
-    ]
-    if type_check:
-        lines.append(
-            "- The script is type-checked against the declarations before it runs; a script that fails the check "
-            "does not run."
-        )
-    lines.append('- Optional first line: `# @options: {"max_output_tokens": 10000, "timeout_ms": 60000}`')
-    return "\n".join(lines)
-
-
-def _describe_globals(models: bool) -> str:
-    """One line per global. The details live in `CODEMODE_DOCS_PATH`."""
-    lines = [
-        "Globals:",
-        (
-            "- `text(value)`, `image(data_url_or_image_block)`, `print(...)`, and a final expression line add "
-            "output; `exit()` ends the script. With several text items, each starts with a `==> text N/M <==` "
-            "line, and `print` lines follow the other output in one `<console_output>` block. `image()` also "
-            "saves the image to a temp file and the result names its path."
-        ),
-        (
-            "- `store(key, value)` and `load(key)` keep JSON values across codemode calls; `store(key, None)` "
-            "deletes a key."
-        ),
-        (
-            "- `await all_settled(*calls)` waits for every call and returns `{'status': 'fulfilled', 'value': ...}` "
-            "or `{'status': 'rejected', 'reason': ...}` for each; `asyncio.gather()` raises on the first failure."
-        ),
-        (
-            "- `ALL_TOOLS`, `has_tool(name)`, `await search_tools(query, limit=8, namespace=None)`, "
-            "`await describe_tool(name)`, `await describe_namespace(name)`: find unlisted tools, such as MCP tools. "
-            "`await call_tool(name, **args)` calls a tool by name."
-        ),
-    ]
+def describe_scripts(*, models: bool, type_check: bool) -> str:
+    """The description: the fixed part (`codemode_description`), with its
+    type-check line only when scripts are type-checked; the details live in
+    `CODEMODE_DOCS_PATH`. The tools scripts can call are in the `codemode`
+    prompt section."""
+    description = codemode_description(type_check=type_check)
+    reference = f"When a script does not work as described: {CODEMODE_DOCS_PATH}."
     if models:
-        lines.append(f"- `models`: classifiers and image generation. Read {CODEMODE_DOCS_PATH} first.")
-    return "\n".join(lines)
+        return f"{description}\n`models`: classifiers and image generation, described in the same file. {reference}"
+    return f"{description}\n{reference}"
 
 
 # --- stubs for the extension's globals -----------------------------------------
-
-DISCOVERY_STUBS = """class NamespaceInfo(TypedDict):
-    name: str
-    description: NotRequired[str]
-    instructions: NotRequired[str]
-    tools: list[str]"""
-
-DISCOVERY_SIGNATURES: Mapping[str, str] = {
-    "search_tools": "(query: str, limit: int = 8, namespace: str | None = None) -> list[ToolInfo]",
-    "describe_tool": "(name: str) -> str | None",
-    "describe_namespace": "(name: str) -> NamespaceInfo | None",
-}
 
 MODELS_STUBS = """type ModelType = Literal['chat', 'image', 'classifier']
 
@@ -318,21 +276,17 @@ def global_signatures(models: bool) -> dict[str, str]:
 
 # --- declarations ----------------------------------------------------------------
 
-# Default for the inline budget, in estimated tokens.
-DEFAULT_CODEMODE_INLINE_BUDGET = SETTINGS_DEFAULTS["codemode"]["inlineBudget"]
-# Characters per token when estimating the cost of a tool section.
-_CHARS_PER_TOKEN = 4
-
 
 async def _declared_only(_args: dict[str, Any]) -> Any:
     raise RuntimeError("A codemode declaration is not callable")
 
 
-def to_codemode_declaration(tool: AgentTool, guidelines: Sequence[str] = ()) -> CodemodeTool:
-    """What a script sees of a tool: its description followed by its prompt
-    guidelines, which the system prompt only has for declared tools. Tools
-    without an output schema resolve to their text output. Its `execute` is
-    not callable: the executor builds the callable tools."""
+def to_codemode_declaration(tool: Any, guidelines: Sequence[str] = ()) -> CodemodeTool:
+    """What a script sees of a tool (an `AgentTool`, or a `ToolInfo` from
+    `get_all_tools()`): its description followed by its prompt guidelines,
+    which the system prompt only has for declared tools. Tools without an
+    output schema resolve to their text output. Its `execute` is not callable:
+    the executor builds the callable tools."""
     bullets = [f"- {guideline.strip()}" for guideline in guidelines if guideline.strip()]
     return CodemodeTool(
         name=tool.name,
@@ -343,6 +297,16 @@ def to_codemode_declaration(tool: AgentTool, guidelines: Sequence[str] = ()) -> 
     )
 
 
+def to_discovery_namespace(namespace: ToolNamespace) -> DiscoveryNamespace:
+    """A tool namespace as pidrei-codemode's discovery catalog takes it."""
+    return DiscoveryNamespace(
+        name=namespace.name,
+        description=namespace.description,
+        instructions=namespace.instructions,
+        aliases=tuple(namespace.aliases or ()),
+    )
+
+
 def get_codemode_callable_tools(tools: Iterable[AgentTool]) -> list[AgentTool]:
     """Tools a script may call: every given tool except the codemode tool itself."""
     return [tool for tool in tools if tool.name != CODEMODE_TOOL_NAME]
@@ -350,285 +314,113 @@ def get_codemode_callable_tools(tools: Iterable[AgentTool]) -> list[AgentTool]:
 
 def render_codemode_tools(tools: Iterable[CodemodeTool], *, models: bool) -> list[RenderedTool]:
     """Declarations of the callable tools, named as the sandbox's stubs name them
-    (same tools, same order, same reserved names), so the description, the
+    (same tools, same order, same reserved names), so the `codemode` section, the
     `ALL_TOOLS` entries and the type checker's diagnostics agree."""
     reserved = reserved_type_names(global_signatures(models), stubs_preamble(models))
     return render_tools(tools, reserved_names=reserved)
 
 
-def _render_tool_section(rendered: RenderedTool) -> str:
-    """`### \\`id\\` (\\`raw name\\`)` followed by the tool's description and declaration."""
-    name = rendered.tool.name
-    heading = (
-        f"### `{rendered.identifier}`" if rendered.identifier == name else f"### `{rendered.identifier}` (`{name}`)"
-    )
-    return f"{heading}\n{rendered.sample.strip()}"
+def create_codemode_section(
+    tools: Sequence[Any], active: AbstractSet[str], mode: CodemodeMode, budget: float, *, models: bool
+) -> str | None:
+    """The `codemode` prompt section: the namespaces of the tools scripts can
+    call, one line each, and the names of the other tools, with declarations
+    within `budget` (estimated tokens). `tools` are the session's `ToolInfo`s
+    (`get_all_tools()`). It lists the tools without `direct` exposure; with
+    mode "only" also the active `direct` tools, with their declarations
+    whatever the budget, since requests leave those out. Deferred tools are
+    not named, but their namespaces are listed. Listed tools carry their
+    prompt guidelines, which the system prompt only has for declared tools.
+    Listing by exposure, not by the active set, keeps the section unchanged
+    when `tool_search` loads a tool."""
 
+    def hidden(tool: Any) -> bool:
+        return mode == "only" and tool.exposure == "direct" and tool.name in active
 
-@dataclass(slots=True)
-class _CatalogEntry:
-    name: str
-    section: str
-    cost: int
-
-
-@dataclass(slots=True)
-class _CatalogGroup:
-    namespace: ToolNamespace | None
-    entries: list[_CatalogEntry]
-
-
-def _select_catalog(groups: Sequence[_CatalogGroup], budget: float | None) -> set[str]:
-    """Pick the tool sections that fit the budget, like OpenCode's catalog: in
-    each round every group (tools without a namespace first, then namespaces by
-    name) places its cheapest remaining tool; a group whose next tool does not
-    fit drops out while the others continue. Every namespace is represented
-    before any namespace is complete."""
-    if budget is None:
-        return {entry.name for group in groups for entry in group.entries}
-    queues = [sorted(group.entries, key=lambda entry: entry.cost) for group in groups]
-    shown: set[str] = set()
-    remaining = budget
-    active = [queue for queue in queues if queue]
-    while active:
-        still_active = []
-        for queue in active:
-            entry = queue[0]
-            if entry.cost > remaining:
-                continue
-            remaining -= entry.cost
-            shown.add(entry.name)
-            queue.pop(0)
-            if queue:
-                still_active.append(queue)
-        active = still_active
-    return shown
-
-
-def create_codemode_description(
-    tools: Sequence[AgentTool],
-    *,
-    models: bool = False,
-    type_check: bool = True,
-    namespaces: Mapping[str, ToolNamespace] | None = None,
-    unlisted: Iterable[str] = (),
-    guidelines: Mapping[str, Sequence[str]] | None = None,
-    inline_budget: float | None = None,
-) -> str:
-    """Model-facing description: the helper list, guidance for finding tools
-    that are not listed, the `models` API, and one section per listed tool,
-    grouped by namespace.
-
-    Every callable tool in `tools` is rendered, so its declaration names match
-    the stubs; `unlisted` ones (`deferred` exposure, and `direct` ones in mode
-    "on") are not listed and do not affect the description at all, so it stays
-    the same while tools are registered late (for example by MCP servers that
-    connect). `guidelines` are
-    each tool's prompt guidelines, listed after its description. Tool sections
-    are limited to `inline_budget`."""
-    unlisted = set(unlisted)
-    rendered = [
-        item
-        for item in render_codemode_tools(
-            (
-                to_codemode_declaration(tool, guidelines.get(tool.name, ()) if guidelines is not None else ())
-                for tool in get_codemode_callable_tools(tools)
-            ),
-            models=models,
-        )
-        if item.tool.name not in unlisted
+    listed = [tool for tool in tools if tool.exposure in ("codemode", "deferred") or hidden(tool)]
+    namespaces = {tool.namespace.name: tool.namespace for tool in listed if tool.namespace is not None}
+    # Every tool callable now is rendered in one pass, in the order the stubs are rendered in when a script runs
+    # (`AgentSession._get_callable_tools()`: registration order, the codemode and deferred tools and the active
+    # direct ones), so the type names in the section are the stubs' names. When the callable tools change during
+    # a run and two tools generate the same type name, a type-check message can name that type with another
+    # number suffix than the section shows, until the next prompt writes the section again.
+    callable_tools = [
+        tool
+        for tool in tools
+        if tool.name != CODEMODE_TOOL_NAME
+        and (tool.exposure in ("codemode", "deferred") or (tool.exposure == "direct" and tool.name in active))
     ]
-    groups: dict[str, _CatalogGroup] = {"": _CatalogGroup(namespace=None, entries=[])}
-    for item in rendered:
-        namespace = namespaces.get(item.tool.name) if namespaces is not None else None
-        key = f"ns:{namespace.name}" if namespace is not None else ""
-        group = groups.setdefault(key, _CatalogGroup(namespace=namespace, entries=[]))
-        section = _render_tool_section(item)
-        group.entries.append(
-            _CatalogEntry(name=item.tool.name, section=section, cost=math.ceil(len(section) / _CHARS_PER_TOKEN))
+    rendered = {
+        item.tool.name: item
+        for item in render_codemode_tools(
+            (to_codemode_declaration(tool, tool.prompt_guidelines or ()) for tool in callable_tools), models=models
         )
-    ordered = sorted(
-        groups.values(),
-        key=lambda group: (group.namespace is not None, group.namespace.name if group.namespace else ""),
+    }
+    catalog = DiscoveryCatalog(
+        tools=tuple(
+            DiscoveryTool.of(rendered[tool.name], tool.namespace.name if tool.namespace is not None else None)
+            for tool in listed
+            # Tools whose names give another tool's identifier are not reachable from scripts.
+            if tool.exposure != "deferred" and tool.name in rendered
+        ),
+        namespaces=tuple(to_discovery_namespace(namespace) for namespace in namespaces.values()),
     )
-    shown = _select_catalog(ordered, inline_budget)
-
-    sections = [_description_intro(type_check), _describe_globals(models)]
-    if not rendered:
-        return "\n\n".join(sections)
-
-    tool_sections = ["Nested tools:"]
-    for group in ordered:
-        visible = [entry for entry in group.entries if entry.name in shown]
-        if group.namespace is not None:
-            # Only tools that did not fit the budget are counted as not listed here.
-            if len(visible) == len(group.entries):
-                listing = ""
-            elif not visible:
-                listing = " (tools not listed)"
-            else:
-                listing = " (some tools not listed)"
-            description = (group.namespace.description or "").strip()
-            tool_sections.append(f"## {group.namespace.name}{listing}" + (f"\n{description}" if description else ""))
-        tool_sections.extend(entry.section for entry in visible)
-    sections.append("\n\n".join(tool_sections))
-    return "\n\n".join(sections)
+    return codemode_section(catalog, budget, {tool.name for tool in listed if hidden(tool)})
 
 
-def _describe_fields(schema: Any, root: Any, depth: int) -> str | None:
-    """The keys of an object schema, `a dict with keys output, exit_code,
-    full_output_path (optional)`, with the keys of dict-typed keys `depth`
-    levels deep: `a dict with keys content, structuredContent (optional, a dict
-    with keys results)`, and the value of `const` keys: `a dict with keys
-    action ('start'), id`. None for other schemas. Local `$ref`s resolve
-    against `root`."""
-    resolved = _follow_ref(schema, root)
-    if not isinstance(resolved, Mapping) or resolved.get("type") != "object":
-        return None
-    properties = resolved.get("properties")
-    if not isinstance(properties, Mapping):
-        return None
-    required = set(resolved["required"]) if isinstance(resolved.get("required"), list) else set()
-    keys = []
-    for name, field_schema in properties.items():
-        notes = [] if name in required else ["optional"]
-        resolved_field = _follow_ref(field_schema, root)
-        if isinstance(resolved_field, Mapping) and "const" in resolved_field:
-            nested = repr(resolved_field["const"])
-        else:
-            nested = _describe_fields(field_schema, root, depth - 1) if depth > 0 else None
-        if nested:
-            notes.append(nested)
-        keys.append(f"{name} ({', '.join(notes)})" if notes else name)
-    return f"a dict with keys {', '.join(keys)}"
-
-
-def _describe_union_fields(schema: Any, root: Any) -> str | None:
-    """The keys of each variant of an `anyOf`/`oneOf` whose variants are all
-    objects, joined by `|`."""
-    resolved = _follow_ref(schema, root)
-    if not isinstance(resolved, Mapping):
-        return None
-    variants = resolved.get("anyOf", resolved.get("oneOf"))
-    if not isinstance(variants, list) or not variants:
-        return None
-    described = [_describe_fields(variant, root, 0) for variant in variants]
-    return None if None in described else " | ".join(described)
-
-
-def _follow_ref(schema: Any, root: Any) -> Any:
-    """The subschema the local `$ref` chain of `schema` names in `root`, so MCP
-    output schemas that put their models in `$defs` still show key names.
-    Remote, missing, and cyclic references stop at the schema holding them."""
-    # pi's `Set` of schema objects; dicts are unhashable, and every schema
-    # walked stays alive in `root` for the loop, so an `id()` names one.
-    seen: set[int] = set()
-    current = schema
-    while isinstance(current, Mapping) and id(current) not in seen:
-        ref = current.get("$ref")
-        if not isinstance(ref, str):
-            break
-        target = resolve_schema_ref(ref, root)
-        if target is None:
-            break
-        seen.add(id(current))
-        current = target
-    return current
-
-
-def _describe_output(rendered: RenderedTool) -> str:
-    """What a script call returns, in a few words: `a string`, the keys of a
-    dict (see `_describe_fields`), the keys of each dict in a union, the
-    rendered type when it shows the whole value, or a pointer to
-    `describe_tool()` when the type names `TypedDict`s. Inlining those would
-    send the full type of a large schema with every request (pi #11501)."""
-    if rendered.output_type == "str":
-        return "a string"
-    schema = rendered.tool.output_schema
-    fields = None if schema is None else (_describe_fields(schema, schema, 1) or _describe_union_fields(schema, schema))
-    if fields:
-        return fields
-    if not rendered.output_names_definitions:
-        return f"`{rendered.output_type}`"
-    # The identifier, which is what `describe_tool()` takes (pi's also accepts the tool name).
-    return f"a value; `await describe_tool({rendered.identifier!r})` shows its type"
-
-
-def _describe_script_call(tool: AgentTool, rendered: RenderedTool) -> str:
+def _describe_script_call(tool: AgentTool) -> str | None:
     """A declared tool's description followed by how scripts call it and what
-    the call returns. The arguments are the tool's declared parameters, so they
-    are not repeated."""
+    the call returns, or None for a tool that resolves to its text, which the
+    codemode description says is the default. The arguments are the tool's
+    declared parameters, so they are not repeated."""
+    output = describe_tool_output(tool.name, to_codemode_declaration(tool).output_schema)
+    if output is None:
+        return None
     return (
-        f"{tool.description.strip()}\n\nCodemode: `await tools.{rendered.identifier}(...)` takes the parameters as "
-        f"keyword arguments and returns {_describe_output(rendered)}."
+        f"{tool.description.strip()}\n\nCodemode: `await tools.{to_codemode_identifier(tool.name)}(...)` takes the "
+        f"parameters as keyword arguments and returns {output}."
     )
 
 
 def _prepare_codemode_loadout(loadout: ToolLoadout, options: CodemodeToolOptions) -> ToolLoadoutChanges:
     """How the codemode tool presents tools that are both declared and callable
     from scripts:
-    - "on": their descriptions say how scripts call them, and the codemode
-      description lists only the callable tools without "direct" exposure.
-    - "only": the codemode description lists every callable tool, and requests
-      leave out the declarations of active "direct" tools.
+    - "on": the descriptions of those that do not resolve to their text say
+      how scripts call them and what the call returns; the `codemode` section
+      lists only tools without "direct" exposure.
+    - "only": requests leave out the declarations of active "direct" tools;
+      the `codemode` section lists them.
 
-    Listed tools carry their prompt guidelines, which the system prompt only
-    has for declared tools.
-
-    Listing by exposure, not by the active set, keeps the codemode description
-    unchanged when `tool_search` loads a tool, so loads do not redeclare
-    codemode."""
+    The codemode description itself is written here too: its type-check line
+    follows the `codemode.typeCheck` setting, which cannot be read yet when the
+    tool is registered."""
     mode = options.get_mode() if options.get_mode is not None else SETTINGS_DEFAULTS["codemode"]["mode"]
-
-    def is_direct(tool: AgentTool) -> bool:
-        return loadout.get_exposure(tool.name) == "direct"
-
-    callable_tools = get_codemode_callable_tools(loadout.callable)
-    descriptions: dict[str, str] = {}
-    if mode == "on":
-        rendered = {
-            item.tool.name: item
-            for item in render_codemode_tools(
-                (to_codemode_declaration(tool) for tool in callable_tools), models=options.models
-            )
-        }
-        for tool in loadout.declared:
-            if tool.name in rendered:
-                descriptions[tool.name] = _describe_script_call(tool, rendered[tool.name])
-    listed = callable_tools if mode == "only" else [tool for tool in callable_tools if not is_direct(tool)]
-    listed_names = {tool.name for tool in listed}
-    namespaces = {
-        tool.name: namespace for tool in listed if (namespace := loadout.get_namespace(tool.name)) is not None
-    }
-    guidelines = {tool.name: loadout.get_prompt_guidelines(tool.name) for tool in listed}
-    budget = options.get_inline_budget() if options.get_inline_budget is not None else None
-    descriptions[CODEMODE_TOOL_NAME] = create_codemode_description(
-        callable_tools,
-        models=options.models,
-        type_check=type_check_enabled(options),
-        namespaces=namespaces,
-        guidelines=guidelines,
-        unlisted={
-            tool.name
-            for tool in callable_tools
-            if tool.name not in listed_names or loadout.get_exposure(tool.name) == "deferred"
-        },
-        inline_budget=budget if budget is not None else DEFAULT_CODEMODE_INLINE_BUDGET,
-    )
-    declared_names = {tool.name for tool in loadout.declared}
-    return ToolLoadoutChanges(
-        descriptions=descriptions,
-        hidden_declarations=(
-            tuple(tool.name for tool in callable_tools if is_direct(tool) and tool.name in declared_names)
-            if mode == "only"
-            else ()
-        ),
-    )
+    callable_names = {tool.name for tool in get_codemode_callable_tools(loadout.callable)}
+    declared = [tool for tool in loadout.declared if tool.name in callable_names]
+    descriptions = {CODEMODE_TOOL_NAME: describe_scripts(models=options.models, type_check=type_check_enabled(options))}
+    if mode == "only":
+        listed = options.get_listed_tools() if options.get_listed_tools is not None else None
+        return ToolLoadoutChanges(
+            descriptions=descriptions,
+            hidden_declarations=tuple(
+                tool.name
+                for tool in declared
+                if loadout.get_exposure(tool.name) == "direct" and (listed is None or tool.name in listed)
+            ),
+        )
+    for tool in declared:
+        description = _describe_script_call(tool)
+        if description is not None:
+            descriptions[tool.name] = description
+    return ToolLoadoutChanges(descriptions=descriptions)
 
 
 # Script globals that list, look up, or call tools and namespaces by name, so the script may
 # then reach any tool (`has_tool` reads `ALL_TOOLS`; `call_tool` calls a tool by any name).
-_DISCOVERY_GLOBALS = re.compile(r"\b(search_tools|describe_namespace|describe_tool|ALL_TOOLS|call_tool|has_tool)\b")
+# `api` counts only as a call.
+_DISCOVERY_GLOBALS = re.compile(
+    r"\b(api\s*\(|(search_tools|describe_namespace|describe_tool|ALL_TOOLS|call_tool|has_tool)\b)"
+)
 # A word of the script, as JavaScript's ASCII `\w+`.
 _SCRIPT_WORD = re.compile(r"\w+", re.ASCII)
 
@@ -654,9 +446,9 @@ def create_codemode_tool_definition(options: CodemodeToolOptions) -> ToolDefinit
     return ToolDefinition(
         name=CODEMODE_TOOL_NAME,
         label=CODEMODE_TOOL_NAME,
-        # Replaced with the declarations of the callable tools when the tool is
-        # activated. Settings cannot be read yet while extensions load.
-        description=create_codemode_description([], models=options.models),
+        # Written again when the tool is activated (`prepare_loadout`), with the type-check line as the
+        # `codemode.typeCheck` setting says. Settings cannot be read yet while extensions load.
+        description=describe_scripts(models=options.models, type_check=True),
         prompt_snippet=CODEMODE_PROMPT_SNIPPET,
         prompt_guidelines=list(CODEMODE_PROMPT_GUIDELINES),
         parameters=CODEMODE_SCHEMA,
@@ -672,13 +464,11 @@ def create_codemode_tool_definition(options: CodemodeToolOptions) -> ToolDefinit
     )
 
 
-def create_codemode_tool(
-    pool: CodemodePool, tools: Sequence[AgentTool] = (), *, models: bool = False, type_check: bool = True
-) -> WrappedDefinitionTool:
+def create_codemode_tool(pool: CodemodePool, *, models: bool = False, type_check: bool = True) -> WrappedDefinitionTool:
     """The codemode tool as an AgentTool, running scripts in `pool`, which the
-    caller owns and closes. The description lists the given tools; the script
-    can call whatever tools the agent loop provides at execution time."""
+    caller owns and closes. The script can call whatever tools the agent loop
+    provides at execution time."""
     options = CodemodeToolOptions(get_pool=lambda: pool, models=models, get_type_check=lambda: type_check)
     tool = wrap_tool_definition(create_codemode_tool_definition(options))
-    tool.description = create_codemode_description(tools, models=models, type_check=type_check)
+    tool.description = describe_scripts(models=models, type_check=type_check)
     return tool
