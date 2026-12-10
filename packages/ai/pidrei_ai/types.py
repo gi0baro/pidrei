@@ -844,7 +844,8 @@ class ProviderRequestOptions:
     # prepared request and returns the response; the adapter's error handling,
     # retries and parsing run on what it returns. `http.default_fetch` is the
     # ambient transport to delegate to. Ignored by WebSocket transports; Vertex
-    # ADC token requests do not go through it.
+    # ADC token requests do not go through it. The Bedrock adapter rejects any
+    # fetch but `http.default_fetch`.
     fetch: FetchFunction | None = None
     timeout_ms: float | None = None
     max_retries: int | None = None

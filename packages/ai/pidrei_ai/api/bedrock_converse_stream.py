@@ -116,6 +116,7 @@ from pidrei_ai.utils.transcript import (
     get_initial_system_message,
     without_initial_system_message,
 )
+from pidrei_http import http
 from pidrei_utils import clock
 
 
@@ -270,6 +271,10 @@ def stream(
         response_request_id: str | None = None
 
         try:
+            # The AWS SDK sends through its own request handler and has no fetch hook.
+            # pi: `options.fetch !== globalThis.fetch`.
+            if opts.fetch is not None and opts.fetch is not http.default_fetch:
+                raise RuntimeError("Custom fetch is not supported by the Amazon Bedrock adapter")
             compat = model.compat if isinstance(model.compat, BedrockCompat) else None
             supports_strict_mode = bool(compat.supports_strict_mode) if compat is not None else False
             client = BedrockRuntimeClient(config)

@@ -9,6 +9,7 @@ from urllib.parse import parse_qsl, urlsplit
 import pytest
 import tonio.colored as tonio
 from mcp_helpers import loopback_servers, read_body, read_json
+from tonio.colored import net
 
 from pidrei_http import http
 from pidrei_mcp import McpClient, StreamableHttpTransport, default_fetch
@@ -676,6 +677,29 @@ async def test_callback_server_renders_plain_text_by_default(monkeypatch):
             assert (await pending).code == "abc"
         finally:
             callback.close()
+
+
+@pytest.mark.tonio
+async def test_callback_server_answers_400_to_a_request_target_that_is_no_url():
+    callback = await OAuthCallbackServer()
+    url = urlsplit(callback.redirect_url)
+    socket = await net.open_tcp_stream(url.hostname, url.port)
+    try:
+
+        async def read_answer() -> str:
+            answer = b""
+            while chunk := await socket.receive_some():
+                answer += chunk
+            return answer.decode("utf-8")
+
+        # pi sends `http://[`, which is refused with a 400 below PiDrei's code; this target reaches its parse.
+        await socket.send_all(b"GET //[/callback HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+        answer, completed = await tonio.time.timeout(read_answer(), 5)
+        assert completed
+        assert answer.split("\r\n")[0] == "HTTP/1.1 400 Bad Request"
+    finally:
+        socket.close()
+        callback.close()
 
 
 # #10302

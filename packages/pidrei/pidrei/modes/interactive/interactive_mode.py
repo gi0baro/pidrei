@@ -1556,6 +1556,10 @@ class InteractiveMode:
 
         self._show_runtime_diagnostics(startup_diagnostics or [])
 
+        keybindings_error = self._keybindings.get_load_error()
+        if keybindings_error:
+            self.show_warning(keybindings_error)
+
         if migrated_providers:
             self.show_warning(f"Migrated credentials to auth.json: {', '.join(migrated_providers)}")
 
@@ -7046,6 +7050,9 @@ class InteractiveMode:
                 models_json_error = self.session.model_runtime.get_error()
                 if models_json_error:
                     self.show_warning(f"models.json error: {models_json_error}")
+                keybindings_error = self._keybindings.get_load_error()
+                if keybindings_error:
+                    self.show_warning(keybindings_error)
                 self.show_status(
                     "Reloaded keybindings, extensions, skills, prompts, themes, and context files; saved project trust"
                     if saved_implicit_project_trust

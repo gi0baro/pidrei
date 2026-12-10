@@ -279,7 +279,9 @@ returning `http.Response(status, headers=..., json=...)` or a response with a
 streaming body; the implementation closes whatever response it receives. A
 wrapper that reuses a built-in implementation sets the option on the options
 it forwards. WebSocket transports ignore it, and the Google Vertex
-implementation's ADC token requests do not go through it.
+implementation's ADC token requests do not go through it. The Amazon Bedrock
+implementation is the exception: it cannot send through `fetch`, so a custom
+one ends the stream with an error before any request is sent.
 
 Write your own stream only when none fits, and study `pidrei_ai/api/` first.
 The context it receives is a normalized transcript: read the system prompt and

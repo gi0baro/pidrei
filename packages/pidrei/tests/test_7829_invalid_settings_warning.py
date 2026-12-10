@@ -57,6 +57,7 @@ async def test_renders_startup_diagnostics_inside_the_transcript():
         # Spawned flows run detached, as `_spawn_flow` runs them.
         _spawn_flow=tonio.spawn.without_tracking,
         session=SimpleNamespace(model_runtime=SimpleNamespace(get_error=lambda: None)),
+        _keybindings=SimpleNamespace(get_load_error=lambda: None),
         _check_for_package_updates=no_updates,
         _check_tmux_keyboard_setup=noop,
         _maybe_warn_about_anthropic_subscription_auth=noop,

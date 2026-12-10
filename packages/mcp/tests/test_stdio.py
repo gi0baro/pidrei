@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 import tonio.colored as tonio
+from tonio.colored import net
 
 from pidrei_mcp import McpClient, StdioTransport
 
@@ -115,3 +116,56 @@ async def test_kills_children_still_holding_the_pipes_after_the_server_process_e
                     os.kill(pid, signal.SIGKILL)
                 except OSError:
                     pass
+
+
+@pytest.mark.tonio
+async def test_kills_the_children_of_a_server_that_exited_on_its_own_before_any_close():
+    """pi polls `isAlive` for the helper's death. The helper holds none of the
+    server's pipes, so the close says nothing about it; it holds a connection
+    to the test instead, and its death is read as that connection's end of
+    file."""
+    helper_pid: list[int] = []
+    announced = tonio.Event()
+
+    async def on_stderr(_chunk: str) -> None:
+        match = re.search(r"helper (\d+)\n", transport.stderr)
+        if match and not helper_pid:
+            helper_pid.append(int(match[1]))
+            announced.set()
+
+    closed = tonio.Event()
+
+    async def on_close() -> None:
+        closed.set()
+
+    listener = (await net.open_tcp_listeners(0, host="127.0.0.1"))[0]
+    watch = None
+    helper_gone = False
+    try:
+        port = listener.socket.getsockname()[1]
+        transport = StdioTransport(
+            sys.executable, args=[str(_FIXTURES / "exiting_wrapper_server.py"), str(port)], on_stderr=on_stderr
+        )
+        transport.on_close(on_close)
+        await transport.start()
+        watch, accepted = await tonio.time.timeout(listener.accept(), _WAIT_S)
+        assert accepted
+        await announced.wait(_WAIT_S)
+        assert announced.is_set()
+
+        await closed.wait(_WAIT_S)
+        assert closed.is_set()
+        chunk, completed = await tonio.time.timeout(watch.receive_some(), _WAIT_S)
+        assert (chunk, completed) == (b"", True), "the helper is still running"
+        helper_gone = True
+    finally:
+        # Only a helper that may still run: a gone one's pid can belong to another process by now.
+        if not helper_gone:
+            for pid in helper_pid:
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except OSError:
+                    pass
+        if watch is not None:
+            watch.close()
+        listener.close()

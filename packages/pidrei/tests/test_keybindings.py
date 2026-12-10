@@ -86,3 +86,23 @@ async def test_awaiting_the_manager_reads_the_users_keybindings_over_the_default
 
     assert KeybindingsManager(str(tmp_path)).get_keys("app.models.save") != ["ctrl+alt+x"]
     assert (await KeybindingsManager(str(tmp_path))).get_keys("app.models.save") == ["ctrl+alt+x"]
+
+
+@pytest.mark.tonio
+async def test_reports_a_parse_error_in_keybindings_json_and_falls_back_to_defaults(tmp_path):
+    """The parse message is Python's where pi's is V8's, so only the prefix is
+    asserted, as pi's `toMatch` does."""
+    path = tmp_path / "keybindings.json"
+    path.write_text('{"app.exit": ["ctrl+q"],}\n')
+    manager = await KeybindingsManager(str(tmp_path))
+    assert manager.get_load_error().startswith(f"Invalid keybindings file {path}: ")
+    assert manager.get_keys("app.exit") == ["ctrl+d"]
+
+    path.write_text('{"app.exit": ["ctrl+q"]}\n')
+    await manager.reload()
+    assert manager.get_load_error() is None
+    assert manager.get_keys("app.exit") == ["ctrl+q"]
+
+    path.write_text("[]\n")
+    await manager.reload()
+    assert manager.get_load_error() == f"Invalid keybindings file {path}: expected a JSON object"

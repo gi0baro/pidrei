@@ -904,6 +904,15 @@ DROPPED_PREFIXES += (
         "Windows Ctrl+Break (SIGBREAK) shutdown, not ported (POSIX-only; 1.7.0 delta port)",
     ),
 )
+# 1.9.0 additions (1.9.0 delta port).
+_LLAMA_REASON = "llama.cpp extension not ported (see pidrei/extensions/__init__.py)"
+DROPPED_PREFIXES += (
+    # `93b64ba7`: the generic half of the commit (model `rank` and `label`)
+    # ports; these test the extension's model kinds.
+    ("packages/coding-agent/test/llama-model-kind.test.ts", _LLAMA_REASON),
+    ("packages/coding-agent/test/fixtures/llama-router-catalog.ts", _LLAMA_REASON),
+    ("packages/coding-agent/docs/llama-cpp.md", _LLAMA_REASON),
+)
 #: The radius provider (pi's own gateway) is the documented provider drop;
 #: its files carry "radius" in the basename wherever they sit.
 DROPPED_BASENAME_RE = re.compile(r"radius")

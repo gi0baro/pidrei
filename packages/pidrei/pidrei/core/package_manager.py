@@ -1056,24 +1056,33 @@ class DefaultPackageManager:
         if is_offline_mode_enabled():
             return []
 
+        global_settings = self._settings_manager.get_global_settings()
+        project_settings = self._settings_manager.get_project_settings()
+        all_packages: list[tuple[Any, str]] = [
+            *[(package, "project") for package in (project_settings.get("packages") or [])],
+            *[(package, "user") for package in (global_settings.get("packages") or [])],
+        ]
+
+        package_sources = self._dedupe_packages(all_packages)
         candidates: list[tuple[GitSource, str, str, str]] = []
-        for package in await self.list_configured_packages():
-            if package.scope == "temporary":
+        for package, scope in package_sources:
+            # A filtering delta over a user package loads from the user install, which is checked as the user's.
+            if scope == "temporary" or self._find_autoload_delta_base(package, scope, package_sources):
                 continue
-            parsed = self.parse_source(package.source)
+            source = self._get_package_source_string(package)
+            parsed = self.parse_source(source)
             # A pinned ref is a checkout target, not a moving branch.
             if not isinstance(parsed, GitSource) or parsed.pinned:
                 continue
-            # Listed with its checkout, when it has one.
-            if package.installed_path is None:
-                continue
-            candidates.append((parsed, package.scope, package.source, package.installed_path))
+            candidates.append((parsed, scope, source, await self._get_git_install_path(parsed, scope)))
 
         if not candidates:
             return []
 
         async def check_one(candidate: tuple[GitSource, str, str, str]) -> PackageUpdate | None:
             parsed, scope, source, installed_path = candidate
+            if not await fs.Path(installed_path).exists():
+                return None
             if not await self._git_has_available_update(installed_path):
                 return None
             return PackageUpdate(
@@ -1090,15 +1099,26 @@ class DefaultPackageManager:
         """Update configured git packages. Sources with a pinned ref are
         checkout targets, so they are re-reconciled rather than skipped.
         Failed updates are raised as one exception group."""
+        global_settings = self._settings_manager.get_global_settings()
+        project_settings = self._settings_manager.get_project_settings()
+        user_sources: list[tuple[Any, str]] = [(package, "user") for package in (global_settings.get("packages") or [])]
         targets: list[tuple[GitSource, str, str]] = []
-        for package in await self.list_configured_packages():
+        for package, scope in [
+            *user_sources,
+            *[(package, "project") for package in (project_settings.get("packages") or [])],
+        ]:
+            package_source = self._get_package_source_string(package)
             if source is not None and self._source_match_key_for_input(
-                package.source
+                package_source
             ) != self._source_match_key_for_input(source):
                 continue
-            parsed = self.parse_source(package.source)
+            # A filtering delta over a user package loads from the user install, which is updated above.
+            # It still counts as a match for `source`: the user entry it filters has the same identity.
+            if self._find_autoload_delta_base(package, scope, user_sources):
+                continue
+            parsed = self.parse_source(package_source)
             if isinstance(parsed, GitSource):
-                targets.append((parsed, package.scope, package.source))
+                targets.append((parsed, scope, package_source))
 
         if source is not None and not targets:
             raise Exception(f"No matching package found for {source}")

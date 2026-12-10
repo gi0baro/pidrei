@@ -232,16 +232,17 @@ def _order_keybindings_config(config: dict) -> dict:
     return ordered
 
 
-async def _load_raw_config(path: str) -> dict | None:
+async def _load_raw_config(path: str) -> tuple[dict | None, str | None]:
+    """The parsed config or the reason it cannot be used, `(None, None)` for a missing file."""
     if not await fs.Path(path).exists():
-        return None
+        return None, None
     try:
         parsed = json.loads(strip_bom(await fs.Path(path).read_text(encoding="utf-8")))
-    except Exception:
-        return None
+    except Exception as error:
+        return None, str(error)
     if not isinstance(parsed, dict):
-        return None
-    return parsed
+        return None, "expected a JSON object"
+    return parsed, None
 
 
 class KeybindingsManager(TuiKeybindingsManager):
@@ -258,6 +259,7 @@ class KeybindingsManager(TuiKeybindingsManager):
         self._config_path: str | None = os.path.join(
             agent_dir if agent_dir is not None else get_agent_dir(), "keybindings.json"
         )
+        self._load_error: str | None = None
 
     def __await__(self):
         return self._start().__await__()
@@ -277,14 +279,22 @@ class KeybindingsManager(TuiKeybindingsManager):
     async def reload(self) -> None:
         if not self._config_path:
             return
-        self.set_user_bindings(await KeybindingsManager._load_from_file(self._config_path))
+        bindings, error = await KeybindingsManager._load_from_file(self._config_path)
+        self._load_error = error
+        self.set_user_bindings(bindings)
+
+    def get_load_error(self) -> str | None:
+        """Warning for a keybindings file that could not be used, or None when it loaded or does not exist."""
+        return self._load_error
 
     def get_effective_config(self) -> dict:
         return self.get_resolved_bindings()
 
     @staticmethod
-    async def _load_from_file(path: str) -> dict:
-        raw_config = await _load_raw_config(path)
-        if not raw_config:
-            return {}
-        return _to_keybindings_config(migrate_keybindings_config(raw_config)["config"])
+    async def _load_from_file(path: str) -> tuple[dict, str | None]:
+        config, error = await _load_raw_config(path)
+        if error:
+            return {}, f"Invalid keybindings file {path}: {error}"
+        if config is None:
+            return {}, None
+        return _to_keybindings_config(migrate_keybindings_config(config)["config"]), None
