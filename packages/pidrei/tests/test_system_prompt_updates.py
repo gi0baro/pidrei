@@ -74,9 +74,33 @@ async def test_declares_the_prompt_and_tools_once_and_reuses_them_across_resume(
     head = harness.session.messages[0]
     assert head.role == "system"
     assert head.content == ""
-    assert list(head.sections or {}) == ["preamble", "tools", "rules", "docs", "cwd"]
+    assert list(head.sections or {}) == ["preamble", "tools", "rules", "docs", "model", "cwd"]
     assert [tool.name for tool in head.tools_added or []] == ["read", "bash", "edit", "write"]
     assert get_system_message_text(head) == harness.session.system_prompt
+
+
+@pytest.mark.tonio
+async def test_names_the_requests_model_and_patches_only_that_section_after_a_model_switch(harnesses):
+    harness = await create_harness(models=[{"id": "faux-1", "name": "One"}, {"id": "faux-2", "name": "Two"}])
+    harnesses.append(harness)
+    requests: list = []
+    harness.set_responses([_recording(requests, faux_assistant_message(text)) for text in ["first", "second"]])
+    provider = harness.get_model("faux-1").provider
+    await harness.session.prompt("one")
+    head = requests[0].messages[0]
+    assert head.role == "system"
+    assert (head.sections or {}).get("model") == (
+        f"<model>\nYou are powered by the model One (id: faux-1, provider: {provider}).\n</model>"
+    )
+
+    await harness.session.set_model(harness.get_model("faux-2"))
+    assert "You are powered by the model Two (id: faux-2" in harness.session.system_prompt
+    await harness.session.prompt("two")
+    update = _system_messages(requests[1])[-1]
+    assert update.sections == {
+        "model": f"<model>\nYou are powered by the model Two (id: faux-2, provider: {provider}).\n</model>"
+    }
+    assert get_current_system_prompt(harness.session.messages) == harness.session.system_prompt
 
 
 # #11495

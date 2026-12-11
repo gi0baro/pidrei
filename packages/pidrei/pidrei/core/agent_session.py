@@ -119,6 +119,7 @@ from .source_info import BUILTIN_PATH_PREFIX, create_synthetic_source_info, is_s
 from .system_prompt import (
     BuildSystemPromptOptions,
     NormalizedBuildSystemPromptOptions,
+    SystemPromptModel,
     build_system_prompt,
     build_system_prompt_sections,
     diff_system_prompt_sections,
@@ -1922,7 +1923,18 @@ class AgentSession:
         """Current effective system prompt, including changes not yet sent to the model."""
         # One read: the prompt task clears the run options when the run ends.
         run_options = self._run_system_prompt_options
-        return build_system_prompt(run_options if run_options is not None else self._base_system_prompt_options)
+        return build_system_prompt(
+            dataclass_replace(
+                run_options if run_options is not None else self._base_system_prompt_options,
+                model=self._prompt_model(),
+            )
+        )
+
+    def _prompt_model(self) -> SystemPromptModel:
+        """The model section's identity: always the model the next request goes to."""
+        # One read: the three fields come from the same model, which other threads rebind.
+        model = self.agent.state.model
+        return SystemPromptModel(id=model.id, name=model.name, provider=model.provider)
 
     @property
     def retry_attempt(self) -> int:
@@ -2179,6 +2191,7 @@ class AgentSession:
                 append_system_prompt=append_system_prompt,
                 selected_tools=valid_tool_names,
                 hidden_tools=sorted(hidden),
+                model=self._prompt_model(),
                 tool_snippets=tool_snippets,
                 tool_guidelines=dict(self._tool_prompt_guidelines),
             )
@@ -2225,6 +2238,8 @@ class AgentSession:
             hidden = self._tool_loadout.hidden_declarations
         # The tool list and rules must match the declarations the request carries.
         options.hidden_tools = sorted(hidden)
+        # The model may have changed since the options were built (set_model, cycle_model, extensions).
+        options.model = self._prompt_model()
         current = get_current_system_message(messages if messages is not None else self.agent.state.messages)
         sections = diff_system_prompt_sections(
             (current.sections if current is not None else None) or {}, build_system_prompt_sections(options)
