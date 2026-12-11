@@ -28,6 +28,15 @@ class ContextFile:
 
 
 @dataclass(slots=True, kw_only=True)
+class SystemPromptModel:
+    """Identity of the model a system prompt is sent to."""
+
+    id: str
+    name: str
+    provider: str
+
+
+@dataclass(slots=True, kw_only=True)
 class BuildSystemPromptOptions:
     # Working directory.
     cwd: str
@@ -50,6 +59,9 @@ class BuildSystemPromptOptions:
     append_system_prompt: str | None = None
     # Additional XML-wrapped prompt sections keyed by tag name.
     sections: dict[str, str] | None = None
+    # Model the prompt is sent to, rendered as the `model` section. Agent sessions set it from the
+    # request's model, so it follows model switches.
+    model: SystemPromptModel | None = None
     # Pre-loaded context files.
     context_files: list[ContextFile] = field(default_factory=list)
     # Pre-loaded skills.
@@ -82,6 +94,7 @@ def normalize_build_system_prompt_options(input: BuildSystemPromptOptions) -> No
         prompt_guidelines=list(input.prompt_guidelines or []),
         append_system_prompt=input.append_system_prompt or "",
         sections=dict(input.sections or {}),
+        model=dataclasses.replace(input.model) if input.model is not None else None,
         cwd=input.cwd,
         context_files=[dataclasses.replace(context_file) for context_file in input.context_files or []],
         skills=[dataclasses.replace(skill) for skill in input.skills or []],
@@ -127,6 +140,11 @@ def _build_rules(selected_tools: list[str], tool_guidelines: dict[str, list[str]
     add_rule("Be concise in your responses")
     add_rule("Show file paths clearly when working with files")
     return "\n".join(f"- {rule}" for rule in rules)
+
+
+def _render_model(model: SystemPromptModel) -> str:
+    details = f"provider: {model.provider}" if model.name == model.id else f"id: {model.id}, provider: {model.provider}"
+    return f"You are powered by the model {model.name} ({details})."
 
 
 def build_system_prompt_sections(input: BuildSystemPromptOptions) -> SystemPromptSections:
@@ -179,6 +197,9 @@ def build_system_prompt_sections(input: BuildSystemPromptOptions) -> SystemPromp
         skills_prompt = format_skills_for_prompt(options.skills, skill_file_read_tool).strip()
         if skills_prompt:
             prompt_sections["skills"] = skills_prompt
+    # Some models (Qwen4) reason far less on agent turns when the prompt does not name them.
+    if options.model is not None:
+        prompt_sections["model"] = _render_model(options.model)
     prompt_sections["cwd"] = options.cwd
     for name, content in custom_sections.items():
         if content:

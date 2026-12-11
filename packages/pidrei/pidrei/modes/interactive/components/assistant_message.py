@@ -129,6 +129,8 @@ class AssistantMessageComponent(Container):
                         )
                     },
                 )
+            # Only a streaming message's Markdown keeps its lexed blocks for the next update; the final update drops them.
+            component.set_streaming(self._is_streaming)
             new_slots.append((key, component))
             return component
 

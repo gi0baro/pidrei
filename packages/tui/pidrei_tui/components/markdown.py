@@ -27,7 +27,13 @@ from dataclasses import dataclass, field
 from ..latex import render_latex
 from ..terminal_image import get_capabilities, hyperlink, is_image_line
 from ..utils import apply_background_to_line, visible_width, wrap_text_with_ansi
-from ._marked import lex, remove_html_comment_blocks, strip_html_comments, trim_partial_closing_fences
+from ._marked import (
+    lex,
+    lex_reusing_inline,
+    remove_html_comment_blocks,
+    strip_html_comments,
+    trim_partial_closing_fences,
+)
 
 
 __all__ = ["Markdown"]
@@ -79,14 +85,14 @@ class Markdown:
         # not correctness.
         self._cache: tuple[str, int, list[str]] | None = None
         # The last render's top-level blocks, keyed on the lexed token itself.
-        # While a message streams the whole text is re-lexed every frame — the
-        # tail can still change what came before it (lazy continuation,
-        # reference definitions, an unclosed fence) — but every block that
-        # lexes the same reuses its lines, or re-renders only its wrapping and
-        # spacing (keeping its highlighted code) after a resize or a new
-        # following block. Each render keeps only the blocks it used, so it
-        # never outgrows the current text. `set_text` keeps them; `invalidate`
-        # (theme change) drops them.
+        # While a message streams the whole text goes through the lexer's block
+        # stage every frame — the tail can still change what came before it
+        # (lazy continuation, reference definitions, an unclosed fence) — but
+        # every block that lexes the same reuses its lines, or re-renders only
+        # its wrapping and spacing (keeping its highlighted code) after a
+        # resize or a new following block. Each render keeps only the blocks
+        # it used, so it never outgrows the current text. `set_text` keeps
+        # them; `invalidate` (theme change) drops them.
         #
         # pi keys blocks on their source and renders texts with reference-link
         # definitions without reuse, since a definition anywhere changes a
@@ -94,12 +100,30 @@ class Markdown:
         # so those texts reuse blocks too. pi holds the blocks and the lexed
         # tokens in WeakRefs, which CPython would free as soon as the render
         # returns: the blocks are held strongly and dropped on `invalidate`,
-        # and the tokens are not kept (a token tree is many times the size of
-        # its source, and every message of a transcript keeps a Markdown
-        # component), so a width or theme re-render lexes again.
+        # and the whole lexed text is not kept (a token tree is many times the
+        # size of its source, and every message of a transcript keeps a
+        # Markdown component), so a width or theme re-render lexes again.
         self._blocks: dict[str, _RenderedBlock] = {}
+        # Whether the text is still streaming (`set_streaming`), and while it
+        # is, the last lex's top-level blocks by source, so the next lex runs
+        # the inline stage only for the blocks that changed (see
+        # `lex_reusing_inline`). Replaced at every lex. pi holds them in a
+        # WeakRef for every component; here they are held strongly, so only
+        # while the text streams: a text that is not streaming goes through
+        # the plain `lex` and keeps nothing, and `set_streaming(False)` drops
+        # them, so a finished message costs what it did before and lexes in
+        # full.
+        self._streaming = False
+        self._lexed_blocks: dict[str, dict] | None = None
         # Highlighted code of the block being rendered, only set while `_render_block` runs.
         self._block_highlighted_code: dict[tuple[str, str], list[str]] | None = None
+
+    def set_streaming(self, streaming: bool) -> None:
+        """Whether the text is still streaming: only then is it lexed by `lex_reusing_inline`, keeping its blocks for
+        the next lex. pi has no counterpart (it keeps them weakly for every component)."""
+        self._streaming = streaming
+        if not streaming:
+            self._lexed_blocks = None
 
     def set_text(self, text: str) -> None:
         # Always re-render: a transform can depend on more than the text (an
@@ -136,7 +160,10 @@ class Markdown:
         normalized_text = text.replace("\t", "   ")
 
         # Parse markdown to marked-shaped tokens
-        tokens = lex(normalized_text)
+        if self._streaming:
+            tokens, self._lexed_blocks = lex_reusing_inline(normalized_text, self._lexed_blocks)
+        else:
+            tokens = lex(normalized_text)
         trim_partial_closing_fences(tokens)
         remove_html_comment_blocks(tokens)
 

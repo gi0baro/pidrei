@@ -11,7 +11,7 @@ import tonio.colored as tonio
 
 from .core.output_guard import install_stdio_streams, start_output_writer, stop_output_writer
 from .main import main
-from .utils.fd_io import StdinReader, snapshot_stdio_flags
+from .utils.fd_io import StdinReader, restore_stdio_flags, snapshot_stdio_flags
 from .utils.runtime_options import runtime_options
 from .utils.shell import SignalDispatcher, continue_on_signal, exit_on_signal, stop_on_signal
 
@@ -49,11 +49,16 @@ def run() -> None:
     # so third-party tooling detects an agent session; only the value renames.
     os.environ["AI_AGENT"] = "pidrei"
     # Records the shell's blocking flags on fds 0-2, then sets the pollable
-    # ones non-blocking for the run. The atexit restore this registers is half
-    # of the stdio teardown policy (`hard_exit` is the other half).
+    # ones non-blocking for the run. The restore once the runtime is over is
+    # half of the stdio teardown policy (`hard_exit` is the other half, for
+    # the exits that never get back here).
     snapshot_stdio_flags()
-    install_stdio_streams()
-    sys.exit(tonio.run(_run_main(sys.argv[1:]), **runtime_options()))
+    try:
+        install_stdio_streams()
+        status = tonio.run(_run_main(sys.argv[1:]), **runtime_options())
+    finally:
+        restore_stdio_flags()
+    sys.exit(status)
 
 
 if __name__ == "__main__":

@@ -913,6 +913,16 @@ DROPPED_PREFIXES += (
     ("packages/coding-agent/test/fixtures/llama-router-catalog.ts", _LLAMA_REASON),
     ("packages/coding-agent/docs/llama-cpp.md", _LLAMA_REASON),
 )
+# 1.9.1 additions (1.9.1 delta port).
+_MCP_HOST_EXIT_REASON = (
+    "serves only stdio.test.ts's host-exit case, which has nothing to mirror: pidrei_mcp registers no exit "
+    "hook, the application calls kill_live_process_groups() (1.9.1 delta port)"
+)
+DROPPED_PREFIXES += (
+    # `06034b15`: its stdio.ts half is the Windows taskkill path (per-hunk skip)
+    ("packages/mcp/test/fixtures/exiting-host.mjs", _MCP_HOST_EXIT_REASON),
+    ("packages/mcp/test/fixtures/helper-server.mjs", _MCP_HOST_EXIT_REASON),
+)
 #: The radius provider (pi's own gateway) is the documented provider drop;
 #: its files carry "radius" in the basename wherever they sit.
 DROPPED_BASENAME_RE = re.compile(r"radius")
@@ -1000,6 +1010,10 @@ RENAMES = {
     "packages/mcp/test/authorization-server.ts": "packages/mcp/tests/mcp_authorization_server.py",
     # 1.5.1 `42849bb8`: a server whose main process exits and leaves a child.
     "packages/mcp/test/fixtures/exiting-parent-server.mjs": "packages/mcp/tests/fixtures/exiting_parent_server.py",
+    # 1.9.1 `11fa0516`: a launcher that leaves its pipes to a helper outside its process group.
+    "packages/mcp/test/fixtures/escaping-launcher-server.mjs": (
+        "packages/mcp/tests/fixtures/escaping_launcher_server.py"
+    ),
     # 1.1.0: resizing is Pillow on the blocking pool, in the one image module
     # (the worker-thread half is dropped below).
     "packages/coding-agent/src/utils/image-resize-core.ts": "packages/pidrei/pidrei/utils/image_process.py",
@@ -1876,6 +1890,14 @@ DIVERGED: dict[str, tuple[tuple[str, str], ...]] = {
                 "the pasted redirect URL is a line taken from the run's StdinReader, whose wait for input ends "
                 "when the token fires; --timeout is a cancel token over the whole sign-in"
             ),
+        ),
+    ),
+    # The marked token stream on markdown-it-py; the streaming lex of 1.9.1.0.
+    "packages/tui/src/components/markdown.ts": (
+        (
+            "markdown-it-lexer",
+            "marked is markdown-it-py behind _marked.py: lexer changes are re-expressed there; lexReusingInline is "
+            "lex_reusing_inline, its blocks kept only while Markdown.set_streaming says the text streams",
         ),
     ),
     "packages/tui/src/components/image.ts": (

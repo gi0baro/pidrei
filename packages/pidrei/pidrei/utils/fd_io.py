@@ -19,19 +19,20 @@ file description, which is shared with whoever handed us the fd; `os.dup`
 shares it too, and reopening via `/proc/self/fd/N` is Linux-only.
 
 For stdio the flag is set once: `snapshot_stdio_flags()` records the inherited
-blocking flags of fds 0-2 at process start, registers an `atexit` restore, and
+blocking flags of fds 0-2 at process start, before the runtime starts, and
 then `take_stdio()` makes every pollable one non-blocking for the run.
 `StdinReader` and `FdWriter` rely on that and never touch the flag.
 
-The exit restore is the stdio teardown policy: `hard_exit()` replaces
-`os._exit()` everywhere so even the paths that skip interpreter shutdown put
-the shell's descriptors back. It covers every in-process flipper —
+The exit restore is the stdio teardown policy: `__main__.run()` calls
+`restore_stdio_flags()` once the runtime is over, and `hard_exit()` replaces
+`os._exit()` everywhere so the paths that never get back to `run()` put the
+shell's descriptors back too. Nothing is registered as an interpreter exit
+handler: the runtime governs the exits, not the interpreter. It covers every in-process flipper —
 `take_stdio`, the TUI terminal — because the restore is a blanket "put fds 0-2
 back how we found them", not per-owner bookkeeping. SIGKILL is explicitly out
 of scope.
 """
 
-import atexit
 import os
 import select
 import stat
@@ -39,13 +40,13 @@ from typing import Any, NoReturn
 
 from tonio.colored import fs, io as tonio_io, sync
 
+from pidrei_mcp import kill_live_process_groups
 from pidrei_utils.cancel import CancelToken
 
 
 READ_SIZE = 65536
 
 _stdio_flags: dict[int, bool] = {}
-_restore_registered = False
 
 # The flags fds 0-2 had when the process was suspended, until it resumes.
 _suspended_flags: dict[int, bool] | None = None
@@ -56,17 +57,14 @@ def snapshot_stdio_flags() -> None:
     then take stdio (`take_stdio`).
 
     Call once at process entry, before any fd registration. Idempotent; a
-    second call never overwrites the first snapshot.
+    second call never overwrites the first snapshot. The caller puts the
+    flags back (`restore_stdio_flags`) once the runtime is over.
     """
-    global _restore_registered
     for fd in (0, 1, 2):
         try:
             _stdio_flags.setdefault(fd, os.get_blocking(fd))
         except OSError:
             continue
-    if not _restore_registered:
-        atexit.register(restore_stdio_flags)
-        _restore_registered = True
     take_stdio()
 
 
@@ -129,12 +127,17 @@ def resume_stdio() -> None:
 
 
 def hard_exit(status: int) -> NoReturn:
-    """`os._exit` with the shell's stdio blocking flags put back first.
+    """`os._exit` with the MCP servers still running signalled and the shell's
+    stdio blocking flags put back first.
 
-    `os._exit` skips `atexit`, so every immediate-exit path must go through
-    here or it leaks `O_NONBLOCK` onto the parent shell's descriptors (the
-    shell then sees EAGAIN on its own reads). Do not call `os._exit` directly.
+    An immediate exit never gets back to `__main__.run()`, which restores the
+    flags, so every immediate-exit path must go through here or it leaks
+    `O_NONBLOCK` onto the parent shell's descriptors (the shell then sees
+    EAGAIN on its own reads). It also leaves without closing the stdio MCP
+    transports: their process groups get SIGTERM
+    (`kill_live_process_groups`). Do not call `os._exit` directly.
     """
+    kill_live_process_groups()
     restore_stdio_flags()
     os._exit(status)
 

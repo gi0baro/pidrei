@@ -484,11 +484,11 @@ def visible_width(s: str) -> int:
     if len(s) == 0:
         return 0
 
-    # Fast path: printable ASCII, tabs, and ANSI escape sequences. Styled lines take this path, so
-    # re-rendering after a theme change does not run grapheme segmentation on every line.
-    ascii_width = _ascii_visible_width(s)
-    if ascii_width != -1:
-        return ascii_width
+    # Fast path: printable ASCII, box drawing, block elements, tabs, and ANSI escape sequences.
+    # Framed and styled lines avoid grapheme segmentation even when the whole-line cache misses.
+    simple_width = _simple_visible_width(s)
+    if simple_width != -1:
+        return simple_width
 
     # Check cache
     cached = _width_cache.get(s)
@@ -518,9 +518,10 @@ def visible_width(s: str) -> int:
         stripped.append(clean[copy_from:])
         clean = "".join(stripped)
 
-    # Calculate width
+    # Standalone units (Latin, arrows, box drawing, CJK, ...) skip the grapheme segmenter, so lines
+    # past the cache size stay cheap; only stretches around marks, joiners and emoji are segmented.
     width = 0
-    for segment in grapheme_lib.graphemes(clean):
+    for segment in _graphemes_of(clean):
         width += _grapheme_width(segment)
 
     # Cache result
@@ -776,21 +777,21 @@ def extract_ansi_code(s: str, pos: int) -> dict | None:
 
 # Any complete sequence `_ansi_code_length` accepts, for whole-string stripping.
 _ANSI_SEQUENCE_RE = re.compile(f"{_ANSI_CSI_RE.pattern}|{_ANSI_OSC_RE.pattern}|{_ANSI_APC_RE.pattern}")
-_PRINTABLE_ASCII_OR_TAB_RE = re.compile(r"[\x20-\x7e\t]*\Z")
+# Printable ASCII, tabs, box drawing (U+2500..U+257F) and block elements (U+2580..U+259F).
+_SIMPLE_WIDTH_RE = re.compile(r"[\x20-\x7e\t─-▟]*\Z")
 
 
-def _ascii_visible_width(s: str) -> int:
-    """Width of a string made of printable ASCII, tabs, and ANSI escape sequences, or -1 if it
-    contains anything else. Matches `visible_width` for those strings.
+def _simple_visible_width(s: str) -> int:
+    """Width of printable ASCII, box drawing, block elements, tabs, and ANSI escape sequences, or
+    -1 for anything else. Combining marks and joiners fall back to whole-string grapheme
+    segmentation.
 
     pi scans character by character to avoid allocating; per-character loops are the slow
     path in Python, so the same check is one regex strip plus one match.
     """
-    if not s.isascii():
-        return -1
     if "\x1b" in s:
         s = _ANSI_SEQUENCE_RE.sub("", s)
-    if _PRINTABLE_ASCII_OR_TAB_RE.match(s) is None:
+    if _SIMPLE_WIDTH_RE.match(s) is None:
         return -1
     return len(s) + 2 * s.count("\t")
 

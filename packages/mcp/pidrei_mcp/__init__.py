@@ -91,7 +91,7 @@ from .protocol.types import (
     ToolExecution,
 )
 from .result_schema import create_mcp_result_schema
-from .transports.stdio import StdioTransport, StdioTransportOptions
+from .transports.stdio import StdioTransport, StdioTransportOptions, kill_live_process_groups
 from .transports.streamable_http import (
     McpAuthRequiredError,
     McpHttpError,
@@ -201,6 +201,7 @@ __all__ = [
     "is_json_rpc_response",
     "is_mcp_input_schema_declarable",
     "is_mcp_server_override",
+    "kill_live_process_groups",
     "limit_mcp_content",
     "mcp_namespace",
     "mcp_server_summary",

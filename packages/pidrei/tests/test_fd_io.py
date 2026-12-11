@@ -13,13 +13,18 @@ yield-fixture support).
 """
 
 import os
+import signal
+import subprocess
+import sys
 import tempfile
 
 import pytest
 import tonio.colored as tonio
 from tonio.colored import io as tonio_io
 
+from pidrei.utils import fd_io
 from pidrei.utils.fd_io import FdWriter, StdinReader, is_pollable, write_all_blocking
+from pidrei_mcp.transports import stdio
 
 
 def _file_with(content: bytes) -> str:
@@ -252,9 +257,6 @@ async def test_writer_leaves_the_fd_number_free_for_another_registration():
 
 
 def _run_child(code: str, *, expect_blocking_after: bool) -> None:
-    import subprocess
-    import sys
-
     read_fd, write_fd = os.pipe()
     try:
         result = subprocess.run(  # noqa: S603 - fixed interpreter, test-authored code
@@ -282,11 +284,36 @@ def test_hard_exit_restores_the_inherited_blocking_flag():
     )
 
 
-def test_snapshot_takes_a_pollable_stdio_fd_and_leaves_a_regular_file_alone():
-    import subprocess
-    import sys
+def test_hard_exit_signals_the_process_groups_of_stdio_mcp_servers_still_running(monkeypatch):
+    """An immediate exit leaves without closing the stdio MCP transports: the
+    groups they still track get SIGTERM before the process goes."""
 
-    # `os._exit` skips the exit restore: the parent sees what the entry set.
+    class _Exited(Exception):
+        pass
+
+    def _exit(status: int) -> None:
+        raise _Exited(status)
+
+    server = subprocess.Popen(
+        [sys.executable, "-c", "import time\nwhile True:\n    time.sleep(1000)"],
+        stdin=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    stdio._track_process_group(server.pid)
+    try:
+        monkeypatch.setattr(fd_io.os, "_exit", _exit)
+        with pytest.raises(_Exited):
+            fd_io.hard_exit(0)
+        assert server.wait(timeout=5) == -signal.SIGTERM
+    finally:
+        stdio._untrack_process_group(server.pid)
+        if server.poll() is None:
+            server.kill()
+            server.wait(timeout=5)
+
+
+def test_snapshot_takes_a_pollable_stdio_fd_and_leaves_a_regular_file_alone():
+    # Nothing in the child restores the flags: the parent sees what the entry set.
     code = "import os\nfrom pidrei.utils.fd_io import snapshot_stdio_flags\nsnapshot_stdio_flags()\nos._exit(0)\n"
     read_fd, write_fd = os.pipe()
     file_fd = os.open(os.path.join(tempfile.mkdtemp(), "out"), os.O_WRONLY | os.O_CREAT, 0o600)
@@ -313,8 +340,8 @@ def test_a_suspend_gives_stdio_its_inherited_flags_and_a_resume_puts_them_back()
     resume puts back what the suspend found, which is not always non-blocking:
     a terminal handed off to a child was blocking and is again."""
     # The child checks its own stdin at each step: a failed assert ends it with
-    # a non-zero status and its message on stderr. `os._exit` skips the exit
-    # restore, so the parent sees the flag the last resume left.
+    # a non-zero status and its message on stderr. Nothing restores the flags
+    # at its exit, so the parent sees the flag the last resume left.
     code = (
         "import os\n"
         "from pidrei.utils.fd_io import resume_stdio, snapshot_stdio_flags, suspend_stdio\n"

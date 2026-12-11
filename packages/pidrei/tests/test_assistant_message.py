@@ -10,7 +10,7 @@ from pidrei.modes.interactive.components import AssistantMessageComponent, UserM
 from pidrei.modes.interactive.theme import get_markdown_theme, init_theme
 from pidrei.utils.ansi import strip_ansi
 from pidrei_ai.types import AssistantMessage, TextContent, ThinkingContent, ToolCall, Usage
-from pidrei_tui import TuiMouseEvent
+from pidrei_tui import Markdown, TuiMouseEvent
 
 
 OSC133_ZONE_START = "\x1b]133;A\x07"
@@ -295,6 +295,30 @@ class TestAssistantMessageComponent:
         component.update_content(message, False)
         assert "partial transformed" in strip_ansi("\n".join(component.render(80)))
         assert streaming_states == [True, False]
+
+    # PiDrei's own: only a streaming text's Markdown keeps its lexed blocks (`Markdown.set_streaming`).
+    @pytest.mark.tonio
+    async def test_tells_its_markdown_it_is_streaming_until_the_final_update(self, monkeypatch):
+        await init_theme("dark")
+        calls: list[tuple[Markdown, bool]] = []
+        set_streaming = Markdown.set_streaming
+
+        def recording_set_streaming(markdown: Markdown, streaming: bool) -> None:
+            calls.append((markdown, streaming))
+            set_streaming(markdown, streaming)
+
+        monkeypatch.setattr(Markdown, "set_streaming", recording_set_streaming)
+        content = [ThinkingContent(thinking="Thinking"), TextContent(text="Answer")]
+        component = AssistantMessageComponent()
+
+        component.update_content(create_assistant_message(content), True)
+        streamed = [markdown for markdown, _ in calls]
+        assert calls == [(streamed[0], True), (streamed[1], True)]
+        assert streamed[0] is not streamed[1]
+
+        calls.clear()
+        component.update_content(create_assistant_message(content), False)
+        assert calls == [(streamed[0], False), (streamed[1], False)]
 
     @pytest.mark.tonio
     async def test_streaming_updates_do_not_rerender_finished_blocks(self):

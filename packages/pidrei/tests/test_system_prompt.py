@@ -1,12 +1,13 @@
 """Mirror of pi coding-agent test/system-prompt.test.ts (harness name pi → pidrei)."""
 
+import dataclasses
 import os
 
 import pytest
 
 from pidrei.core.skills import Skill
 from pidrei.core.source_info import create_synthetic_source_info
-from pidrei.core.system_prompt import BuildSystemPromptOptions, ContextFile, build_system_prompt
+from pidrei.core.system_prompt import BuildSystemPromptOptions, ContextFile, SystemPromptModel, build_system_prompt
 
 
 TEST_SKILL = Skill(
@@ -42,6 +43,27 @@ class TestPromptStructure:
 
         assert default_prompt.startswith("You are a coding assistant running inside pidrei, a coding agent harness.")
         assert custom_prompt.startswith("You are Exact.\n\n<cwd>")
+
+    def test_names_the_model_before_the_working_directory_also_with_a_custom_prompt(self):
+        model = SystemPromptModel(id="qwen/qwen4-35b-a3b", name="Qwen4 35B A3B", provider="openrouter")
+        prompt = build_system_prompt(
+            BuildSystemPromptOptions(cwd="/tmp", model=model, selected_tools=[], context_files=[], skills=[])
+        )
+        assert (
+            "<model>\nYou are powered by the model Qwen4 35B A3B (id: qwen/qwen4-35b-a3b, provider: openrouter).\n"
+            "</model>\n\n<cwd>"
+        ) in prompt
+
+        custom = build_system_prompt(
+            BuildSystemPromptOptions(
+                custom_prompt="You are Exact.", cwd="/tmp", model=dataclasses.replace(model, name=model.id)
+            )
+        )
+        assert custom == (
+            "You are Exact.\n\n<model>\nYou are powered by the model qwen/qwen4-35b-a3b (provider: openrouter).\n"
+            "</model>\n\n<cwd>\n/tmp\n</cwd>"
+        )
+        assert "<model>" not in build_system_prompt(BuildSystemPromptOptions(cwd="/tmp"))
 
     def test_preserves_an_exact_forced_prompt_without_sections(self):
         assert build_system_prompt(BuildSystemPromptOptions(force_system_prompt="exact", cwd="/tmp")) == "exact"

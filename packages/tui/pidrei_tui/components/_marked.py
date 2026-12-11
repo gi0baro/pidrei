@@ -47,12 +47,19 @@ import re
 
 from markdown_it import MarkdownIt
 from markdown_it.common.utils import isMdAsciiPunct, isPunctChar
+from markdown_it.rules_core import StateCore
 from markdown_it.rules_inline.state_inline import Delimiter
 
 from ..utils import cjk_punctuation_regex
 
 
-__all__ = ["lex", "remove_html_comment_blocks", "strip_html_comments", "trim_partial_closing_fences"]
+__all__ = [
+    "lex",
+    "lex_reusing_inline",
+    "remove_html_comment_blocks",
+    "strip_html_comments",
+    "trim_partial_closing_fences",
+]
 
 _md = MarkdownIt("commonmark", {"linkify": True}).enable(["strikethrough", "table", "linkify"])
 # Keep text_special tokens (escapes/entities) separate so escape tokens can be
@@ -367,12 +374,89 @@ def _cjk_emphasis_rule(state, silent: bool) -> bool:
 
 _md.inline.ruler.at("emphasis", _cjk_emphasis_rule)
 
+# markdown-it's core chain in two stages, as marked lexes in two passes: the block stage ("normalize", "block") finds
+# the blocks, the inline stage ("inline", "linkify") parses the text inside each of them and takes most of the time.
+_CORE_RULE_NAMES = _md.core.ruler.get_active_rules()
+_CORE_RULES = _md.core.ruler.getRules("")
+_BLOCK_STAGE = _CORE_RULES[: _CORE_RULE_NAMES.index("inline")]
+_INLINE_STAGE = _CORE_RULES[_CORE_RULE_NAMES.index("inline") :]
+
+
+# "\r\n" and a lone "\r" end a line, as in marked's `lex()` and markdown-it's own normalization.
+_LINE_ENDING_RE = re.compile(r"\r\n?")
+
 
 def lex(text: str) -> list[dict]:
     """Lex markdown into a marked-shaped token list."""
+    # Line endings are normalized first, as marked does, so markdown-it's token maps index `lines`.
+    text = _LINE_ENDING_RE.sub("\n", text)
     lines = text.split("\n")
     nodes = _nest(_md.parse(text))
     return _convert_siblings(nodes, lines, in_list_item=False)
+
+
+def lex_reusing_inline(text: str, previous: dict[str, dict] | None) -> tuple[list[dict], dict[str, dict] | None]:
+    """Lex ``text`` into the tokens `lex` returns, but take a top-level block from ``previous`` when its source is
+    unchanged. Only a streaming text is lexed here; any other goes through `lex`, and the two must agree on every text.
+
+    Returns the tokens and the top-level blocks by source a later lex may take, or None when the text defines
+    reference links. While a message streams, only its last block changes, so re-running the block stage over the
+    whole text keeps every boundary exact (a full lex decides each one) and only the inline stage and the conversion
+    are skipped for unchanged blocks. A block's token depends on its source and on reference link definitions anywhere
+    in the text; blocks are reused and recorded only when there are no definitions. (pi also needs marked's inline
+    state clear around a block, which an unclosed ``<a>`` or ``<pre>`` tag leaves open; markdown-it parses each block's
+    inline text on its own.) The last block is never reused or recorded: `trim_partial_closing_fences` rewrites it in
+    place. Reused blocks also pass through `remove_html_comment_blocks` again, which changes nothing in a block it
+    already cleaned. The ``space`` tokens between blocks depend on the line before a block, so they are decided anew.
+    """
+    text = _LINE_ENDING_RE.sub("\n", text)
+    lines = text.split("\n")
+    env: dict = {}
+    state = StateCore(text, _md, env)
+    for rule in _BLOCK_STAGE:
+        rule(state)
+    tokens = state.tokens
+    reusable: dict[str, dict] | None = {} if not env.get("references") else None
+    inline_state = StateCore(state.src, _md, env)
+    out: list[dict] = []
+    has_prev = False
+    start = 0
+    while start < len(tokens):
+        end = _block_end(tokens, start)
+        token_map = tokens[start].map
+        if (
+            has_prev
+            and token_map is not None
+            and token_map[0] > 0
+            and _BLANK_SEPARATOR_RE.match(lines[token_map[0] - 1]) is not None
+        ):
+            out.append({"type": "space"})
+        source = None
+        if reusable is not None and token_map is not None and end < len(tokens):
+            source = "\n".join(lines[token_map[0] : token_map[1]])
+        converted = previous.get(source) if previous is not None and source is not None else None
+        if converted is None:
+            inline_state.tokens = tokens[start:end]
+            for rule in _INLINE_STAGE:
+                rule(inline_state)
+            converted = _convert_block(_nest(inline_state.tokens)[0], lines, in_list_item=False)
+        if converted is not None:
+            out.append(converted)
+            has_prev = True
+            if source is not None:
+                reusable[source] = converted
+        start = end
+    return out, reusable
+
+
+def _block_end(tokens, start: int) -> int:
+    """The index after the top-level block that starts at ``start`` in markdown-it's flat token stream."""
+    depth = 0
+    for index in range(start, len(tokens)):
+        depth += tokens[index].nesting
+        if depth == 0:
+            return index + 1
+    return len(tokens)
 
 
 def trim_partial_closing_fences(tokens: list[dict]) -> None:
