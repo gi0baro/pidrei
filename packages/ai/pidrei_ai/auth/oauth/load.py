@@ -10,7 +10,7 @@ bundler in the way here, so the registry and its Python equivalent are dropped
 rather than carried as dead code.
 """
 
-from pidrei_ai.auth.types import OAuthAuth
+from pidrei_ai.auth.types import GoogleAiUltraClient, OAuthAuth
 
 
 async def load_anthropic_oauth() -> OAuthAuth:
@@ -35,6 +35,12 @@ async def load_github_copilot_oauth() -> OAuthAuth:
     from pidrei_ai.auth.oauth.github_copilot import github_copilot_oauth
 
     return github_copilot_oauth
+
+
+async def load_google_ai_ultra_oauth(client: GoogleAiUltraClient) -> OAuthAuth:
+    from pidrei_ai.auth.oauth.google_ai_ultra import create_google_ai_ultra_oauth
+
+    return create_google_ai_ultra_oauth(client)
 
 
 async def load_openrouter_oauth() -> OAuthAuth:

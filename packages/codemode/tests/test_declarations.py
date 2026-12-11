@@ -2,9 +2,11 @@
 
 The cases keep pi's structure; every expected string is new, since the
 declarations are Python (see the module docstring of `declarations.py`).
+`describe_tool_output` words fields as pidrei does (`a dict with keys ...`),
+where pi writes TypeScript (`{ kind: "page", items, meta?: { next } }`).
 """
 
-from pidrei_codemode import BUILTIN_STUBS, CodemodeGlobal, CodemodeTool, RenderedType
+from pidrei_codemode import BUILTIN_STUBS, CodemodeGlobal, CodemodeTool, RenderedType, describe_tool_output
 from pidrei_codemode.declarations import (
     render_stubs,
     render_tools,
@@ -341,6 +343,39 @@ def test_returns_none_for_remote_missing_and_malformed_references():
     # PiDrei: `unquote` leaves these in place or substitutes them where `decodeURIComponent` throws.
     assert resolve_schema_ref("#/$defs/%zz", {"$defs": {"%zz": _ITEM}}) is None
     assert resolve_schema_ref("#/$defs/%E0%A4", {"$defs": {"�": _ITEM}}) is None
+
+
+# -- describe_tool_output ----------------------------------------------------
+
+
+def test_names_nothing_for_a_string_an_objects_fields_one_level_deep_with_const_values_and_union_variants_fields():
+    assert describe_tool_output("t", {"type": "string"}) is None
+    result = {
+        "type": "object",
+        "properties": {
+            "kind": {"const": "page"},
+            "items": {"type": "array"},
+            "meta": {"type": "object", "properties": {"next": {"type": "string"}}, "required": ["next"]},
+        },
+        "required": ["kind", "items"],
+    }
+    assert (
+        describe_tool_output("t", result)
+        == "a dict with keys kind ('page'), items, meta (optional, a dict with keys next)"
+    )
+    union = {"anyOf": [{"$ref": "#/$defs/Ok"}, {"type": "object", "properties": {"error": {"type": "string"}}}]}
+    with_defs = {**union, "$defs": {"Ok": {"type": "object", "properties": {"value": {}}, "required": ["value"]}}}
+    assert describe_tool_output("t", with_defs) == "a dict with keys value | a dict with keys error (optional)"
+
+
+def test_renders_a_short_type_whole_and_points_to_api_for_a_long_one():
+    # pi #11501
+    assert describe_tool_output("count", {"type": "number"}) == "`float`"
+    entries = {
+        "type": "array",
+        "items": {"type": "object", "properties": {"id": {"type": "string", "description": "Id"}}},
+    }
+    assert describe_tool_output("entries", entries) == "a value; `await api('entries')` shows its type"
 
 
 # -- tool declarations -------------------------------------------------------

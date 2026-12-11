@@ -76,14 +76,14 @@ class ToolNamespace:
     # For example `mcp__docs`.
     name: str
     # Other names that refer to the namespace where tools look it up by name
-    # (codemode's `describe_namespace()` and the `namespace` option of
+    # (codemode's `api()`, `describe_namespace()` and the `namespace` option of
     # `search_tools()`), for example `docs`.
     aliases: tuple[str, ...] | None = None
     # Short summary shown once with the group in model-facing tool listings.
     description: str | None = None
     # Longer usage guidance, such as MCP server instructions. Not part of tool
     # listings; tools that describe the namespace on request (codemode's
-    # `describe_namespace()`) return it.
+    # `api()` when short, `describe_namespace()`) return it.
     instructions: str | None = None
 
 

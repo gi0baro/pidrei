@@ -17,8 +17,10 @@ are written (Node's `stdin.end()`), then escalates per the spec: SIGTERM to
 the group after a grace period, SIGKILL after the close timeout, and once
 the process has closed, SIGTERM again for children that ignored stdin
 closing. A server that already exited gets the same escalation: children
-it left behind can still hold its pipes. The escalation keeps running if
-the coroutine awaiting `close()` is cancelled.
+it left behind can still hold its pipes. A server that closes on its own,
+before any `close()`, gets that last SIGTERM too: a wrapper's server or a
+helper with pipes of its own would otherwise outlive it. The escalation
+keeps running if the coroutine awaiting `close()` is cancelled.
 """
 
 import atexit
@@ -305,14 +307,13 @@ class StdioTransport(TransportEvents):
         self._lines.end()
         with self._lock:
             escalation, self._escalation = self._escalation, None
-            closing = self._closed
             # Nothing more can be written to a process that is gone.
             self._writes_sender.close()
             self._process_closed.set()
         if escalation is not None:
             for timer in escalation:
                 timer.cancel()
-        if closing:
-            # Children of the server that ignored stdin closing would otherwise outlive it.
-            _kill_process_tree(process.pid, signal.SIGTERM, child_reaped=True)
+        # Children of the server that ignored stdin closing would otherwise outlive it, and so would
+        # those of a server that ended on its own (a wrapper's server, a helper with pipes of its own).
+        _kill_process_tree(process.pid, signal.SIGTERM, child_reaped=True)
         self._emit_close()

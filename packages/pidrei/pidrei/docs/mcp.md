@@ -100,7 +100,7 @@ Run `pidrei mcp list` to connect to every enabled server and print its state, to
 
 pidrei reports configuration errors, failed connections, and required sign-ins once after startup. Server logging notifications are appended to `~/.pidrei/agent/mcp.log` as `<time> [<server>] <level> <logger>: <message>`. The file moves to `mcp.log.1` after it grows past 5 MB.
 
-pidrei connects every enabled server in the background when a session starts. A server's tools appear once it connects; the `codemode` description does not list them, so it does not change when servers connect. The first prompt waits up to 10 seconds only for servers with `direct` tools, which must be declared in its request. Other servers are waited for when they are needed: a codemode script waits for the servers it names (`mcp__<server>`) and, when it calls `search_tools()`, `describe_tool()`, `describe_namespace()`, `call_tool()` or `has_tool()`, or reads `ALL_TOOLS`, for all of them; `tool_search` and the resource tools also wait for all of them. HTTP network errors and transient statuses (408, 429, and 5xx) are retried twice. A dropped connection is shown as disconnected and reconnects on the next call. When a server announces a changed tool list, new tools are added and withdrawn tools become unreachable.
+pidrei connects every enabled server in the background when a session starts. A server's tools appear once it connects; the `codemode` tool's description does not change when servers connect. The first prompt waits up to 10 seconds only for servers with `direct` tools, which must be declared in its request. Other servers are waited for when they are needed: a codemode script waits for the servers it names (`mcp__<server>`, in any case) and, when it calls `api()`, `search_tools()`, `describe_tool()`, `describe_namespace()`, `call_tool()` or `has_tool()`, or reads `ALL_TOOLS`, for all of them; `tool_search` and the resource tools also wait for all of them. HTTP network errors and transient statuses (408, 429, and 5xx) are retried twice. A dropped connection is shown as disconnected and reconnects on the next call. When a server announces a changed tool list, new tools are added and withdrawn tools become unreachable.
 
 Stopping a stdio server closes its stdin, sends SIGTERM, then sends SIGKILL to its process group. This also stops servers launched through wrappers such as `npx` or `uvx`.
 
@@ -221,16 +221,16 @@ Each server tool is registered as `mcp__<server>__<tool>`. The server's `exposur
 
 | Exposure | Behavior | Typical use |
 |---|---|---|
-| `codemode` (default) | Callable from [`codemode`](codemode.md) scripts, but neither declared to the model nor listed in the codemode description. Scripts find tools with `search_tools()`, `describe_tool()`, or `ALL_TOOLS`. | General MCP servers, especially when scripts should combine or filter calls. |
+| `codemode` (default) | Callable from [`codemode`](codemode.md) scripts, but not declared to the model. Scripts find tools with `api()`. | General MCP servers, especially when scripts should combine or filter calls. |
 | `deferred` | Not declared until [`tool_search`](cli.md#tool-search) loads a match for the next model call. | Large servers whose tools should be called directly after discovery. |
 | `direct` | Declared to the model like a built-in tool and also callable from codemode. | Small, frequently used tool sets. |
 | `hidden` | Registered but unreachable. | Servers or tools that should remain unavailable. |
 
 `codemode-deferred` is accepted as an alias for `codemode`.
 
-Servers with `codemode` or `deferred` tools are listed in the `mcp_servers` section of the system prompt, with how their tools are reached and one line from the configured `description` or, once connected, from the server instructions. pidrei updates the section when a prompt starts, after waiting for servers with `direct` tools. When it changed, for example because a server connected and its summary became available, pidrei appends the new section to the conversation instead of changing tool declarations, so earlier messages stay cached. `describe_namespace()` and the `namespace` option of `search_tools()` accept `mcp__dev-radius`, `mcp__dev_radius`, `dev-radius`, or `dev_radius`.
+Servers with `codemode` or `deferred` tools are listed in the `mcp_servers` section of the system prompt, with how their tools are reached and one line from the configured `description` or, once connected, from the server instructions. pidrei updates the section when a prompt starts, after waiting for servers with `direct` tools. When it changed, for example because a server connected and its summary became available, pidrei appends the new section to the conversation instead of changing tool declarations, so earlier messages stay cached. While `codemode` is active, a connected server is listed in the `codemode` section instead, as a namespace with the same summary (see [Find tools](codemode.md#find-tools)). `api()`, `describe_namespace()`, and the `namespace` option of `search_tools()` accept `mcp__dev-radius`, `mcp__dev_radius`, `dev-radius`, or `dev_radius`.
 
-pidrei activates `codemode` when a server with `codemode` exposure connects. It activates `tool_search` for a server with `deferred` exposure. To make the model see a tool without searching, give it `direct` exposure with `toolExposure`.
+pidrei activates `codemode` when a server with `codemode` exposure connects. It activates `tool_search` for a server with `deferred` exposure. To make the model see a tool without searching, give it `direct` exposure with `toolExposure`. A `direct` tool with a parameter name some providers reject (anything outside letters, digits, `_`, `.`, and `-`, such as `$vectorSearch`) is reached from codemode instead, since declaring it would fail every request; pidrei says so with the other problems that need attention.
 
 `toolExposure` overrides the server exposure for individual tools. Keys are exact server tool names or patterns where `*` matches any characters. Exact names win over patterns; among patterns, the first match wins. A server with `hidden` exposure can expose only selected tools:
 
@@ -260,7 +260,7 @@ To keep `codemode` active without MCP servers, add `"defaultTools": ["+codemode"
 
 Text results over 20 KB reach the model with their middle removed around a `…N chars truncated…` marker. The full text is saved to a temporary file named in the result. Codemode scripts receive the complete result and can reduce it before returning output to the model.
 
-Codemode scripts receive the complete MCP `CallToolResult`, including `content`, `structuredContent`, and `isError`. A result with `isError` resolves inside scripts but is reported as an error for direct calls. `image(result['content'][0])` forwards an image block. Server instructions are not part of any tool description; scripts read them with `describe_namespace("mcp__<server>")`, which also returns the server's tool names.
+Codemode scripts receive the complete MCP `CallToolResult`, including `content`, `structuredContent`, and `isError`. A result with `isError` resolves inside scripts but is reported as an error for direct calls. `image(result['content'][0])` forwards an image block. Server instructions are not part of any tool description; `api("<server>")` shows them with the server's tools when they are short, and `describe_namespace("mcp__<server>")` returns them whole with the server's tool names.
 
 ## Use resources
 

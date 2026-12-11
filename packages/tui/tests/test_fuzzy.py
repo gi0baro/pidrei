@@ -142,3 +142,23 @@ def test_matches_slash_separated_provider_model_queries_against_reordered_text()
     result = fuzzy_filter([item], "openai-codex/gpt-5.5", lambda model: f"{model['id']} {model['provider']}")
 
     assert result == [item]
+
+
+def test_adds_the_penalty_to_the_match_score_it_reorders_close_matches_but_not_a_clearly_better_one():
+    items = [
+        {"text": "qwen3.8-27b-draft", "penalty": 40},
+        {"text": "qwen3.8-27b", "penalty": 0},
+        {"text": "llama-3b", "penalty": 20},
+    ]
+
+    def text(item):
+        return item["text"]
+
+    def penalty(item):
+        return item["penalty"]
+
+    # Equal scores keep the input order, so the draft comes first without a penalty.
+    assert [text(item) for item in fuzzy_filter(items, "qwen", text)] == ["qwen3.8-27b-draft", "qwen3.8-27b"]
+    assert [text(item) for item in fuzzy_filter(items, "qwen", text, penalty)] == ["qwen3.8-27b", "qwen3.8-27b-draft"]
+    # "3b" matches llama-3b as a word, qwen3.8-27b only through scattered letters.
+    assert fuzzy_filter(items, "3b", text, penalty)[0]["text"] == "llama-3b"

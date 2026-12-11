@@ -250,6 +250,52 @@ async def test_registers_extension_image_and_classifier_models_with_their_implem
     ]
 
 
+# PiDrei-only: pi spreads the definition into the model, so `rank` and `label`
+# come for free; pidrei builds each model type field by field.
+@pytest.mark.tonio
+async def test_carries_rank_and_label_from_extension_model_definitions_of_every_type():
+    runtime = await create_runtime()
+
+    async def generate_images(model, _context, _options=None):
+        return ok_image_result(model)
+
+    async def classify(_model, _context, _options=None):
+        raise AssertionError("not called")
+
+    runtime.register_provider(
+        "ranked",
+        {
+            "apiKey": "extension-secret",
+            "models": [
+                {
+                    "id": "ranked-chat",
+                    "name": "Ranked chat",
+                    "api": "test-chat",
+                    "baseUrl": "https://chat-proxy.test/v1",
+                    "reasoning": False,
+                    "input": ["text"],
+                    "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
+                    "contextWindow": 1000,
+                    "maxTokens": 100,
+                    "rank": 1,
+                    "label": "chat note",
+                },
+                image_definition("ranked-image", rank=2, label="image note"),
+                classifier_definition("ranked-classifier", rank=3, label="classifier note"),
+            ],
+            "images": {"test-images": SimpleNamespace(generate_images=generate_images)},
+            "classifiers": {"test-classifier": SimpleNamespace(classify=classify)},
+        },
+    )
+
+    chat = runtime.get_model("ranked", "ranked-chat")
+    image = runtime.get_model_of_type("image", "ranked", "ranked-image")
+    classifier = runtime.get_model_of_type("classifier", "ranked", "ranked-classifier")
+    assert (chat.rank, chat.label) == (1, "chat note")
+    assert (image.rank, image.label) == (2, "image note")
+    assert (classifier.rank, classifier.label) == (3, "classifier note")
+
+
 @pytest.mark.tonio
 async def test_generates_images_through_a_native_provider_with_runtime_resolved_auth():
     runtime = await create_runtime()

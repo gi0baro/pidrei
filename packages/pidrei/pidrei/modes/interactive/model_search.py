@@ -1,16 +1,35 @@
 """Mirror of pi coding-agent src/modes/interactive/model-search.ts.
 
-Items are ``{"id", "provider", "name"?}`` records.
+Items are ``{"id", "provider", "name"?, "label"?}`` records; ``label`` is the
+model's own label (`Model.label`).
 """
 
 import re
+
+from pidrei_ai.types import AnyModel
 
 
 def get_model_search_text(item: dict) -> str:
     model_id = item["id"]
     provider = item["provider"]
+    return f"{model_id} {provider} {provider}/{model_id} {provider} {model_id}{_search_suffix(item)}"
+
+
+def _search_suffix(item: dict) -> str:
     name = f" {item['name']}" if item.get("name") else ""
-    return f"{model_id} {provider} {provider}/{model_id} {provider} {model_id}{name}"
+    label = f" {item['label']}" if item.get("label") else ""
+    return f"{name}{label}"
+
+
+# Half a word-boundary match per rank step: a lower rank wins among near-equal matches, while a
+# better match still wins. "3b" must find Llama-3.2-3B (rank 1) before the preset gemma-3-12b,
+# which matches only through "3-12b" and scores about 8 worse.
+RANK_SEARCH_PENALTY = 5
+
+
+def get_model_search_penalty(model: AnyModel) -> float:
+    """Fuzzy-search score penalty for a model's `rank`, to pass as `fuzzy_filter`'s `get_penalty`."""
+    return (model.rank if model.rank is not None else 0) * RANK_SEARCH_PENALTY
 
 
 def get_model_selector_search_text(item: dict) -> str:
@@ -22,8 +41,7 @@ def get_model_selector_search_text(item: dict) -> str:
     """
     model_id = item["id"]
     provider = item["provider"]
-    name = f" {item['name']}" if item.get("name") else ""
-    return f"{provider} {provider}/{model_id} {provider} {model_id}{name}"
+    return f"{provider} {provider}/{model_id} {provider} {model_id}{_search_suffix(item)}"
 
 
 # Python's `\w` is letters, numbers and `_`, so this splits on everything but `\p{L}\p{N}`, as pi.

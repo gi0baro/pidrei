@@ -32,14 +32,18 @@ async def list_models(model_runtime, search_pattern: str | None = None, cancel=N
     # Apply fuzzy filter if search pattern provided
     filtered_models = models
     if search_pattern:
-        filtered_models = fuzzy_filter(models, search_pattern, lambda m: f"{m.provider} {m.id}")
+        filtered_models = fuzzy_filter(
+            models,
+            search_pattern,
+            lambda m: f"{m.provider} {m.id}{f' {m.label}' if m.label else ''}",
+        )
 
     if not filtered_models:
         write_stdout(f'No models matching "{search_pattern}"\n')
         return
 
-    # Sort by provider, then by model id
-    filtered_models.sort(key=lambda m: (m.provider, m.id))
+    # Sort by provider, then by the provider's rank, then by model id
+    filtered_models.sort(key=lambda m: (m.provider, m.rank if m.rank is not None else 0, m.id))
 
     # Calculate column widths
     rows = [

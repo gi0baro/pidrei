@@ -12,7 +12,7 @@ from pidrei_utils.cancel import CancelToken
 from pidrei_utils.timers import Timeout
 
 from ..model_catalog_refresh import refresh_model_catalogs
-from ..model_search import get_distinct_model_name, get_model_selector_search_text
+from ..model_search import get_distinct_model_name, get_model_search_penalty, get_model_selector_search_text
 from ..theme import theme
 from .dynamic_border import DynamicBorder
 from .keybinding_hints import key_display_text, key_hint
@@ -277,13 +277,19 @@ class ModelSelectorComponent(Container):
         if query:
 
             def search_text(item: dict) -> str:
-                default_text = " default" if self._is_default_model(item["model"]) else ""
+                model = item["model"]
+                default_text = " default" if self._is_default_model(model) else ""
                 base = get_model_selector_search_text(
-                    {"id": item["id"], "provider": item["provider"], "name": item["model"].name}
+                    {"id": model.id, "provider": model.provider, "name": model.name, "label": model.label}
                 )
                 return f"{base}{default_text}"
 
-            filtered = fuzzy_filter(self._active_models, query, search_text)
+            filtered = fuzzy_filter(
+                self._active_models,
+                query,
+                search_text,
+                lambda item: get_model_search_penalty(item["model"]),
+            )
             if self._is_default_search(query):
                 default_items = [item for item in self._active_models if self._is_default_model(item["model"])]
                 default_keys = {(item["provider"], item["id"]) for item in default_items}
@@ -336,8 +342,9 @@ class ModelSelectorComponent(Container):
             model_text = theme.fg("accent", item["id"]) if is_selected else item["id"]
             name = get_distinct_model_name(item["id"], item["model"].name)
             name_text = theme.fg("muted", f" ({name})") if name else ""
+            label_text = theme.fg("muted", f" · {item['model'].label}") if item["model"].label else ""
             provider_badge = theme.fg("muted", f"[{item['provider']}]")
-            line = f"{cursor}{current_marker}{model_text}{name_text} {provider_badge}{default_badge}"
+            line = f"{cursor}{current_marker}{model_text}{name_text}{label_text} {provider_badge}{default_badge}"
 
             rows.append(Text(line, 0, 0))
 

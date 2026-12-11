@@ -1204,7 +1204,7 @@ the class, `http.TransportError`, where the exception is still in hand:
   cut mid-stream through two adapters), `test_http_describe_transport_error.py`,
   and the pidrei-only cases in `test_retry.py` and `test_provider_retry.py`.
 
-### `codemode-python` (`codemode/src/runtime/prelude-source.ts`, `runtime/host.ts`, `declarations.ts`, `source.ts`, `coding-agent/src/extensions/codemode/tool.ts`, `execute.ts`, `docs/codemode.md`, the codemode tests)
+### `codemode-python` (`codemode/src/runtime/prelude-source.ts`, `runtime/host.ts`, `declarations.ts`, `discovery.ts`, `source.ts`, `coding-agent/src/extensions/codemode/tool.ts`, `execute.ts`, `index.ts`, `docs/codemode.md`, the codemode tests)
 
 Pi's codemode scripts are JavaScript, run in QuickJS compiled to wasm, one
 worker per script. PiDrei's are Python, run on Monty from a pool the
@@ -1242,6 +1242,71 @@ machinery and the text that shows JavaScript do not.
   - A content block typed as one compact open `TypedDict` (MCP results)
     cannot be narrowed to `ImageBlock` by a `type` check, so `image()`'s
     stub also takes `Mapping[str, Any]`; the runtime validation decides.
+- **Discovery** (1.9.0, `pidrei_codemode/discovery.py` for Pi's
+  `discovery.ts`): the catalog, the searches, the section's budget
+  selection, the namespace budget and index form, the first-sentence and
+  note lengths and the two-level output outline port 1:1. What `api()`
+  writes is PiDrei's own (ruled for 1.9.0):
+  - **The call** is `api(*names, query=None, namespace=None, limit=None)`.
+    Names are positional and may be several; a string that names no
+    namespace or tool is a search, as in Pi. `namespace` and `limit` apply
+    to `query`; `namespace` alone shows the namespace. One scoped search per
+    call, where Pi takes several `{ query, namespace?, limit? }` objects.
+    Hints inside answers use the keyword form.
+  - **The notation** is a second renderer in `discovery.py`, not the stub
+    renderer (whose form is about 2.5 times as long). Every type is written
+    as Python's typing writes it: an object is the dict a functional
+    `TypedDict` takes (quoted keys, `NotRequired[...]`, `Literal[...]`),
+    never `key?: T` or unquoted keys. A tool is its description as `#`
+    lines, then `await tools.<id>(<parameters>) -> <result>`, the
+    parameters as the stubs render them, one per line with a trailing
+    `# note` when any has a note; parameters whose names cannot be keywords
+    are the dict passed with `**`. A titled schema is declared once per
+    answer (`type McpContent = {...}`). Where this says nothing the notation
+    follows the stub renderer (`Never`, `dict[str, T]`, `allOf` as its one
+    renderable part or `Any`).
+  - A change to Pi's compact TypeScript renderer is re-expressed in this
+    one; a change to what an answer contains (which tools, how much of
+    them, in what order) ports as is.
+  - `DiscoveryTool` is plain data with an optional stub `sample`. Hosts
+    that show stub declarations (`describe_tool()`, `search_tools()`, the
+    section) fill it from one `render_tools` pass; `tool_search` builds its
+    catalog without one, so it renders no stubs under the loadout guard.
+  - The discovery catalog is built once before the script starts
+    (`execute_codemode`), not on the first discovery call as in Pi: the
+    discovery calls of one script run in parallel here.
+  - Not ported: `offeredToolsLine()` (its only caller is durable) and the
+    error for a script whose own `const`/`let` hides a global (it rewords a
+    QuickJS error Python does not have).
+- **Loose names** (1.9.0, ruled): Pi's sandbox calls the one tool a member
+  names but for case and punctuation (`tools.Bash`, `models.Classify`).
+  Here that is resolved on the host only: `_call_tool` and the `models.*`
+  lookup in `runtime/host.py` (`_loose_member`), the missing-tool hint
+  pointing to `api("<name>")`, and the MCP extension's loose
+  `_reaches_server`. It covers `call_tool("Bash", ...)` in every
+  configuration and `tools.Bash(...)` with the type check off; with the
+  check on such a script is still rejected before it runs. The type check
+  and the stubs are not touched for it. Namespaces written as members
+  (`tools.mcp__github.get_me()`, `tools.mcp.github.get_me()`) are not
+  ported, nor the dotted-chain join in the script-reach scan: no rewriting
+  of the script before the check, no namespace classes in the stubs. A Pi
+  test of a loose member runs through `call_tool` and with the check off;
+  one of a namespace member is not mirrored.
+- **The description** (1.9.0, ruled): `codemode_description(type_check=...)`
+  is Pi's shrunk text in Python plus PiDrei's five own lines, which stay on
+  every port: the Python subset, keyword arguments only, the type-check
+  paragraph (shown only when scripts are type-checked), `all_settled`, and
+  `has_tool`/`call_tool`. A Pi change to its description lands in the
+  paragraphs that are Pi's sentences.
+- **The `codemode` section** (1.9.0): a `before_agent_start` handler of the
+  extension writes or removes `sections["codemode"]`. `listed`, the direct
+  tools active when the section was last written, is one frozen set rebound
+  whole by the handler and read by `prepare_loadout`. The section renders
+  every callable tool in one pass, in the order the stubs are rendered in
+  when a script runs, so its type names are the stubs'. Left as is, with a
+  comment in `create_codemode_section`: when the callable tools change
+  during a run and two tools generate the same type name, a type-check
+  message can show another number suffix until the next prompt.
 - **JS-only machinery is dropped**: the QuickJS worker, wasm loading, the
   host/worker protocol, the `tools` proxy, promise and microtask handling,
   and the sandbox placements and deterministic runs built on them (Pi
@@ -1333,7 +1398,10 @@ runtime layer from TonIO, httpunk and punkreq.
   each half driven by one reader coroutine (`read_stderr` awaits the async
   `on_stderr`); the reaper calls `end()` once both pipes reached EOF. The
   close ladder runs for any server not yet closed, one already reaped
-  included, and its group stays tracked until the pipes close.
+  included, and its group stays tracked until the pipes close. Once they
+  have, the reaper sends the group SIGTERM whether or not `close()` ran
+  (1.9.0), so a wrapper's server or a helper with pipes of its own does not
+  outlive a server that exited on its own.
 - **The client**: its state (transport, pending requests, incoming request
   tokens) is under one thread lock, and what readers see (`connection_state`,
   the session) is one published view. A pending request is settled exactly
@@ -1481,6 +1549,21 @@ awaits. Here those run on parallel coroutines.
   connection), and the backoff is a bounded `_closed_event.wait`. Time is
   `clock.monotonic`. Everything that can raise is inside its `try`, so the
   watch cannot die with an unretrieved exception.
+- **Which servers `mcp_servers` leaves to the `codemode` section** (1.9.0):
+  Pi's handler reads `pi.getAllTools()` again, right after the codemode
+  handler built its section from its own read; nothing can register a tool
+  between the two there. Here a connection registers its tools from another
+  coroutine, so `_on_before_agent_start` reads the answer from the section
+  the codemode handler wrote, one published string: a server is listed when
+  the section has its `- <namespace>` line. No second read of the tool
+  list, no lock.
+- **A `direct` tool whose parameter names providers reject** (1.9.0,
+  `is_mcp_input_schema_declarable`, a `fullmatch` since Python's `$` also
+  matches before a final newline): it is registered with exposure
+  `codemode` in the server's one `register_tools` batch;
+  `_ensure_discovery_active` computes "a connected server has a demoted
+  tool" from one connection view per server before `update_active_tools`,
+  and `_on_before_agent_start` calls it after the wait.
 - **OAuth**: the refresh and the sign-in are pidrei-mcp's (`mcp-client`).
   `oauth.py` keeps the credential store, whose refresh lock is
   `FileLock(stale=20, renew=True)` (proper-lockfile's renewal) and maps
@@ -1687,12 +1770,13 @@ those model-visible rules into `pidrei_ai/utils/schema/` and keeps
   (all but its JavaScript-only, `bytes`, `schemas` and `draft` cases).
   `shared.test.ts` tests `shared.ts`'s garbage collection: not mirrored.
 
-### `tool-search-unigrams` (`coding-agent/src/extensions/tool-search/tool.ts`)
+### `tool-search-unigrams` (`codemode/src/ranking.ts`; before 1.9.0 `coding-agent/src/extensions/tool-search/tool.ts`)
 
 Pi 1.5.0 tokenises tool-search text with `Intl.Segmenter`, which gives
 dictionary words for Chinese, Japanese and Thai. Python has no word
 segmenter in the stdlib, and PiDrei takes no dependency for one. The
-tokenizer is hand-rolled:
+tokenizer is hand-rolled, and since 1.9.0 lives with the ranker in
+`pidrei_codemode/ranking.py`, as Pi's moved to `codemode/src/ranking.ts`:
 
 - Text is NFC-normalised (`unicodedata.normalize`). Code points whose
   `unicodedata.category` starts with `L`, `M` or `N` are kept; the rest
@@ -1850,3 +1934,24 @@ on the blocking pool, so several calls can be in flight at once.
   already implies it. A pidrei-only case in
   `test_session_selector_path_delete.py` gates two map builds so that a
   complete list's map finishes after a later partial list's.
+
+### `own-app-client` (`coding-agent/src/core/client-identity.ts`, `core/model-runtime.ts`)
+
+Some of Pi's providers sign in with a client the vendor approves per app.
+Pi 1.9.0's Google AI Ultra plan is the first: Google approves each app's
+OAuth client separately, and Pi's is Pi's alone.
+
+- **The feature ports whole, with PiDrei's own client** (ruled for 1.9.0:
+  a missing vendor approval is no reason to leave a feature out, and it is
+  not waited for). The client is registered by the maintainer and lives in
+  `core/client_identity.py` (`PIDREI_GOOGLE_AI_ULTRA_CLIENT`); the coding
+  agent registers the provider with it in `core/model_runtime.py`, as Pi's
+  does with its own. As in `pi-ai`, the provider factory takes the client
+  and is not in `builtin_providers()`.
+- **Pi's client values never appear in PiDrei**: not in code, tests, docs
+  or fixtures. Tests use made-up values.
+- **User-facing text names PiDrei** (the rename rule): "The Google AI Ultra
+  plan is currently unavailable in PiDrei."
+- **Upstream diffs**: a change to the flow, the adapter or the provider
+  ports normally; a change to Pi's client values is skipped. A new provider
+  of this kind needs a client from the maintainer before its unit starts.

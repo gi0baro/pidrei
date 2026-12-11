@@ -99,6 +99,8 @@ class FauxModelDefinition:
     cost: ModelCost | None = None
     context_window: int | None = None
     max_tokens: int | None = None
+    rank: float | None = None
+    label: str | None = None
 
 
 def _random_id(prefix: str) -> str:
@@ -398,6 +400,8 @@ class FauxCore:
                 cost=definition.cost if definition.cost is not None else ModelCost(),
                 context_window=definition.context_window if definition.context_window is not None else 128000,
                 max_tokens=definition.max_tokens if definition.max_tokens is not None else 16384,
+                rank=definition.rank,
+                label=definition.label,
             )
             for definition in definitions
         ]

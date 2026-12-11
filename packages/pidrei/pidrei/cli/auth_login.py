@@ -83,6 +83,11 @@ async def run_auth_login(args: list[str], options: AuthLoginOptions) -> int:
     if auth_type is None:
         terminal.error(unavailable)
         return 1
+    signed_in_label = (
+        provider.auth.oauth.signed_in_label
+        if provider.auth.oauth is not None and provider.auth.oauth.signed_in_label is not None
+        else f"Logged in to {provider.name}"
+    )
     try:
         await model_runtime.login(
             provider.id,
@@ -93,14 +98,14 @@ async def run_auth_login(args: list[str], options: AuthLoginOptions) -> int:
     except Exception as error:
         message = str(error)
         if isinstance(error, CredentialSynchronizationError):
-            terminal.error(f"Logged in to {provider.name}, but local model state could not be synchronized: {message}")
+            terminal.error(f"{signed_in_label}, but local model state could not be synchronized: {message}")
         elif cancel.cancelled or message == "Login cancelled":
             terminal.error("Login cancelled.")
         else:
             terminal.error(f"Failed to log in to {provider.name}: {message}")
         return 1
 
-    action = f"Logged in to {provider.name}" if auth_type == "oauth" else f"Saved API key for {provider.name}"
+    action = signed_in_label if auth_type == "oauth" else f"Saved API key for {provider.name}"
     terminal.write(f"{action}. Credentials saved to {get_auth_path()}")
     await _refresh_provider_catalog(provider, model_runtime, terminal, cancel)
     return 0

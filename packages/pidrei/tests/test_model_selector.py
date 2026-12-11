@@ -38,6 +38,15 @@ def render(selector: ModelSelectorComponent) -> str:
     return strip_ansi("\n".join(selector.render(120)))
 
 
+_LISTED_ROW_RE = re.compile(r"^(→ | {2})(✓ | {2})\S.* \[")
+
+
+def listed_rows(selector: ModelSelectorComponent) -> list[str]:
+    """The model rows, without the cursor and current-model columns."""
+    lines = strip_ansi("\n".join(selector.render(160))).split("\n")
+    return [line[4:].rstrip() for line in lines if _LISTED_ROW_RE.match(line)]
+
+
 @pytest.mark.tonio
 async def test_keeps_the_current_model_marked_while_browsing():
     harness = await create_harness(
@@ -106,6 +115,68 @@ async def test_shows_model_names_that_differ_from_the_id():
         selector.dispose()
     finally:
         harness.cleanup()
+
+
+@pytest.mark.tonio
+async def test_shows_model_labels_and_finds_models_by_them():
+    harness = await create_harness(
+        models=[
+            {"id": "qwen3.8-27b", "label": "preset"},
+            {"id": "z-lab/Qwen3.8-27B-DFlash2-GGUF:Q4_K_M", "label": "hf cache · draft for qwen3.8-27b", "rank": 3},
+        ]
+    )
+    try:
+        provider = harness.get_model("qwen3.8-27b").provider
+        selector = ModelSelectorComponent(
+            fake_tui(), None, harness.session.model_runtime, [], lambda *args: None, lambda *args: None, "draft"
+        )
+
+        assert listed_rows(selector) == [
+            f"z-lab/Qwen3.8-27B-DFlash2-GGUF:Q4_K_M · hf cache · draft for qwen3.8-27b [{provider}]",
+        ]
+        selector.dispose()
+    finally:
+        harness.cleanup()
+
+
+# Orders search matches by rank.
+# llama.cpp's entries for one preset: the preset, its model file from the cache, its draft.
+_RANKED_MODELS = [
+    {"id": "z-lab/Qwen3.8-27B-DFlash2-GGUF:Q4_K_M", "rank": 3},
+    {"id": "unsloth/Qwen3.8-27B-GGUF:Q4_K_M", "rank": 2},
+    {"id": "bartowski/Llama-3.2-3B-Instruct-GGUF:Q4_K_M", "rank": 1},
+    {"id": "qwen3.8-27b"},
+    {"id": "gemma-3-12b"},
+]
+
+
+async def search_ranked_models(query: str) -> list[str]:
+    harness = await create_harness(models=_RANKED_MODELS)
+    try:
+        selector = ModelSelectorComponent(
+            fake_tui(), None, harness.session.model_runtime, [], lambda *args: None, lambda *args: None, query
+        )
+        ids = [row.split(" ")[0] for row in listed_rows(selector)]
+        selector.dispose()
+        return ids
+    finally:
+        harness.cleanup()
+
+
+@pytest.mark.tonio
+async def test_puts_the_lower_rank_first_among_similar_matches():
+    # By score alone, the draft comes before the cached model file.
+    assert await search_ranked_models("27b") == [
+        "qwen3.8-27b",
+        "unsloth/Qwen3.8-27B-GGUF:Q4_K_M",
+        "z-lab/Qwen3.8-27B-DFlash2-GGUF:Q4_K_M",
+    ]
+
+
+@pytest.mark.tonio
+async def test_keeps_a_clearly_better_match_of_a_higher_rank_first():
+    # "3B" is a word in the Llama ID; the presets match only through a 3 and a later b.
+    assert (await search_ranked_models("3b"))[0] == "bartowski/Llama-3.2-3B-Instruct-GGUF:Q4_K_M"
 
 
 @pytest.mark.tonio

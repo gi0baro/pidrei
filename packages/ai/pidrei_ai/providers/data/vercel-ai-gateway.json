@@ -525,9 +525,9 @@
         "allowEmptySignature": true
       },
       "cost": {
-        "input": 0.06,
-        "output": 1.96,
-        "cacheRead": 0.059,
+        "input": 0.5,
+        "output": 3.0,
+        "cacheRead": 0.1,
         "cacheWrite": 0.0
       },
       "contextWindow": 262144,
@@ -4059,6 +4059,40 @@
         "input": 0.1,
         "output": 0.5,
         "cacheRead": 0.004,
+        "cacheWrite": 0.0
+      },
+      "contextWindow": 1048576,
+      "maxTokens": 1048576,
+      "inputLimits": {
+        "images": {
+          "resize": {
+            "maxWidth": 2000,
+            "maxHeight": 2000,
+            "maxBytes": 4718592,
+            "jpegQuality": 80
+          }
+        }
+      },
+      "type": "chat"
+    },
+    "chat:meta/muse-ember-1.1": {
+      "id": "meta/muse-ember-1.1",
+      "name": "Muse Ember 1.1",
+      "api": "anthropic-messages",
+      "baseUrl": "https://ai-gateway.vercel.sh",
+      "provider": "vercel-ai-gateway",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "compat": {
+        "allowEmptySignature": true
+      },
+      "cost": {
+        "input": 0.0,
+        "output": 0.0,
+        "cacheRead": 0.0,
         "cacheWrite": 0.0
       },
       "contextWindow": 1048576,
@@ -9698,40 +9732,6 @@
       "maxTokens": 256000,
       "type": "chat"
     },
-    "chat:stealth/tinsel-alpha": {
-      "id": "stealth/tinsel-alpha",
-      "name": "Tinsel Alpha",
-      "api": "anthropic-messages",
-      "baseUrl": "https://ai-gateway.vercel.sh",
-      "provider": "vercel-ai-gateway",
-      "reasoning": true,
-      "input": [
-        "text",
-        "image"
-      ],
-      "compat": {
-        "allowEmptySignature": true
-      },
-      "cost": {
-        "input": 0.0,
-        "output": 0.0,
-        "cacheRead": 0.0,
-        "cacheWrite": 0.0
-      },
-      "contextWindow": 1048576,
-      "maxTokens": 1048576,
-      "inputLimits": {
-        "images": {
-          "resize": {
-            "maxWidth": 2000,
-            "maxHeight": 2000,
-            "maxBytes": 4718592,
-            "jpegQuality": 80
-          }
-        }
-      },
-      "type": "chat"
-    },
     "chat:stepfun/step-3.7-flash": {
       "id": "stepfun/step-3.7-flash",
       "name": "Step 3.7 Flash",
@@ -9849,9 +9849,9 @@
         "allowEmptySignature": true
       },
       "cost": {
-        "input": 0.1,
-        "output": 0.5,
-        "cacheRead": 0.01,
+        "input": 0.0,
+        "output": 0.0,
+        "cacheRead": 0.0,
         "cacheWrite": 0.0
       },
       "contextWindow": 4194304,

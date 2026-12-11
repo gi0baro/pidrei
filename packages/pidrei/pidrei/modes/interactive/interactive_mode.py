@@ -188,7 +188,7 @@ from .components.themed_text import ThemedText
 from .extension_tui import ExtensionTui, guard_overlay_handle
 from .external_editor import edit_in_external_editor
 from .model_catalog_refresh import refresh_model_catalogs
-from .model_search import get_model_search_text
+from .model_search import get_model_search_penalty, get_model_search_text
 from .program_resume_reporter import ProgramResumeReporter
 from .program_status_reporter import BlockedStatus, ProgramStatusReporter, dialog_blocked_status
 from .theme import (
@@ -430,8 +430,8 @@ def get_program_resume_command(session_manager, resume_flags: Sequence[str]) -> 
 _AUTH_TYPE_ORDER = {"oauth": 0, "api_key": 1}
 
 
-def _create_fuzzy_autocomplete_items(items, prefix, get_search_text, to_autocomplete_item):
-    filtered = fuzzy_filter(items, prefix, get_search_text)
+def _create_fuzzy_autocomplete_items(items, prefix, get_search_text, to_autocomplete_item, get_penalty=None):
+    filtered = fuzzy_filter(items, prefix, get_search_text, get_penalty)
     if not filtered:
         return None
     return [to_autocomplete_item(item) for item in filtered]
@@ -1051,20 +1051,18 @@ class InteractiveMode:
                 else:
                     models = self.session.model_runtime.get_available_snapshot()
 
-                if not models:
-                    return None
-
-                # Create items with provider/id format
-                items = [
-                    {"id": m.id, "provider": m.provider, "name": m.name, "label": f"{m.provider}/{m.id}"}
-                    for m in models
-                ]
-
                 return _create_fuzzy_autocomplete_items(
-                    items,
+                    list(models),
                     prefix,
-                    get_model_search_text,
-                    lambda item: {"value": item["label"], "label": item["id"], "description": item["provider"]},
+                    lambda model: get_model_search_text(
+                        {"id": model.id, "provider": model.provider, "name": model.name, "label": model.label}
+                    ),
+                    lambda model: {
+                        "value": f"{model.provider}/{model.id}",
+                        "label": model.id,
+                        "description": f"{model.provider} · {model.label}" if model.label else model.provider,
+                    },
+                    get_model_search_penalty,
                 )
 
             model_command["getArgumentCompletions"] = get_model_completions
@@ -1555,6 +1553,10 @@ class InteractiveMode:
         initial_messages = self._options.get("initialMessages")
 
         self._show_runtime_diagnostics(startup_diagnostics or [])
+
+        keybindings_error = self._keybindings.get_load_error()
+        if keybindings_error:
+            self.show_warning(keybindings_error)
 
         if migrated_providers:
             self.show_warning(f"Migrated credentials to auth.json: {', '.join(migrated_providers)}")
@@ -6573,7 +6575,16 @@ class InteractiveMode:
         """`first_step` is the caller's UI step that pi runs in the same
         synchronous stretch as this flow's start (the login flows restore the
         editor slot): it applies in this flow's first hold."""
-        action_label = f"Logged in to {provider_name}" if auth_type == "oauth" else f"Saved API key for {provider_name}"
+        if auth_type == "oauth":
+            provider = self.session.model_runtime.get_provider(provider_id)
+            signed_in_label = (
+                provider.auth.oauth.signed_in_label
+                if provider is not None and provider.auth.oauth is not None
+                else None
+            )
+            action_label = signed_in_label if signed_in_label is not None else f"Logged in to {provider_name}"
+        else:
+            action_label = f"Saved API key for {provider_name}"
         # UI steps of the current stretch, applied at the start of its hold (or
         # just before the stretch's await): see `first_step`.
         pending_steps: list = [first_step] if first_step is not None else []
@@ -6909,7 +6920,12 @@ class InteractiveMode:
         """Reached from `_start_provider_login`: mounted here; the OAuth flow
         is spawned."""
         previous_model = self.session.model
-        dialog = LoginDialogComponent(self.ui, provider_id, lambda *_args: None, provider_name)
+        # A provider's own sign-in wording (e.g. "Sign in with ChatGPT") replaces the generic "Login to <provider>".
+        provider = self.session.model_runtime.get_provider(provider_id)
+        login_label = (
+            provider.auth.oauth.login_label if provider is not None and provider.auth.oauth is not None else None
+        )
+        dialog = LoginDialogComponent(self.ui, provider_id, lambda *_args: None, provider_name, login_label)
         self._show_in_editor_slot(dialog)
         self._spawn_flow(self._oauth_login(dialog, provider_id, provider_name, previous_model, on_back))
 
@@ -7046,6 +7062,9 @@ class InteractiveMode:
                 models_json_error = self.session.model_runtime.get_error()
                 if models_json_error:
                     self.show_warning(f"models.json error: {models_json_error}")
+                keybindings_error = self._keybindings.get_load_error()
+                if keybindings_error:
+                    self.show_warning(keybindings_error)
                 self.show_status(
                     "Reloaded keybindings, extensions, skills, prompts, themes, and context files; saved project trust"
                     if saved_implicit_project_trust

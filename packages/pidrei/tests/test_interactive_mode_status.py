@@ -732,8 +732,8 @@ class TestCreateBaseAutocompleteProvider:
     @pytest.mark.tonio
     async def test_matches_model_command_arguments_across_provider_model_order(self):
         models = [
-            SimpleNamespace(id="gpt-5.2-codex", provider="github-copilot", name="GPT-5.2 Codex"),
-            SimpleNamespace(id="gpt-5.5", provider="openai-codex", name="GPT-5.5"),
+            SimpleNamespace(id="gpt-5.2-codex", provider="github-copilot", name="GPT-5.2 Codex", rank=None, label=None),
+            SimpleNamespace(id="gpt-5.5", provider="openai-codex", name="GPT-5.5", rank=None, label=None),
         ]
         fake = _create_base_provider_fake(models=models)
 

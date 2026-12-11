@@ -11,10 +11,10 @@ Resolution order mirrors ADC: an explicit credentials file
 `googleAuthOptions.keyFilename`), then gcloud's well-known user credentials, then
 the GCE/Cloud Run metadata server. Two of the three JSON credential types are
 supported: `authorized_user` (a plain refresh-token grant) and `service_account`
-(a self-signed JWT assertion, hence the `cryptography` dependency — the only
-place in pidrei that needs asymmetric signing). Workload-identity federation
-(`external_account`) and `impersonated_service_account` raise rather than
-half-work; google-auth reaches out to further token exchanges for those.
+(a self-signed JWT assertion, hence the `cryptography` dependency, which the
+Google AI Ultra plan sign-in also uses for its DPoP proofs). Workload-identity
+federation (`external_account`) and `impersonated_service_account` raise rather
+than half-work; google-auth reaches out to further token exchanges for those.
 
 Access tokens are cached until shortly before expiry, keyed by the credential
 they came from: `getRequestHeaders()` caches too, and a token exchange per
@@ -99,9 +99,9 @@ def _sign_assertion(credentials: dict[str, Any], token_uri: str, scope: str) -> 
     if not isinstance(private_key_pem, str) or not isinstance(client_email, str):
         raise GoogleAdcError("Service account credentials are missing client_email or private_key")
 
-    # Imported here, not at module scope: only service-account credentials need
-    # asymmetric signing, and `cryptography` is a compiled extension nothing else
-    # in pidrei pulls in.
+    # Imported here, not at module scope: only service-account credentials and
+    # the Google AI Ultra plan sign-in need asymmetric signing, and
+    # `cryptography` is a compiled extension nothing else in pidrei pulls in.
     from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.asymmetric import padding, rsa
 

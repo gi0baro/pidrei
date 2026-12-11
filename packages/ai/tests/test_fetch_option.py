@@ -17,6 +17,7 @@ import pytest
 
 from pidrei_ai.api.anthropic_messages import stream_simple as stream_anthropic
 from pidrei_ai.api.azure_openai_responses import stream_simple as stream_azure_openai_responses
+from pidrei_ai.api.bedrock_converse_stream import stream_simple as stream_bedrock
 from pidrei_ai.api.google_generative_ai import stream_simple as stream_google_generative_ai
 from pidrei_ai.api.google_vertex import stream_simple as stream_google_vertex
 from pidrei_ai.api.mistral_conversations import stream_simple as stream_mistral
@@ -327,4 +328,18 @@ async def test_passes_fetch_through_stream_simple_to_the_google_genai_sdk_adapte
     assert len(custom.requests) == 2
     assert "https://upstream.test/v1" in str(custom.requests[0].url)
     assert "https://upstream.test/v1" in str(custom.requests[1].url)
+    assert ambient.sends == 0
+
+
+# #12746: the AWS SDK has no fetch hook, so a custom fetch must not be dropped silently.
+@pytest.mark.tonio
+async def test_rejects_a_custom_fetch_for_amazon_bedrock(ambient):
+    custom = CustomFetch(rejected)
+    result = await stream_bedrock(
+        make_model("bedrock-converse-stream"), make_context(), SimpleStreamOptions(fetch=custom, max_retries=0)
+    ).result()
+
+    assert result.stop_reason == "error"
+    assert "Custom fetch is not supported by the Amazon Bedrock adapter" in result.error_message
+    assert custom.requests == []
     assert ambient.sends == 0

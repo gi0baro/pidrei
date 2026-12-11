@@ -13,8 +13,16 @@ message are always strings. A script's value is its last line, not a
 %s %s declaration" (`const`/`let` `tools`/`console`, the globals reached
 through `globalThis`) has no Python form: there is no `console` global and no
 block-scoped declaration, so it joins "assignments to tools affect only that
-script" as a type-checked script rebinding `tools`. Cases with no pi
-counterpart are at the end: the type check, `all_settled`, `call_tool`,
+script" as a type-checked script rebinding `tools`. pi's "calls the one tool a member names
+but for case and punctuation" runs through `call_tool` with the type check on
+and through `tools.<Name>()` with it off (with it on, the script is rejected),
+without pi's namespace written as a member (`tools.mcp__radius.MembersList()`)
+and its JS proxy identity (`tools.Echo === tools.echo`). Not mirrored: "reads a
+dotted namespace as the flat tool names below it" (namespaces written as
+members are not ported) and "says when the script's own declaration hides a
+global" (it rewords a QuickJS error Python does not have: at top level
+`api = await api('x')` calls the global, then rebinds the name). Cases with no
+pi counterpart are at the end: the type check, `all_settled`, `call_tool`,
 refused positional arguments, dropped `None` arguments, the execution cap and
 output merging.
 
@@ -443,21 +451,52 @@ async def test_cancels_unawaited_calls_when_the_script_ends(make_sandbox):
 
 
 @pytest.mark.tonio
+async def test_calls_the_one_tool_a_name_means_but_for_case_and_punctuation(make_sandbox):
+    async def found(_args):
+        return "found"
+
+    async def classify(_args, _kwargs):
+        return "classified"
+
+    tools = [echo, tool("web-search", found)]
+    # `call_tool` names the tool in a string, which the type check does not read.
+    called = await make_sandbox(tools).execute("await call_tool('WebSearch')")
+    assert called.ok and called.value == "found"
+    unchecked = await make_sandbox(tools, type_check=False).execute("[await tools.Echo(x=1), await tools.WebSearch()]")
+    assert unchecked.ok and unchecked.value == [{"x": 1}, "found"]
+    models = make_sandbox(globals=[CodemodeGlobal("models.classify", classify)], type_check=False)
+    classified = await models.execute("await models.Classify()")
+    assert classified.ok and classified.value == "classified"
+    # With the check on, a member spelled that way is still rejected before the script runs.
+    checked = await make_sandbox(tools).execute("await tools.WebSearch()")
+    assert not checked.ok
+    assert checked.error.stack.startswith(TYPE_CHECK_FAILED)
+
+
+@pytest.mark.tonio
 async def test_names_close_matches_when_a_script_calls_a_tool_that_does_not_exist(make_sandbox):
-    sandbox = make_sandbox([echo, tool("web-search", _echo)], type_check=False)
+    sandbox = make_sandbox([echo, tool("e-cho", _echo), tool("web-search", _echo)], type_check=False)
 
     async def attempt(expression: str):
         result = await sandbox.execute(expression)
         return result.value if result.ok else result.error.message
 
+    # Two tools are spelled `echo` but for punctuation: neither is called.
     expected = (
-        "tools.Echo does not exist. Did you mean tools.echo? ALL_TOOLS lists every tool; search_tools(query) "
-        'finds tools by topic. Check for a tool with has_tool("Echo").'
+        "tools.Echo does not exist. Did you mean tools.echo, tools.e_cho? ALL_TOOLS lists every tool. "
+        'Check for a tool with has_tool("Echo").'
     )
     assert await attempt("await tools.Echo()") == expected
     assert await attempt("await call_tool('Echo')") == expected
-    assert "Did you mean tools.web_search?" in await attempt("await tools.websearch()")
-    assert "Available: echo, web_search." in await attempt("await tools.nothing()")
+    assert "Did you mean tools.web_search?" in await attempt("await tools.search()")
+
+    async def api(_args, _kwargs):
+        return ""
+
+    with_api = make_sandbox([echo], globals=[CodemodeGlobal("api", api)], type_check=False)
+    missing = await with_api.execute("await tools.billing()")
+    assert 'await api("billing") shows the APIs it may mean.' in missing.error.message
+    assert "Available: echo, e_cho, web_search." in await attempt("await tools.nothing()")
     assert await attempt("[has_tool('echo'), has_tool('nothing')]") == [True, False]
     # Reading a member without calling it is Monty's own AttributeError.
     read = await sandbox.execute("f = tools.nothing")

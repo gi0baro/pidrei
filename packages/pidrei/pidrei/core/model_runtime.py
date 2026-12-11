@@ -36,7 +36,11 @@ from pidrei_ai.auth.types import (
     LoginOptions,
 )
 from pidrei_ai.models_store import ModelsStore
-from pidrei_ai.providers.all import builtin_providers, get_builtin_model_data_generated_at
+from pidrei_ai.providers.all import (
+    builtin_providers,
+    get_builtin_model_data_generated_at,
+    google_ai_ultra_provider,
+)
 from pidrei_ai.providers.openrouter import personalize_openrouter_catalog
 from pidrei_ai.registry import (
     ModelsRefreshOptions,
@@ -83,6 +87,7 @@ from pidrei_utils.cancel import CancelToken, combine_cancel_tokens
 from ..config import get_agent_dir
 from ..utils.abort import operation_cancel
 from .auth_storage import AuthStorage
+from .client_identity import PIDREI_GOOGLE_AI_ULTRA_CLIENT
 from .model_config import ModelConfig
 from .models_store import FileModelsStore, InMemoryCodingAgentModelsStore
 from .provider_composer import (
@@ -382,7 +387,7 @@ class ModelRuntime:
             )
             if provider.id == "openrouter"
             else with_remote_catalog(provider, options.catalog_base_url, builtin_model_data_generated_at)
-            for provider in builtin_providers()
+            for provider in [*builtin_providers(), google_ai_ultra_provider(PIDREI_GOOGLE_AI_ULTRA_CLIENT)]
         ]
         self._init_state(
             runtime_credentials,

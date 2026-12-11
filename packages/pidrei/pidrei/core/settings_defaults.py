@@ -72,7 +72,7 @@ SETTINGS_DEFAULTS = _frozen(
         },
         "codemode": {
             "mode": "on",
-            "inlineBudget": 3000,
+            "inlineBudget": 0,
             "typeCheck": True,
         },
         "cacheWarming": "idle",

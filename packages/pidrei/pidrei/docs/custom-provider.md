@@ -215,6 +215,20 @@ know the provider's cache lifetime; without it that model is never
 cache-warmed. Likewise set `compat` switches only for differences verified
 against the real server.
 
+Set `rank` and `label` when a catalog lists the same model more than once, or
+lists entries users rarely want. `/model` and `/scoped-models` show `label`
+next to the model ID, and model search matches it. A higher `rank` (default 0)
+moves the model below similar search matches, while a clearly better match
+still wins. `--list-models` sorts by rank within each provider, and a fuzzy
+`--model` pattern that matches several models picks the lowest rank first.
+
+`rank` is one scale across all providers, not an order within your provider:
+search and `--model` compare it between models of different providers. A model
+with rank 1 sorts below similar matches from every provider that leaves `rank`
+unset, and a fuzzy `--model` pattern without a provider prefix picks it only
+when no lower-ranked model matches. Give a rank only to entries that are second
+choices for everyone, such as duplicates and helper models.
+
 ## Authentication
 
 `ProviderAuth` describes what a credential is and how to obtain it — an API key
@@ -279,7 +293,9 @@ returning `http.Response(status, headers=..., json=...)` or a response with a
 streaming body; the implementation closes whatever response it receives. A
 wrapper that reuses a built-in implementation sets the option on the options
 it forwards. WebSocket transports ignore it, and the Google Vertex
-implementation's ADC token requests do not go through it.
+implementation's ADC token requests do not go through it. The Amazon Bedrock
+implementation is the exception: it cannot send through `fetch`, so a custom
+one ends the stream with an error before any request is sent.
 
 Write your own stream only when none fits, and study `pidrei_ai/api/` first.
 The context it receives is a normalized transcript: read the system prompt and

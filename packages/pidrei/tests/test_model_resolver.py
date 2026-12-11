@@ -96,9 +96,15 @@ class MockRuntime:
         return self.has_configured_auth
 
 
-def _reference_model(provider: str, id: str):
+def _reference_model(provider: str, id: str, rank: int | None = None):
     return make_model(
-        provider, id, base_url="https://example.invalid", reasoning=True, context_window=128000, max_tokens=8192
+        provider,
+        id,
+        base_url="https://example.invalid",
+        reasoning=True,
+        context_window=128000,
+        max_tokens=8192,
+        rank=rank,
     )
 
 
@@ -124,6 +130,10 @@ REFERENCE_CATALOG = [
     _reference_model("gw-b", "zz:free"),
     # URL-derived provider id containing "/" (#11394)
     _reference_model("llama=http://host:10800", "unsloth/qwen-gguf:BF16"),
+    # llama.cpp's entries for one preset: the preset, its model file from the cache, and its draft.
+    _reference_model("llama.cpp", "qwen3.8-27b"),
+    _reference_model("llama.cpp", "unsloth/Qwen3.8-27B-GGUF:Q4_K_M", 2),
+    _reference_model("llama.cpp", "z-lab/Qwen3.8-27B-DFlash2-GGUF:Q4_K_M", 3),
 ]
 
 
@@ -285,6 +295,11 @@ REFERENCE_CASES = [
     ReferenceCase("explicit provider accepts its own prefix", "GW-B/shared", {"model": "gw-b/shared"}, provider="gw-b"),
     ReferenceCase("explicit provider allows fuzzy matches", "4o", {"model": "openai/gpt-4o"}, provider="openai"),
     ReferenceCase("explicit provider never leaves the provider", "gpt-4o", "not-found", provider="gw-a"),
+    # Reverse ID order alone would pick the draft (z-lab/...).
+    ReferenceCase("fuzzy matches prefer the lowest rank", "qwen3.8", {"model": "llama.cpp/qwen3.8-27b"}),
+    ReferenceCase(
+        "rank orders fuzzy matches inside an explicit provider", "llama.cpp/27b", {"model": "llama.cpp/qwen3.8-27b"}
+    ),
 ]
 
 

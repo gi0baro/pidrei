@@ -46,7 +46,8 @@ The result starts with `Script completed` or `Script failed`, the wall time, and
 | `exit()` | End the script successfully. |
 | `store(key, value)` / `load(key)` | Keep small JSON values across `codemode` calls. See [Store values](#store-values). |
 | `await all_settled(*calls)` | Wait for every call and return `{'status': 'fulfilled', 'value': ...}` or `{'status': 'rejected', 'reason': ...}` for each, in order. `asyncio.gather()` raises on the first failure instead. |
-| `ALL_TOOLS` | Every callable tool as `{'name': ..., 'description': ...}`, including tools the description does not list. |
+| `await api(*names, query=None, namespace=None, limit=None)` | Look up tool APIs. See [Find tools](#find-tools). |
+| `ALL_TOOLS` | Every callable tool as `{'name': ..., 'description': ...}`, including tools the prompt does not list. |
 | `has_tool(name)` | Whether a tool with this identifier can be called. |
 | `await call_tool(name, **args)` | Call a tool whose identifier is computed at run time; the same as `await tools.<name>(**args)`. |
 | `await search_tools(query, limit=8, namespace=None)` | Rank callable tools by relevance (BM25). Returns a list of `{'name': ..., 'description': ...}`. |
@@ -63,6 +64,8 @@ source = await tools.read(path="src/app.py", limit=50)
 ```
 
 A tool with a parameter whose name is not a valid identifier takes its arguments as a dict: `await tools.search(**{'max-results': 5})`. `has_tool()`, `call_tool()` and `describe_tool()` take the identifier too, the form `ALL_TOOLS` and `search_tools()` return.
+
+A name that differs from exactly one tool's only in case and punctuation calls that tool through `call_tool()` (`call_tool("Bash", command="ls")` calls `bash`), since models trained on other harnesses write such names. Written as a method (`tools.Bash(...)`), such a name is rejected by the type check before the script runs; with `codemode.typeCheck` set to `false` it calls the tool too.
 
 What a call returns depends on the tool:
 
@@ -84,7 +87,22 @@ for result in results:
         text(f"failed: {result['reason']}")
 ```
 
-The `codemode` description lists tools with their Python declarations, grouped by namespace (for example one MCP server); which tools it lists and how much room they get is set in [Settings](#settings). Tools with `deferred` exposure, which includes MCP tools with the default `codemode` exposure, are never listed, so the description stays the same while MCP servers connect. Scripts find unlisted tools with `search_tools()`, `describe_tool()`, `describe_namespace()`, or by filtering `ALL_TOOLS`. Tool declarations in the description, `describe_tool()`, and `ALL_TOOLS` carry the tools' prompt guidelines, since the system prompt rules only cover declared tools.
+## Find tools
+
+The `codemode` tool's description does not list tools. While the tool is active, the `codemode` section of the system prompt names the tools scripts can call and lists their namespaces (for example one MCP server) one line each. Tools with `deferred` exposure, which includes MCP tools with the default `codemode` exposure, are not named, but their namespaces are listed; MCP servers that have not connected yet are listed in the `mcp_servers` section. pidrei updates the section when a prompt starts and appends it to the conversation when it changed. Declarations are listed only within `codemode.inlineBudget` (estimated tokens, default 0, see [Settings](#settings)), except for the tools `only` mode hides from the model.
+
+Scripts look up APIs with `await api(...)`, which answers in a compact Python notation: types as Python's typing writes them, a dict as the dict a `TypedDict` takes (`{'repo': str, 'tag': NotRequired[str]}`), and each tool as its description in `#` lines followed by `await tools.<name>(<parameters>) -> <result>`. Parameter notes are trailing `#` comments. It takes:
+
+- names, as positional arguments, each one of:
+  - a namespace, in any spelling (`mcp__github`, `github`, `GitHub`): its tools' signatures, or the names of its tools when they would take more than about 6,000 characters;
+  - a tool by name (`mcp__github__get_me`, `github.get_me`, or `get_me` for up to five tools of that name): its whole description and signature;
+  - any other string: a search for it.
+- `query="what you want to do"`: the best matches (default 6, or `limit=`), the first two as signatures and the rest one line each. With `namespace=`, the search stays within that namespace, and a namespace small enough to show whole is shown whole.
+- `namespace=` without a query: the namespace.
+
+One call takes several names and one search; call `api()` again for another search within a namespace. Signatures show the first sentence of a description, marked `…` when there is more (search hits show up to 600 characters whole), and parameter notes up to 120 characters; outputs in lists are shown two levels deep. Ask for everything at once, as the script's last line: `await api("github", query="latest release")`. `search_tools()`, `describe_tool()`, `describe_namespace()`, and `ALL_TOOLS` answer as before.
+
+While `codemode` is active, `codemode.mode` (see [Settings](#settings)) decides how the other tools are presented. With `on` (default) declared tools stay declared, and the descriptions of those that return a value say how scripts call them and what the call returns; tools that return their text say nothing, as text is the default. With `only` they are hidden from the model and listed in the `codemode` section instead, so the model calls them through scripts. Tool declarations in the `codemode` section, `api()`, `describe_tool()`, and `ALL_TOOLS` carry the tools' prompt guidelines, since the system prompt rules only cover declared tools.
 
 ## Store values
 
@@ -353,8 +371,8 @@ The `codemode` section of `settings.json`:
 
 | Setting | Type | Default | Description |
 |---|---|---|---|
-| `codemode.mode` | `"on"` \| `"only"` | `"on"` | How the `codemode` tool presents tools while it is active. `on`: declared tools get a note on calling them from scripts appended to their description, and `codemode` lists only tools that are not declared. `only`: `codemode` lists every tool scripts can call, and active built-in and extension tools are hidden from the model, so it reaches them through `codemode`. |
-| `codemode.inlineBudget` | number | `3000` | Estimated tokens (characters / 4) the `codemode` tool's description may spend on tool declarations. Tools that do not fit are left out and found with `search_tools()`. `0` lists only namespaces. |
+| `codemode.mode` | `"on"` \| `"only"` | `"on"` | How the `codemode` tool presents tools while it is active. `on`: declared tools that return a value get a note on calling them from scripts appended to their description, and the `codemode` prompt section lists only tools that are not declared. `only`: the section also lists the active built-in and extension tools with their declarations, and they are hidden from the model, so it reaches them through `codemode`. |
+| `codemode.inlineBudget` | number | `0` | Estimated tokens (characters / 4) the `codemode` prompt section may spend on tool declarations. Tools that do not fit are named, or only their namespace is listed, and scripts look up their APIs with `api()`. |
 | `codemode.typeCheck` | boolean | `true` | Type-check scripts before they run. With `false`, a mistake such as an unknown keyword argument fails only when the call is reached, after the calls before it have run. |
 
 ## Limits

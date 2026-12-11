@@ -47,6 +47,7 @@ from pidrei.extensions.tool_search.tool import TOOL_SEARCH_DESCRIPTION
 from pidrei_agent.types import AgentToolResult
 from pidrei_ai.providers.faux import faux_assistant_message, faux_tool_call
 from pidrei_ai.types import ImageContent
+from pidrei_ai.utils.transcript import get_current_tools
 from pidrei_mcp import LATEST_PROTOCOL_VERSION, create_mcp_tool_name
 from pidrei_mcp.testing import create_in_memory_transport_pair
 
@@ -169,7 +170,9 @@ async def harnesses():
 
 def releasing_on(event_name: str, release: tonio.Event):
     """An extension that releases a held server when `event_name` is emitted;
-    loaded before the MCP extension, its handler runs first."""
+    loaded before the MCP extension, its handler runs first. `setup_slow` loads
+    it after the codemode extension, so a server released at
+    `before_agent_start` connects after the `codemode` section was written."""
 
     async def extension(pi) -> None:
         async def handler(_event, _ctx):
@@ -285,13 +288,21 @@ async def setup(
     without_tool_search: bool = False,
     description: str | None = None,
     instructions: str | None = None,
+    notified: tonio.Event | None = None,
 ):
     """`allowed_tool_names`/`excluded_tool_names` are `--tools` and
     `--exclude-tools`; `session_manager` is a session to continue;
-    `wait_for_tools` waits for `mcp__docs__search` to register."""
+    `wait_for_tools` waits for `mcp__docs__search` to register; `notified`
+    is set after each notification is recorded."""
     created, _releases = harnesses
     calls: list[str] = []
     notifications: list[str] = []
+
+    def notify(message: str, *_rest: Any) -> None:
+        notifications.append(message)
+        if notified is not None:
+            notified.set()
+
     servers: list = []
     config: dict[str, Any] = {"url": "http://unused.invalid", "exposure": exposure}
     if tool_exposure:
@@ -327,7 +338,7 @@ async def setup(
             *([] if without_tool_search else [create_tool_search_extension()]),
             create_mcp_extension(load_config=load_config, create_transport=create_transport),
         ],
-        extension_bindings=ui_bindings(notifications),
+        extension_bindings=ui_bindings(notify=notify),
     )
     created.append(harness)
     # The first prompt waits only for servers with direct tools; wait for the others here.
@@ -345,12 +356,12 @@ def declared_tool_names(harness) -> list[str]:
     ]
 
 
-def servers_section(harness) -> str | None:
-    """The `mcp_servers` prompt section as the model currently has it."""
+def servers_section(harness, name: str = MCP_SERVERS_SECTION) -> str | None:
+    """A prompt section as the model currently has it: `mcp_servers` unless `name` says otherwise."""
     section = None
     for message in harness.session.messages:
-        if message.role == "system" and message.sections and MCP_SERVERS_SECTION in message.sections:
-            section = message.sections[MCP_SERVERS_SECTION]
+        if message.role == "system" and message.sections and name in message.sections:
+            section = message.sections[name]
     return section
 
 
@@ -656,6 +667,42 @@ async def test_declares_directly_exposed_mcp_tools_to_the_model(harnesses, chang
 
 
 @pytest.mark.tonio
+async def test_reaches_a_direct_mcp_tool_whose_parameter_names_providers_reject_from_codemode_and_says_so(
+    harnesses, changes
+):
+    tools = [
+        *SERVER_TOOLS,
+        {
+            "name": "vector",
+            "description": "Vector search.",
+            "inputSchema": {"type": "object", "properties": {"$vectorSearch": {}}},
+        },
+    ]
+    notified = tonio.Event()
+    harness, calls, _servers, notifications = await setup(
+        harnesses, changes, "direct", lambda: tools, built_in_tools=["tool_search"], notified=notified
+    )
+    harness.set_responses(
+        [
+            faux_assistant_message([faux_tool_call("tool_search", {"query": "vector"})], stop_reason="toolUse"),
+            codemode_call("await tools.mcp__docs__vector()"),
+            faux_assistant_message("done"),
+        ]
+    )
+
+    await harness.session.prompt("go")
+
+    # tool_search cannot declare it, and codemode is activated for it.
+    assert "mcp__docs__vector" not in declared_tool_names(harness)
+    assert "mcp__docs__vector" not in harness.session.get_active_tool_names()
+    assert "codemode" in harness.session.get_active_tool_names()
+    assert "vector:{}" in calls
+    # The startup report runs detached once the server is ready.
+    await notified.wait(_WAIT_S)
+    assert "docs: vector only reachable from codemode (parameter names providers reject)" in "\n".join(notifications)
+
+
+@pytest.mark.tonio
 @pytest.mark.parametrize("exposure", ["direct", "codemode"])
 async def test_withdraws_and_restores_mcp_tools_the_server_changes(harnesses, changes, exposure):
     tools = SERVER_TOOLS
@@ -805,8 +852,9 @@ aliases = [await describe_namespace(name) for name in ['docs', 'mcp__docs']]
         "same_for_aliases": True,
         "none": None,
     }
-    # The system prompt lists the server with its configured description rather than its instructions.
-    assert "- mcp__docs (codemode): Search the product docs" in servers_section(harness)
+    # The codemode section lists the connected server with its configured description rather than its instructions.
+    assert "- mcp__docs: Search the product docs" in servers_section(harness, "codemode")
+    assert servers_section(harness) is None
 
 
 @pytest.mark.tonio
@@ -987,9 +1035,9 @@ async def setup_slow(
     harness = await create_harness(
         initial_active_tool_names=[],
         extension_factories=[
-            *([releasing_on(release_on, release)] if release_on and release is not None else []),
             create_codemode_extension(),
             create_tool_search_extension(),
+            *([releasing_on(release_on, release)] if release_on and release is not None else []),
             create_mcp_extension(
                 load_config=load_config, create_transport=create_transport, startup_wait_ms=startup_wait_ms
             ),
@@ -1041,11 +1089,14 @@ async def test_lists_a_server_before_it_connects_and_appends_its_summary_with_th
     await harness.session.prompt("second")
 
     system_messages = [message for message in harness.session.messages if message.role == "system"]
-    # The first request lists the server by name; its summary follows as an appended patch.
+    # The first request lists the server by name; once connected, the codemode section lists it with its summary,
+    # as an appended patch.
     assert len(system_messages) == 2
     assert "- mcp__slow (codemode)\n" in system_messages[0].sections[MCP_SERVERS_SECTION]
-    assert list(system_messages[1].sections) == [MCP_SERVERS_SECTION]
-    assert "- mcp__slow (codemode): Slow docs." in system_messages[1].sections[MCP_SERVERS_SECTION]
+    assert "codemode" not in system_messages[0].sections
+    assert set(system_messages[1].sections) == {MCP_SERVERS_SECTION, "codemode"}
+    assert system_messages[1].sections[MCP_SERVERS_SECTION] is None
+    assert "\n- mcp__slow: Slow docs.\n" in system_messages[1].sections["codemode"]
     first_assistant = next(
         index for index, message in enumerate(harness.session.messages) if message.role == "assistant"
     )
@@ -1068,7 +1119,40 @@ async def test_waits_for_servers_with_direct_tools_before_listing_the_servers(ha
 
     await harness.session.prompt("start")
 
+    # The servers connected meanwhile stay in the servers section until the next prompt.
     assert "- mcp__slow (codemode): Slow docs." in servers_section(harness)
+    assert servers_section(harness, "codemode") is None
+
+
+@pytest.mark.tonio
+async def test_keeps_direct_tools_declared_in_mode_only_until_a_codemode_section_lists_them(harnesses, changes):
+    release = held(harnesses)
+    harness, *_ = await setup_slow(
+        harnesses,
+        changes,
+        exposure="direct",
+        tool_exposure={"shot": "codemode"},
+        release=release,
+        release_on="before_agent_start",
+    )
+    harness.settings_manager.apply_overrides({"codemode": {"mode": "only"}})
+    request_tools: list[list[str]] = []
+
+    async def record(context, *_rest):
+        request_tools.append([tool.name for tool in get_current_tools(context.messages)])
+        return faux_assistant_message("ok")
+
+    harness.set_responses([record, record])
+
+    # The server connects while the first prompt waits, after the codemode section was written.
+    await harness.session.prompt("first")
+    assert "mcp__slow__search" in request_tools[0]
+    assert "mcp__slow__search" not in (servers_section(harness, "codemode") or "")
+
+    # The next prompt's section lists it, and the request leaves it out.
+    await harness.session.prompt("second")
+    assert "mcp__slow__search" not in request_tools[1]
+    assert "### `mcp__slow__search`" in servers_section(harness, "codemode")
 
 
 @pytest.mark.tonio
@@ -1082,13 +1166,16 @@ async def test_leaves_servers_with_only_direct_tools_out_of_the_servers_section(
 
 
 @pytest.mark.tonio
-async def test_waits_for_the_servers_a_codemode_script_names(harnesses, changes):
+# pi also reads `tools.mcp.slow.search`: namespaces written as members are not ported. The cased spelling
+# goes through `call_tool`, since the type check rejects `tools.MCP__Slow__Search` before the script runs.
+@pytest.mark.parametrize("call", ["tools.mcp__slow__search(query='q')", "call_tool('MCP__Slow__Search', query='q')"])
+async def test_waits_for_the_servers_a_codemode_script_names(harnesses, changes, call):
     harness, calls, _notifications = await setup_slow(
         harnesses, changes, release=held(harnesses), release_on="tool_call"
     )
     harness.set_responses(
         [
-            codemode_call("(await tools.mcp__slow__search(query='q')).get('structuredContent')"),
+            codemode_call(f"(await {call}).get('structuredContent')"),
             faux_assistant_message("done"),
         ]
     )

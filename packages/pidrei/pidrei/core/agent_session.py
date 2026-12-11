@@ -493,6 +493,7 @@ class ToolInfo:
     namespace: ToolNamespace | None = None
     annotations: ToolAnnotations | None = None
     reaches_tools: Callable[[dict[str, Any]], Awaitable[ToolReach]] | None = None
+    output_schema: dict[str, Any] | None = None
 
 
 @dataclass(slots=True, frozen=True)
@@ -1938,12 +1939,13 @@ class AgentSession:
         return [tool.name for tool in self._get_callable_tools()]
 
     def get_all_tools(self) -> list[ToolInfo]:
-        """All configured tools with parameter schema, prompt guidelines, exposure, and source metadata."""
+        """All configured tools with parameter and output schemas, prompt guidelines, exposure, and source metadata."""
         return [
             ToolInfo(
                 name=entry.definition.name,
                 description=entry.definition.description,
                 parameters=entry.definition.parameters,
+                output_schema=entry.definition.output_schema,
                 prompt_guidelines=entry.definition.prompt_guidelines,
                 source_info=entry.source_info,
                 exposure=self._get_tool_exposure(entry.definition.name),

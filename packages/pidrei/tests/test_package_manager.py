@@ -1284,6 +1284,81 @@ async def test_update_check_bounds_its_git_reads_and_disables_the_ls_remote_prom
     ]
 
 
+def stub_git_remote_moved(dirs) -> list[tuple[list[str], str | None]]:
+    """Every checkout is at OLD_COMMIT and its remote branch at NEW_COMMIT; a
+    pinned ref fetches as OLD_COMMIT. Returns the recorded (args, cwd) calls."""
+    calls: list[tuple[list[str], str | None]] = []
+
+    async def run_command(_command: str, args: list[str], *, cwd: str | None = None, **_options) -> str:
+        calls.append((args, cwd))
+        if args in (["rev-parse", "HEAD"], ["rev-parse", "FETCH_HEAD^{commit}"]):
+            return f"{OLD_COMMIT}\n"
+        if args == ["rev-parse", "--abbrev-ref", "@{upstream}"]:
+            return "origin/main\n"
+        if args == ["ls-remote", "origin", "refs/heads/main"]:
+            return f"{NEW_COMMIT}\trefs/heads/main\n"
+        return ""
+
+    dirs.manager._run_command = run_command
+    return calls
+
+
+@pytest.mark.tonio
+async def test_should_not_install_or_check_autoload_disabled_project_deltas_over_user_packages(dirs):
+    """pi's case uses a pinned npm package; here a pinned git one. Its update
+    re-reconciles the pinned user checkout, so instead of pi's "no command
+    ran" the case asserts that nothing touches the project's install path."""
+    user_path = os.path.join(dirs.agent_dir, "git", "github.com", "user", "repo")
+    os.makedirs(user_path)
+    dirs.settings.set_packages(["git:github.com/user/repo@v1.0.0"])
+    dirs.settings.set_project_packages(
+        [{"source": "git:github.com/user/repo", "autoload": False, "extensions": ["-extensions/foo.py"]}]
+    )
+    calls = stub_git_remote_moved(dirs)
+
+    await dirs.manager.update()
+    await dirs.manager.update("git:github.com/user/repo")
+
+    project_git_root = os.path.join(dirs.root, ".pidrei", "git")
+    assert (["fetch", "origin", "v1.0.0"], user_path) in calls
+    assert all(cwd == user_path for _args, cwd in calls)
+    assert not os.path.exists(project_git_root)
+
+    # A stale project copy from earlier versions must not trigger an update notice.
+    os.makedirs(os.path.join(project_git_root, "github.com", "user", "repo"))
+    assert await dirs.manager.check_for_available_updates() == []
+
+
+@pytest.mark.tonio
+async def test_should_update_autoload_disabled_project_packages_without_a_user_package(dirs):
+    """pi's case installs an npm package into `.pi/npm`; here a git one is cloned into `.pidrei/git`."""
+    dirs.settings.set_project_packages([{"source": "git:github.com/user/repo", "autoload": False}])
+    calls = stub_git_remote_moved(dirs)
+
+    await dirs.manager.update()
+
+    project_path = os.path.join(dirs.root, ".pidrei", "git", "github.com", "user", "repo")
+    clones = [args for args, _cwd in calls if args[0] == "clone"]
+    assert clones == [["clone", "https://github.com/user/repo", project_path]]
+
+
+# pidrei-only: pi dedupes the project and user entries before its update check
+# (`dedupePackages`); its suite has no case for a package configured in both scopes.
+
+
+@pytest.mark.tonio
+async def test_update_check_reports_a_package_configured_in_both_scopes_once(dirs):
+    for root in (dirs.agent_dir, os.path.join(dirs.root, ".pidrei")):
+        os.makedirs(os.path.join(root, "git", "github.com", "user", "repo"))
+    dirs.settings.set_packages(["git:github.com/user/repo"])
+    dirs.settings.set_project_packages(["git:github.com/user/repo"])
+    stub_git_remote_moved(dirs)
+
+    updates = await dirs.manager.check_for_available_updates()
+
+    assert [(update.source, update.scope) for update in updates] == [("git:github.com/user/repo", "project")]
+
+
 # pidrei-only: pi's isOfflineModeEnabled accepts only 1/true/yes; any other value is online.
 @pytest.mark.parametrize(
     ("value", "expected"),

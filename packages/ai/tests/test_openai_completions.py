@@ -252,7 +252,7 @@ async def test_reads_top_level_reasoning_tokens_when_completion_tokens_details_h
             },
         },
     ]
-    model = get_builtin_model("github-copilot", "gemini-4-argon")
+    model = get_builtin_model("github-copilot", "gemini-4-carbon")
     assert model is not None
     result = await consume(FakeClient(chunk_body(chunks)), model)
 
@@ -572,7 +572,7 @@ async def capture_simple_params(model: Model, reasoning: str | None) -> dict:
 # #12019 (pi: openai-completions-tool-choice.test.ts)
 @pytest.mark.tonio
 async def test_sends_reasoning_effort_for_github_copilot_completions_models_with_effort_levels():
-    model = get_builtin_model("github-copilot", "gemini-4-argon")
+    model = get_builtin_model("github-copilot", "gemini-4-carbon")
     assert model is not None
 
     assert (await capture_simple_params(model, "low"))["reasoning_effort"] == "low"

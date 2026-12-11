@@ -25,6 +25,7 @@ _RESPONSE_HEADERS = {
     "content-type": "text/html; charset=utf-8",
     "cache-control": "no-store",
 }
+_BAD_REQUEST_HEADERS = {"content-type": "text/plain; charset=utf-8"}
 
 
 @dataclass(slots=True)
@@ -159,7 +160,14 @@ async def _serve_connection(server: CallbackServer, stream: Any, handle: Callbac
         async with connection:
             async for request in connection:
                 await request.read()  # an OAuth redirect carries no body; drain for keep-alive
-                response = await handle(_to_callback_request(request))
+                try:
+                    callback_request = _to_callback_request(request)
+                except ValueError:
+                    # Any local process can send a target that is no URL (`//[/callback`); pi's handlers
+                    # parse it with `new URL()`. It gets a 400 instead of a dropped connection.
+                    await request.respond(400, headers=_BAD_REQUEST_HEADERS, body=b"Bad request")
+                    continue
+                response = await handle(callback_request)
                 try:
                     await request.respond(
                         response.status,

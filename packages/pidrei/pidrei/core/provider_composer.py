@@ -394,6 +394,8 @@ def _extension_model_from_definition(
             cost=cost,
             input_limits=input_limits,
             headers=None,
+            rank=definition.get("rank"),
+            label=definition.get("label"),
         )
     if definition.get("type") == "classifier":
         return ClassifierModel(
@@ -407,6 +409,8 @@ def _extension_model_from_definition(
             context_window=_nn(definition.get("contextWindow"), 128000),
             input_limits=input_limits,
             headers=None,
+            rank=definition.get("rank"),
+            label=definition.get("label"),
             compat=_model_compat(api, definition.get("compat")),
         )
     return Model(
@@ -426,6 +430,8 @@ def _extension_model_from_definition(
         sampling_params=definition.get("samplingParams"),
         sampling_params_by_thinking_level=definition.get("samplingParamsByThinkingLevel"),
         headers=None,
+        rank=definition.get("rank"),
+        label=definition.get("label"),
         compat=_model_compat(api, definition.get("compat")),
         type=definition.get("type"),
     )

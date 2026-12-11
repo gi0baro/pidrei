@@ -44,3 +44,11 @@ def test_mcp_server_summary_takes_the_first_line_of_the_configured_description_e
     )
     assert mcp_server_summary("  ", "From instructions.") == "From instructions."
     assert mcp_server_summary(None, None) == ""
+
+
+def test_mcp_server_summary_skips_heading_lines_that_end_in_a_colon():
+    assert (
+        mcp_server_summary(None, "Azure MCP server usage rules:\n- Use azd for deployments.")
+        == "- Use azd for deployments."
+    )
+    assert mcp_server_summary(None, "Only a heading:") == "Only a heading:"

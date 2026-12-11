@@ -105,10 +105,12 @@ def fuzzy_match(query: str, text: str) -> dict:
     return {"matches": True, "score": swapped_match["score"] + 5}
 
 
-def fuzzy_filter(items: list, query: str, get_text) -> list:
+def fuzzy_filter(items: list, query: str, get_text, get_penalty=None) -> list:
     """Filter and sort *items* by fuzzy match quality (best matches first).
 
     Supports whitespace- and slash-separated tokens: all tokens must match.
+    `get_penalty` adds to an item's match score (lower is better), which demotes the item
+    among similar matches without hiding it.
     """
     if not query.strip():
         return items
@@ -134,6 +136,8 @@ def fuzzy_filter(items: list, query: str, get_text) -> list:
                 break
 
         if all_match:
+            if get_penalty is not None:
+                total_score += get_penalty(item)
             results.append((item, total_score))
 
     results.sort(key=lambda entry: entry[1])

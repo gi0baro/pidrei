@@ -6,6 +6,117 @@ so `0.82.0.1` would be a PiDrei fix on top of the same Pi 0.82.0.
 
 ## [Unreleased]
 
+## [1.9.0.0] - 2026-12-11
+
+Tracks [Pi 1.9.0](https://github.com/earendil-works/pi/releases/tag/v1.9.0).
+
+### Added
+
+- Google AI Ultra plan sign-in: `/login google-ai-ultra` gives Gemini 4
+  Hydrogen, Neon, Carbon and Gemini 3.5 Flash-Lite on the plan's monthly
+  allowance. pidrei signs in with its own Google OAuth client. See
+  [Google AI Ultra plan](docs/subscriptions.md#google-ai-ultra-plan).
+- Codemode scripts can call `await api(...)` to look up APIs: a namespace's
+  signatures (the names of its tools when it is large), tools by name in any
+  spelling (`github`, `mcp__github__get_me`, `github.get_me`), or a search
+  (`query=`, with `namespace=` and `limit=`). It answers in a compact Python
+  notation. See [Find tools](docs/codemode.md#find-tools).
+- `/model` and `/scoped-models` show a model's `label` and match it in
+  search, and rank search matches by the model's `rank` among similar
+  matches; `--list-models` sorts by rank within a provider, and a fuzzy
+  `--model` pattern picks the lowest rank first. Extension providers can set
+  both fields. See [Model refresh](docs/custom-provider.md#model-refresh).
+- `pi.get_all_tools()` reports each tool's `output_schema`.
+- `pidrei_ai`: optional `rank` and `label` on models, which the faux
+  provider accepts too; `signed_in_label` on OAuth auth, the text shown
+  after a successful sign-in (default `Logged in to <provider>`); and the
+  Google AI Ultra plan provider, `google_ai_ultra_provider(client)` from
+  `pidrei_ai.providers.google_ai_ultra`, on the new `google-interactions`
+  API. It is not in `builtin_providers()`: Google approves each app's OAuth
+  client separately, so apps must register their own.
+- `pidrei_tui`: an optional `get_penalty` on `fuzzy_filter`, added to each
+  match score to demote items among similar matches without hiding them.
+- `pidrei_codemode`: `pidrei_codemode.discovery`, which answers `api()`,
+  `search_tools()`, `describe_tool()` and `describe_namespace()` over one
+  catalog of tools and namespaces (`discover()`), and gives hosts the
+  `codemode` tool's description (`codemode_description()`), the prompt
+  section that lists what scripts can call (`codemode_section()`) and a
+  ranked search for their own tool search (`search_catalog()`); and
+  `describe_tool_output()`, what a tool call returns in one line.
+- `pidrei_mcp`: `is_mcp_input_schema_declarable(schema)`, whether every
+  property name of a tool's input schema is one LLM tool APIs accept.
+
+### Changed
+
+- The `codemode` description is much shorter, no longer lists tools, and
+  tells the model to look up APIs with `api()` before first use. The tools
+  scripts can call move to a `codemode` system prompt section, which names
+  them and lists their namespaces one line each, including the namespaces
+  of deferred tools; connected MCP servers are listed there with their
+  summary instead of in `mcp_servers`. `codemode.inlineBudget` defaults to 0
+  (was 3000); tools that `"mode": "only"` hides from the model are still
+  listed with their declarations and guidelines. See
+  [Find tools](docs/codemode.md#find-tools).
+- With `codemode.mode` `on`, only declared tools that return a value end
+  their description with what a script call returns; tools that return
+  their text (`edit`, `write`, `grep`, ...) no longer say so.
+- `call_tool()` with a tool's name in another case or punctuation
+  (`call_tool("Bash", ...)`, `call_tool("MCP__Docs__search", ...)`) calls
+  the one tool it names, and waits for its MCP server like the exact name,
+  instead of failing with "Did you mean". With `codemode.typeCheck` off the
+  same holds for `tools.Bash(...)` and `models.Classify(...)`; with it on,
+  the type check still rejects them before the script runs.
+- A script that reads a tool that does not exist is pointed to
+  `api("<name>")` instead of `search_tools()`.
+- The `/login` dialog of a provider with its own sign-in label is titled
+  with it ("Sign in with ChatGPT", "Sign in with SuperGrok or X Premium").
+- `pidrei_mcp`: the result schema of an MCP tool titles its content block
+  `McpContent`, so `api()` declares it once per answer, and
+  `mcp_server_summary()` skips heading lines that end in a colon.
+- Model catalog regenerated from models.dev. GitHub Copilot no longer lists
+  Claude Fable 5, Gemini 3.8 Flash, Gemini 4 Argon, Grok 4.6 and Kimi K3,
+  which models.dev marks deprecated there.
+
+### Fixed
+
+- `search_tools(query, namespace=...)` in codemode ranked by the namespace's
+  own description and instructions, which every tool in it shares, so a word
+  of the namespace matched all its tools. `namespace=` also takes the
+  namespace in any spelling (`github`, `GitHub`, `mcp__github`).
+- Every request failed when an MCP tool with `direct` exposure had a
+  parameter name providers reject (`$vectorSearch`); such a tool is reached
+  from codemode instead, and the `/mcp` problems say so.
+- An invalid `keybindings.json` (for example a trailing comma) was ignored
+  without a message; interactive mode now warns at startup and after
+  `/reload`, and falls back to the default keybindings.
+- `pidrei update` installed a separate project copy of a project package
+  entry with `autoload: false` that only filters a global package, and the
+  update check reported updates for that unused copy.
+- The update check reported a package configured in both the global and the
+  project settings twice.
+- A stdio MCP server's wrapper or helper processes outlived a server that
+  exited on its own.
+- The sign-in callback servers (MCP OAuth and the provider sign-ins) closed
+  the connection without an answer on a request target that is not a URL;
+  they answer 400.
+- The Bedrock adapter ignored a custom `fetch` stream option; it now ends
+  the stream with an error before any request is sent, since it cannot send
+  through `fetch`.
+- Chat models saved in the model store lost their `samplingParams` and
+  `samplingParamsByThinkingLevel` when read back, until the next catalog
+  refresh.
+
+### Not ported
+
+- Pi's llama.cpp changes (the `preset`, `models-dir` and `hf cache` labels
+  and ordering in `/model` and `/llama`, and the model list with only
+  `LLAMA_BASE_URL` set): pidrei has no llama.cpp extension.
+- Namespaces written as members in codemode scripts
+  (`tools.mcp__github.get_me()`, `tools.mcp.github.get_me()`): scripts call
+  `tools.mcp__github__get_me()`, the name the type check knows.
+- Pi's error for a script whose own `const` or `let` hides a global: Python
+  scripts have no such declaration.
+
 ## [1.8.0.0] - 2026-12-05
 
 Tracks [Pi 1.8.0](https://github.com/earendil-works/pi/releases/tag/v1.8.0).
