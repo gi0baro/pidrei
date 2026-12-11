@@ -174,6 +174,18 @@ def _is_demoted(entry: McpServerEntry, tool: Any) -> bool:
     )
 
 
+def _drop_undeclarable(definitions: list[ToolDefinition]) -> Callable[[list[str]], list[str] | None] | None:
+    """The update that takes the tools of `definitions` whose parameter names
+    providers reject out of the active tools, or None when there are none. A
+    tool stays active when its server lists it again, and a restored session
+    activates the tools it had: one whose schema changed meanwhile would still
+    be declared, and every request would fail."""
+    names = {definition.name for definition in definitions if not is_mcp_input_schema_declarable(definition.parameters)}
+    if not names:
+        return None
+    return lambda active: None if names.isdisjoint(active) else [name for name in active if name not in names]
+
+
 def _has_direct_tools(entry: McpServerEntry) -> bool:
     """Whether some of the server's tools are declared to the model, so the first prompt waits for them."""
     return "direct" in _configured_exposures(entry)
@@ -618,12 +630,6 @@ class _McpExtension:
     # Tools
     # -----------------------------------------------------------------------
 
-    def _register_tools(self, connection: McpServerConnection) -> None:
-        with self._lock:
-            definitions = self._server_tool_definitions_locked(connection)
-            if definitions is not None:
-                self._publish_tools_locked(definitions)
-
     def _server_tool_definitions_locked(self, connection: McpServerConnection) -> list[ToolDefinition] | None:
         """The tool definitions of a connection's server, recorded as its tools:
         the server's tools with their configured exposure, and the ones it
@@ -911,7 +917,7 @@ class _McpExtension:
                     return
                 definitions = self._server_tool_definitions_locked(connection)
                 if definitions is not None:
-                    self._publish_tools_locked(definitions)
+                    self._publish_tools_locked(definitions, _drop_undeclarable(definitions))
 
         async def on_change(connection: McpServerConnection) -> None:
             with self._lock:

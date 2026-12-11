@@ -144,8 +144,9 @@ async def request_mistral_stream(model: Model, payload: dict[str, Any], api_key:
         )
         response = handover.claim()
     except Exception as error:
-        # With a caller timeout, the request's own read timeout bounds the head at the same deadline.
-        timed_out = header_timeout.cancelled or isinstance(error, http.RequestTimeout)
+        # With a caller timeout, the request's own read timeout bounds the head at the same deadline. A connect
+        # or pool timeout has its own, shorter bound and stays the transport error it is.
+        timed_out = header_timeout.cancelled or isinstance(error, http.ReadTimeout)
         if timed_out and (options.cancel is None or not options.cancel.cancelled):
             formatted = str(int(timeout_ms)) if float(timeout_ms).is_integer() else str(timeout_ms)
             raise RuntimeError(f"Mistral response headers timed out after {formatted}ms") from error

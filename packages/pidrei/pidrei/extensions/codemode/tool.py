@@ -111,8 +111,9 @@ class CodemodeToolOptions:
     # The pool scripts run in; None (or a closed pool) fails scripts as a
     # sandbox error.
     get_pool: Callable[[], CodemodePool | None]
-    # Namespace of a tool, for `api()` and `search_tools()`.
-    get_tool_namespace: Callable[[str], ToolNamespace | None] | None = None
+    # Namespace of every tool that has one, by tool name, for `api()` and `search_tools()`. pi asks per tool;
+    # here the catalog is built for every script, so it is one read.
+    get_tool_namespaces: Callable[[], Mapping[str, ToolNamespace]] | None = None
     # Prompt guidelines of every tool, by tool name, shown with declarations by `api()`, `describe_tool()` and
     # `ALL_TOOLS`.
     get_tool_guidelines: Callable[[], Mapping[str, Sequence[str]]] | None = None

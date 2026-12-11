@@ -34,7 +34,8 @@ class OAuthHttpResponse:
 
     @property
     def text(self) -> str:
-        return self.body.decode("utf-8", "replace")
+        # `utf-8-sig`: pi's `Response.text()` and `json()` drop a leading BOM.
+        return self.body.decode("utf-8-sig", "replace")
 
     def json(self) -> Any:
         """`await response.json()`; raises on a body that is not JSON."""

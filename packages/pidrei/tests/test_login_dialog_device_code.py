@@ -17,6 +17,7 @@ from pidrei.modes.interactive.components import auth_url, login_dialog
 from pidrei.modes.interactive.components.login_dialog import LoginDialogComponent
 from pidrei.modes.interactive.theme import init_theme
 from pidrei.utils.ansi import strip_ansi
+from pidrei_ai.auth.types import AuthInfoLink
 from pidrei_tui import set_keybindings
 
 
@@ -242,7 +243,7 @@ async def test_opens_only_http_s_sign_in_urls(calls):
 async def test_keeps_control_characters_in_urls_from_ending_terminal_hyperlinks(calls):
     dialog, _ = create_dialog()
     dialog.show_device_code({**DEVICE, "verificationUri": "https://example.com/device\x07\x1b]52;c;Zm9v\x07"})
-    dialog.show_info("Docs", [{"label": "Help", "url": "https://example.com/help\x07\x1b]52;c;Zm9v\x07"}])
+    dialog.show_info("Docs", [AuthInfoLink(label="Help", url="https://example.com/help\x07\x1b]52;c;Zm9v\x07")])
     output = "\n".join(dialog.render(120))
 
     assert "\x1b]52" not in output
@@ -261,7 +262,7 @@ async def test_replaces_control_characters_in_urls_that_are_not_web_urls(calls):
     assert "\x1b]52" not in "\n".join(dialog.render(120))
     assert "x ]52;c;Zm9v" in render(dialog)
 
-    dialog.show_info("Docs", [{"label": "Help", "url": injected}])
+    dialog.show_info("Docs", [AuthInfoLink(label="Help", url=injected)])
     assert "\x1b]52" not in "\n".join(dialog.render(120))
     assert "Help: x ]52;c;Zm9v" in render(dialog)
     assert calls.browser == []

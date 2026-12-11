@@ -507,7 +507,7 @@ async def test_reports_a_head_read_timeout_as_a_response_headers_timeout():
     context = Context(messages=[UserMessage(content="hello", timestamp=1)])
 
     async def fetch(request, *, env=None):
-        raise http.RequestTimeout("Timed out waiting for the response", request=request)
+        raise http.ReadTimeout("Timed out waiting for the response", request=request)
 
     message = await stream_mistral(
         MODEL, normalize_context(context), MistralOptions(api_key="test", fetch=fetch, timeout_ms=5_000)

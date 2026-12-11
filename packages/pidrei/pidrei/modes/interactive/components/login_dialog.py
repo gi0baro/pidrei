@@ -234,9 +234,10 @@ class LoginDialogComponent(Container):
                 pass  # Launcher failures must not interrupt login.
 
     def _await_input(self):
-        self._input_event = tonio.Event()
+        # Kept in a local: Escape, on the UI thread, can clear the attribute as soon as it is published.
+        event = self._input_event = tonio.Event()
 
-        async def wait(event: tonio.Event):
+        async def wait():
             await event.wait(None)
             if self._input_error is not None:
                 error = self._input_error
@@ -244,7 +245,7 @@ class LoginDialogComponent(Container):
                 raise error
             return self._input_value
 
-        return wait(self._input_event)
+        return wait()
 
     def show_manual_input(self, prompt: str):
         """Show input for manual code/URL entry (for callback server providers).
@@ -309,7 +310,7 @@ class LoginDialogComponent(Container):
     def show_info(self, message: str, links: list | None = None, show_close_hint: bool = False) -> None:
         """Show provider-owned information and links without an auth flow.
 
-        Links are ``{"url", "label"?}`` records.
+        Links are the auth events' `AuthInfoLink` records.
         """
         links = links or []
 
@@ -317,8 +318,8 @@ class LoginDialogComponent(Container):
             self._content_container.add_child(Spacer(1))
             self._content_container.add_child(Text(theme.fg("text", message), 1, 0))
             for link in links:
-                url = display_url(link["url"])
-                text = f"{link['label']}: {url}" if link.get("label") else url
+                url = display_url(link.url)
+                text = f"{link.label}: {url}" if link.label else url
                 self._content_container.add_child(Text(theme.fg("accent", _web_link(text, url)), 1, 0))
             if show_close_hint:
                 self._content_container.add_child(Spacer(1))

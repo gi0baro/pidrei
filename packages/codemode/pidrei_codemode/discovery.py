@@ -24,6 +24,7 @@ so those declarations name the stubs' types. Searching does not need it.
 """
 
 import json
+import keyword
 import math
 import re
 from collections.abc import Iterable, Mapping, Sequence, Set as AbstractSet
@@ -225,8 +226,8 @@ def codemode_section(catalog: DiscoveryCatalog, budget: float, inline: AbstractS
     there are none."""
     if not catalog.tools and not catalog.namespaces:
         return None
-    # pi sorts with `localeCompare`; by code point here.
-    namespaces = sorted(catalog.namespaces, key=lambda namespace: namespace.name)
+    # pi sorts with `localeCompare`: case-insensitive first, as the `mcp_servers` section orders its servers.
+    namespaces = sorted(catalog.namespaces, key=lambda namespace: (namespace.name.lower(), namespace.name))
     ungrouped: list[_SectionEntry] = []
     groups: dict[str, list[_SectionEntry]] = {namespace.name: [] for namespace in namespaces}
     for tool in catalog.tools:
@@ -425,7 +426,11 @@ def _find_tools(catalog: DiscoveryCatalog, name: str) -> list[DiscoveryTool]:
     ]
     if prefixed:
         return prefixed
-    return [tool for tool in catalog.tools if _loose_name(tool.name).endswith(f"__{wanted}")][:_MAX_NAME_MATCHES]
+    # A keyword has its `_` only as a whole name: `import` is `import_`, while `mcp__records__import` ends in
+    # `__import`.
+    escaped = wanted.endswith("_") and keyword.iskeyword(wanted[:-1])
+    suffixes = (f"__{wanted}", f"__{wanted[:-1]}") if escaped else (f"__{wanted}",)
+    return [tool for tool in catalog.tools if _loose_name(tool.name).endswith(suffixes)][:_MAX_NAME_MATCHES]
 
 
 # Results of an `api()` search unless it says `limit`.

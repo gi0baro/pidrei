@@ -99,7 +99,7 @@ closes the MCP connections and the sandbox: before disposing,
 or use `create_agent_session_runtime`, whose `dispose()` emits it. `create_codemode_extension(mode=..., inline_budget=...,
 models=..., type_check=...)` overrides the `codemode.*` settings and turns the
 `models` global off. To use the tool without an extension,
-`create_codemode_tool(pool, tools)` builds it over a `CodemodePool` (from
+`create_codemode_tool(pool)` builds it over a `CodemodePool` (from
 `pidrei_codemode`) that you open with `pool = await CodemodePool()` and close
 with `await pool.close()` once the tool is no longer used.
 

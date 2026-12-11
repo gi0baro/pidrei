@@ -169,13 +169,16 @@ class KeybindingsManager:
         self._rebuild()
 
     def _rebuild(self) -> None:
-        self._keys_by_id = {}
-        self._conflicts = []
+        # Built aside and assigned whole: the input path matches keys while a reload rebuilds, and must
+        # see the old map or the new one, never one being filled.
+        user_bindings = self._user_bindings
+        keys_by_id: dict[str, list[str]] = {}
+        conflicts: list[dict] = []
 
         # Insertion-ordered claimant lists (pi uses Map<KeyId, Set<Keybinding>>;
         # both preserve insertion order, Python sets would not).
         user_claims: dict[str, list[str]] = {}
-        for keybinding, keys in self._user_bindings.items():
+        for keybinding, keys in user_bindings.items():
             if keybinding not in self._definitions:
                 continue
             for key in _normalize_keys(keys):
@@ -185,12 +188,15 @@ class KeybindingsManager:
 
         for key, keybindings in user_claims.items():
             if len(keybindings) > 1:
-                self._conflicts.append({"key": key, "keybindings": list(keybindings)})
+                conflicts.append({"key": key, "keybindings": list(keybindings)})
 
         for binding_id, definition in self._definitions.items():
-            user_keys = self._user_bindings.get(binding_id)
+            user_keys = user_bindings.get(binding_id)
             keys = _normalize_keys(definition["defaultKeys"]) if user_keys is None else _normalize_keys(user_keys)
-            self._keys_by_id[binding_id] = keys
+            keys_by_id[binding_id] = keys
+
+        self._keys_by_id = keys_by_id
+        self._conflicts = conflicts
 
     def matches(self, data: str, keybinding: str) -> bool:
         keys = self._keys_by_id.get(keybinding) or []

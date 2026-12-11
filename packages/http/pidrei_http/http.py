@@ -42,7 +42,9 @@ STREAMING_TIMEOUT = Timeout(connect=30.0, read=600.0, pool=30.0, total=None)
 DEFAULT_LIMITS = Limits(max_connections=64)
 
 # Re-exported so callers can recognize a timeout without importing punkreq
-# themselves (this module is the only one that may).
+# themselves (this module is the only one that may). `ReadTimeout`, imported
+# above, is the read timeout alone: a response (its head, or the next piece of
+# its body) that did not come in time.
 RequestTimeout = TimeoutException
 # Every failure of the exchange itself (connect, read, write, protocol, proxy,
 # timeouts): what fetch reports as a network error.

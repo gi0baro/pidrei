@@ -160,8 +160,9 @@ def stream(
             )
             response = handover.claim()
         except Exception as error:
-            # The request's own read timeout bounds the head at the same deadline as the timer.
-            timed_out = header_timeout.cancelled or isinstance(error, http.RequestTimeout)
+            # The request's own read timeout bounds the head at the same deadline as the timer. A connect or pool
+            # timeout has its own, shorter bound and stays the transport error it is.
+            timed_out = header_timeout.cancelled or isinstance(error, http.ReadTimeout)
             if timer is not None and timed_out and (opts.cancel is None or not opts.cancel.cancelled):
                 raise RuntimeError(f"Google response headers timed out after {_format_ms(timeout_ms)}ms") from error
             raise

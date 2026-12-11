@@ -305,6 +305,10 @@ class StdioTransport(TransportEvents):
             # Not at the exit: children of the server can outlive it while still holding its pipes.
             _untrack_process_group(process.pid)
         self._lines.end()
+        # Children of the server that ignored stdin closing would otherwise outlive it, and so would
+        # those of a server that ended on its own (a wrapper's server, a helper with pipes of its own).
+        # Signalled before the close is announced: `close()` returns on it, and the program may exit next.
+        _kill_process_tree(process.pid, signal.SIGTERM, child_reaped=True)
         with self._lock:
             escalation, self._escalation = self._escalation, None
             # Nothing more can be written to a process that is gone.
@@ -313,7 +317,4 @@ class StdioTransport(TransportEvents):
         if escalation is not None:
             for timer in escalation:
                 timer.cancel()
-        # Children of the server that ignored stdin closing would otherwise outlive it, and so would
-        # those of a server that ended on its own (a wrapper's server, a helper with pipes of its own).
-        _kill_process_tree(process.pid, signal.SIGTERM, child_reaped=True)
         self._emit_close()

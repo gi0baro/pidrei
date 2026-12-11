@@ -132,8 +132,8 @@ def create_codemode_extension(
             if pool is not None:
                 await pool.close()
 
-        def get_tool_namespace(name: str) -> Any:
-            return next((tool.namespace for tool in pi.get_all_tools() if tool.name == name), None)
+        def get_tool_namespaces() -> dict[str, Any]:
+            return {tool.name: tool.namespace for tool in pi.get_all_tools() if tool.namespace is not None}
 
         def get_tool_guidelines() -> dict[str, list[str]]:
             return {tool.name: tool.prompt_guidelines or [] for tool in pi.get_all_tools()}
@@ -142,7 +142,7 @@ def create_codemode_extension(
         pi.on("session_shutdown", on_session_shutdown)
         options = CodemodeToolOptions(
             get_pool=lambda: pool,
-            get_tool_namespace=get_tool_namespace,
+            get_tool_namespaces=get_tool_namespaces,
             get_tool_guidelines=get_tool_guidelines,
             models=models,
             append_entry=pi.append_entry,

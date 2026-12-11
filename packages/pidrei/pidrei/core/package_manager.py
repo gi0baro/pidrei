@@ -1102,25 +1102,26 @@ class DefaultPackageManager:
         global_settings = self._settings_manager.get_global_settings()
         project_settings = self._settings_manager.get_project_settings()
         user_sources: list[tuple[Any, str]] = [(package, "user") for package in (global_settings.get("packages") or [])]
+        identity = self._get_package_identity(source) if source is not None else None
+        # A configured package that has nothing to update (a local path) is still a match.
+        matched = False
         targets: list[tuple[GitSource, str, str]] = []
         for package, scope in [
             *user_sources,
             *[(package, "project") for package in (project_settings.get("packages") or [])],
         ]:
             package_source = self._get_package_source_string(package)
-            if source is not None and self._source_match_key_for_input(
-                package_source
-            ) != self._source_match_key_for_input(source):
+            if identity is not None and self._get_package_identity(package_source, scope) != identity:
                 continue
+            matched = True
             # A filtering delta over a user package loads from the user install, which is updated above.
-            # It still counts as a match for `source`: the user entry it filters has the same identity.
             if self._find_autoload_delta_base(package, scope, user_sources):
                 continue
             parsed = self.parse_source(package_source)
             if isinstance(parsed, GitSource):
                 targets.append((parsed, scope, package_source))
 
-        if source is not None and not targets:
+        if source is not None and not matched:
             raise Exception(f"No matching package found for {source}")
 
         # After the no-match check, not before: pi validates the requested

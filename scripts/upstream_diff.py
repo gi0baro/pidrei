@@ -1544,6 +1544,10 @@ DIVERGED: dict[str, tuple[tuple[str, str], ...]] = {
                 "mutated) and resolve_model pins it"
             ),
         ),
+        (
+            "own-app-client",
+            "the Google AI Ultra provider is registered with PIDREI_GOOGLE_AI_ULTRA_CLIENT (1.9.0.0), never pi's client",
+        ),
     ),
     "packages/ai/src/models.ts": (
         (

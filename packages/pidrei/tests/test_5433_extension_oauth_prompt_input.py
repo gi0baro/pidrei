@@ -19,6 +19,7 @@ from pidrei.modes.interactive.components import login_dialog as login_dialog_mod
 from pidrei.modes.interactive.components.login_dialog import LoginDialogComponent
 from pidrei.modes.interactive.theme import init_theme
 from pidrei.utils.ansi import strip_ansi
+from pidrei_ai.auth.types import AuthInfoLink
 
 
 class _FakeTui:
@@ -101,7 +102,7 @@ async def test_preserves_neutral_information_and_links_when_showing_a_prompt():
 
     dialog.show_info(
         "Configure credentials outside pidrei.",
-        [{"label": "Provider documentation", "url": "https://example.invalid/docs"}],
+        [AuthInfoLink(label="Provider documentation", url="https://example.invalid/docs")],
     )
     dialog.show_prompt("Press Enter to continue:").close()
 

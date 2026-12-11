@@ -736,11 +736,12 @@ def _create_discovery_globals(rendered: Sequence[RenderedTool], options: Codemod
     declarations rendered with the stubs. pi builds it on the first discovery
     call; here the discovery calls of one script run in parallel, so it is
     built before the script starts, which is cheap (it collects what the
-    rendering already produced)."""
+    rendering already produced, and the tools' namespaces in one read)."""
+    by_tool = options.get_tool_namespaces() if options.get_tool_namespaces is not None else {}
     namespaces: dict[str, ToolNamespace] = {}
     tools = []
     for item in rendered:
-        namespace = options.get_tool_namespace(item.tool.name) if options.get_tool_namespace is not None else None
+        namespace = by_tool.get(item.tool.name)
         if namespace is not None:
             namespaces.setdefault(namespace.name, namespace)
         tools.append(DiscoveryTool.of(item, namespace.name if namespace is not None else None))

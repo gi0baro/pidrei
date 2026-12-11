@@ -1948,7 +1948,8 @@ class AgentSession:
                 output_schema=entry.definition.output_schema,
                 prompt_guidelines=entry.definition.prompt_guidelines,
                 source_info=entry.source_info,
-                exposure=self._get_tool_exposure(entry.definition.name),
+                # From the entry itself: a refresh can replace the table during this walk.
+                exposure=entry.definition.exposure if entry.definition.exposure is not None else "direct",
                 namespace=entry.definition.namespace,
                 annotations=entry.definition.annotations,
                 reaches_tools=entry.definition.reaches_tools,
@@ -2202,19 +2203,25 @@ class AgentSession:
                 self._base_system_prompt_options = published
 
     def _prepare_prompt_and_tool_loadout(
-        self, options: NormalizedBuildSystemPromptOptions, messages: list[Any] | None = None
+        self,
+        options: NormalizedBuildSystemPromptOptions,
+        messages: list[Any] | None = None,
+        *,
+        live_loadout: bool = False,
     ) -> SystemMessage | None:
         """Apply a prompt and tool loadout for the next request. Sets the executable tools and
         returns a system message patching the prompt sections the model currently has (replayed
         from `messages`), or None when the prompt is unchanged. Tool changes are declared by
-        the agent loop before the request.
+        the agent loop before the request. With `live_loadout` the tools are the active ones as
+        they are now, not `options.selected_tools`.
 
         A forced prompt does not affect the transcript: the structured sections are still diffed
         and persisted, and the forced text is projected onto the request by
         `_install_agent_forced_prompt_projection`.
         """
         with self._tool_loadout_guard:
-            options.selected_tools = [tool.name for tool in self._apply_tool_loadout(options.selected_tools or [])]
+            selected = self.get_active_tool_names() if live_loadout else options.selected_tools or []
+            options.selected_tools = [tool.name for tool in self._apply_tool_loadout(selected)]
             hidden = self._tool_loadout.hidden_declarations
         # The tool list and rules must match the declarations the request carries.
         options.hidden_tools = sorted(hidden)
@@ -2495,9 +2502,10 @@ class AgentSession:
         system_prompt_options = result["systemPromptOptions"]
         # Handlers may edit event["systemPromptOptions"].selected_tools or call set_active_tools(),
         # which updates the live loadout instead. An explicit edit wins; otherwise the live
-        # loadout is authoritative, so a set_active_tools() call is not undone here.
-        if system_prompt_options.selected_tools == selected_tools_before:
-            system_prompt_options.selected_tools = self.get_active_tool_names()
+        # loadout is authoritative, so a set_active_tools() call is not undone here. It is read where
+        # it is applied below, in one hold: a tool registered meanwhile (an MCP server connecting
+        # while the images are normalized) stays active.
+        live_loadout = system_prompt_options.selected_tools == selected_tools_before
 
         messages: list[Any] = []
         if trigger["messageType"] == "custom":
@@ -2527,7 +2535,7 @@ class AgentSession:
                     timestamp=clock.now_ms(),
                 )
             )
-        update_message = self._prepare_prompt_and_tool_loadout(system_prompt_options)
+        update_message = self._prepare_prompt_and_tool_loadout(system_prompt_options, live_loadout=live_loadout)
         self._run_system_prompt_options = system_prompt_options
         if update_message is not None:
             messages.insert(0, update_message)

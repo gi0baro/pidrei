@@ -105,6 +105,9 @@ Tracks [Pi 1.9.0](https://github.com/earendil-works/pi/releases/tag/v1.9.0).
 - Chat models saved in the model store lost their `samplingParams` and
   `samplingParamsByThinkingLevel` when read back, until the next catalog
   refresh.
+- `/login` for Google Vertex AI (ADC and service account) and Amazon Bedrock
+  failed in interactive mode with `'AuthInfoLink' object is not
+  subscriptable` as soon as the provider showed its documentation link.
 
 ### Not ported
 
