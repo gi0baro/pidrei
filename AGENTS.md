@@ -192,6 +192,12 @@ from the runtime.
   `pidrei_utils.timers.Timeout`/`Interval`. Those are the test seams.
 - Work still running after `main()` returns is a leak to fix where it leaks,
   not a lifecycle case to design or document around.
+- **No interpreter exit hooks.** Nothing registers with `atexit` (ruff TID251
+  enforces this): the runtime governs every exit, and `os._exit` skips such
+  hooks anyway. Exit-time work is an explicit call on the exit path:
+  `hard_exit()` for the immediate exits, `__main__.run()` after `tonio.run`
+  returns for what was set up before the runtime started. What is set up
+  while the runtime runs is undone before it stops.
 
 ### The TonIO contract
 

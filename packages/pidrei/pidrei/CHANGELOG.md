@@ -6,6 +6,62 @@ so `0.82.0.1` would be a PiDrei fix on top of the same Pi 0.82.0.
 
 ## [Unreleased]
 
+## [1.9.1.0] - 2026-12-11
+
+Tracks [Pi 1.9.1](https://github.com/earendil-works/pi/releases/tag/v1.9.1).
+
+### Added
+
+- `build_system_prompt()` takes a `model` option (`SystemPromptModel`: id,
+  name, provider), rendered as the `model` section.
+- `pidrei_tui`: `Markdown.set_streaming()`, which tells a Markdown component
+  that its text is still growing, so that it parses only the blocks that
+  changed since the previous render.
+- `pidrei_mcp`: `kill_live_process_groups()`, which sends SIGTERM to the
+  process group of every stdio server not closed yet.
+
+### Changed
+
+- The system prompt names the model it is sent to in a `model` section,
+  which follows model switches. Without it, Qwen4 35B A3B skipped reasoning
+  on about half of its agent turns.
+- `pidrei_mcp` no longer registers an interpreter exit hook for stdio
+  servers left open. A program that exits without closing its transports
+  calls `kill_live_process_groups()`, as pidrei does.
+- Model catalog regenerated from models.dev.
+- Bumped the punkreq dependency to 0.4.1.
+
+### Fixed
+
+- The exported session header (`/export`, `/share`, `--export`) counts the
+  same token and cost usage as `/session`: tool results, cache warming,
+  compactions and branch summaries, not only assistant replies.
+- Resizes and redraws of long transcripts were slow: measuring the width of
+  framed lines (box drawing, block elements) and of other non-ASCII text
+  such as Latin, arrows and CJK ran grapheme segmentation on every line.
+- A streaming answer was parsed in full on every frame. Blocks that did not
+  change keep their parsed inline text, which about halves the cost of a
+  frame of a long answer.
+- pidrei hung on exit, on `/reload`, or when disabling an MCP server, when a
+  stdio server's launcher had exited and left a process holding its output
+  open. Closing gives up after about 2.5 seconds.
+- Stdio MCP servers still running when pidrei exited without closing them
+  (after a crash, a lost terminal, or a repeated SIGTERM during shutdown)
+  were left running; their process groups now get SIGTERM.
+- Markdown with bare carriage returns as line endings crashed the renderer,
+  and Markdown with CRLF line endings lost the blank line between a
+  paragraph and a list. Both render as the same text with LF line endings.
+
+### Not ported
+
+- Pi's one-time Pi to Radius intro, its `/radius` command and
+  `radiusIntroShown` setting, and the new Radius default model: pidrei has
+  no Radius provider.
+- Keeping a Bun launcher's shebang across `pi update`: pidrei does not
+  update itself.
+- Killing stdio MCP server trees on Windows when the host exits: pidrei
+  does not run on Windows.
+
 ## [1.9.0.0] - 2026-12-11
 
 Tracks [Pi 1.9.0](https://github.com/earendil-works/pi/releases/tag/v1.9.0).

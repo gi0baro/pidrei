@@ -85,6 +85,9 @@ mccabe = { max-complexity = 1000 }
 'datetime.datetime.utcnow'.msg = 'use pidrei_utils.clock.now_datetime/now_iso'
 'datetime.datetime.today'.msg = 'use pidrei_utils.clock.now_datetime'
 'datetime.date.today'.msg = 'use pidrei_utils.clock.now_datetime'
+# The runtime governs every exit, not the interpreter: exit-time work is an
+# explicit call on the exit path (`hard_exit`, `__main__.run`).
+'atexit.register'.msg = 'no interpreter exit hooks: call the cleanup on the exit path (hard_exit, __main__.run)'
 
 [tool.ruff.lint.isort]
 combine-as-imports = true

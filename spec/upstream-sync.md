@@ -356,7 +356,11 @@ Each has entries in the classifier's dropped tables, with the reason.
   `types.py` keeps their API literals. Code Pi shares between such an
   adapter and a ported one still ports (`json-request.ts`'s
   `postJsonRequest`, which the classifiers use); what only the adapters call
-  (`parsePiUsage`) does not.
+  (`parsePiUsage`) does not. Also the one-time Pi to Radius intro of
+  Pi 1.9.1 (`easter-egg-radius.ts`, `/radius`, the `radiusIntroShown`
+  setting and its accessors): hunks to them and to their wiring in
+  `interactive-mode.ts`, `settings-manager.ts` and `settings-schema.ts` are
+  skipped.
 - **The llama.cpp extension**, and its consumers (llama.cpp classify).
 - **The 3D easter eggs** (`armin-3d`/`easter-egg-3d`: the 3D Armin of
   `/arminsayshi` and the 3D pi logo) and the animated header logo
@@ -1401,7 +1405,22 @@ runtime layer from TonIO, httpunk and punkreq.
   included, and its group stays tracked until the pipes close. Once they
   have, the reaper sends the group SIGTERM whether or not `close()` ran
   (1.9.0), so a wrapper's server or a helper with pipes of its own does not
-  outlive a server that exited on its own.
+  outlive a server that exited on its own. At the close's deadline (the
+  stdin grace plus the close timeout, after the SIGKILL) the transport gives
+  the pipes up, where pi destroys them (1.9.1): it marks them given up
+  under its lock, then closes the stdout and stderr streams from the timer
+  callback. A reader parked in `receive_some()` on a closed stream raises
+  `OSError`, which ends it and is not reported to the error listeners once
+  the pipes were given up. The readers are never cancelled: a stream read is
+  not cancellation safe.
+- **No exit hook**: pi kills the groups of servers still running from a
+  `process` `exit` hook installed by the transport. Nothing in PiDrei
+  registers an interpreter exit hook (`AGENTS.md`): the transport only
+  tracks the live groups, `kill_live_process_groups()` signals them, and
+  the application calls it on the exits that leave without closing its
+  transports (`hard_exit()` in `pidrei/utils/fd_io.py`). Upstream hunks to
+  `installExitHook`/`killLiveServers` land in that function; pi's host-exit
+  test is not mirrored, and its Windows half (`taskkill`) is not ported.
 - **The client**: its state (transport, pending requests, incoming request
   tokens) is under one thread lock, and what readers see (`connection_state`,
   the session) is one published view. A pending request is settled exactly
@@ -1683,6 +1702,49 @@ in front of the segmenter (`_graphemes_of`), with unchanged output.
 - **Tests**: every shortcut branch fails an existing or added `test_layout.py`
   case when broken. After a change, compare the shortcuts with the walk on
   real and fuzzed rows, byte for byte.
+
+### `markdown-it-lexer` (`tui/src/components/markdown.ts`)
+
+Pi's Markdown component consumes marked's token tree. PiDrei has no marked:
+`pidrei_tui/components/_marked.py` runs markdown-it-py and converts its flat
+token stream into marked-shaped tokens, and `markdown.py` is the 1:1 renderer
+over them. The deltas against marked are listed in `_marked.py`'s docstring.
+An upstream change to how marked is configured, extended or called lands in
+`_marked.py`, re-expressed on markdown-it; a change to the renderer ports
+side by side.
+
+- **Line endings** are normalized (`\r\n` and a lone `\r` to `\n`) before
+  the text is split into lines, as marked's `lex()` does: markdown-it's
+  token maps count the lines of its own normalized text, and `raw` and the
+  `space` tokens are read from those lines.
+- **Lexing a streaming text** (Pi 1.9.1, `lexReusingInline`): marked's two
+  passes are markdown-it's core rules, `normalize` and `block`, then
+  `inline` and `linkify`, with PiDrei's conversion after them.
+  `lex_reusing_inline(text, previous)` runs the block stage on the whole
+  text, cuts the result into top-level blocks, and runs the inline stage and
+  the conversion only for a block whose source (its lines) is not among the
+  blocks of the previous lex. As in pi, the last block is never reused or
+  recorded, nor any block of a text with reference-link definitions
+  (`env["references"]`). Pi's third condition (marked's inline state around
+  an unclosed `<a>` or `<pre>`) has no counterpart: markdown-it parses each
+  block's inline text on its own. The `space` tokens are decided at every
+  lex.
+- **Who keeps the blocks**: pi holds the last lex's blocks in a `WeakRef`
+  on every component, which CPython would free at once. Here they are an
+  ordinary attribute, kept only while the text streams:
+  `Markdown.set_streaming(bool)`, which pi does not have and which is off by
+  default. A component that is not streaming lexes through the plain `lex()`
+  and keeps nothing; turning streaming off drops what is kept. The assistant
+  message component passes its `_is_streaming` at every update. Pi's
+  whole-token cache (`cachedTokens`) is not ported, for the same reason.
+- **Not ported**: the LaTeX block extension's `start()` scanning only up to
+  the next blank line (1.9.1). It bounds a cost marked has; `_latex_block_rule`
+  checks the first characters of the line before copying anything.
+- **Tests**: `lex()` and `lex_reusing_inline()` must give the same render on
+  every text. Pi's "renders every streamed prefix as a fresh render does"
+  mirror compares them on each prefix (the streamed component goes through
+  one, the fresh one through the other). After a change to either, also
+  stream real documents in random chunks and compare with fresh renders.
 
 ### `schema-on-jsonschema` (`schema/src/explain.ts`, `coerce.ts`, `validator.ts`, `types.ts`, `checks.ts`, `ai/src/utils/validation.ts`)
 

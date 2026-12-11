@@ -1892,6 +1892,14 @@ DIVERGED: dict[str, tuple[tuple[str, str], ...]] = {
             ),
         ),
     ),
+    # The marked token stream on markdown-it-py; the streaming lex of 1.9.1.0.
+    "packages/tui/src/components/markdown.ts": (
+        (
+            "markdown-it-lexer",
+            "marked is markdown-it-py behind _marked.py: lexer changes are re-expressed there; lexReusingInline is "
+            "lex_reusing_inline, its blocks kept only while Markdown.set_streaming says the text streams",
+        ),
+    ),
     "packages/tui/src/components/image.ts": (
         (
             "image-conversion",

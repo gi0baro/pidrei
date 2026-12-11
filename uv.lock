@@ -374,7 +374,7 @@ wheels = [
 
 [[package]]
 name = "pidrei"
-version = "1.9.0.0"
+version = "1.9.1.0"
 source = { editable = "packages/pidrei" }
 dependencies = [
     { name = "jsonschema" },
@@ -411,7 +411,7 @@ requires-dist = [
 
 [[package]]
 name = "pidrei-agent"
-version = "1.9.0.0"
+version = "1.9.1.0"
 source = { editable = "packages/agent" }
 dependencies = [
     { name = "pidrei-ai" },
@@ -428,7 +428,7 @@ requires-dist = [
 
 [[package]]
 name = "pidrei-ai"
-version = "1.9.0.0"
+version = "1.9.1.0"
 source = { editable = "packages/ai" }
 dependencies = [
     { name = "botocore" },
@@ -467,7 +467,7 @@ requires-dist = [
 
 [[package]]
 name = "pidrei-codemode"
-version = "1.9.0.0"
+version = "1.9.1.0"
 source = { editable = "packages/codemode" }
 dependencies = [
     { name = "pidrei-utils" },
@@ -484,7 +484,7 @@ requires-dist = [
 
 [[package]]
 name = "pidrei-http"
-version = "1.9.0.0"
+version = "1.9.1.0"
 source = { editable = "packages/http" }
 dependencies = [
     { name = "httpunk" },
@@ -495,13 +495,13 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "httpunk", specifier = "~=0.6.0" },
-    { name = "punkreq", specifier = "~=0.4.0" },
+    { name = "punkreq", specifier = "~=0.4.1" },
     { name = "tonio", specifier = "~=0.10.7" },
 ]
 
 [[package]]
 name = "pidrei-mcp"
-version = "1.9.0.0"
+version = "1.9.1.0"
 source = { editable = "packages/mcp" }
 dependencies = [
     { name = "pidrei-http" },
@@ -518,7 +518,7 @@ requires-dist = [
 
 [[package]]
 name = "pidrei-tui"
-version = "1.9.0.0"
+version = "1.9.1.0"
 source = { editable = "packages/tui" }
 dependencies = [
     { name = "grapheme" },
@@ -543,7 +543,7 @@ requires-dist = [
 
 [[package]]
 name = "pidrei-utils"
-version = "1.9.0.0"
+version = "1.9.1.0"
 source = { editable = "packages/utils" }
 dependencies = [
     { name = "tonio" },
@@ -613,14 +613,14 @@ wheels = [
 
 [[package]]
 name = "punkreq"
-version = "0.4.0"
+version = "0.4.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "httpunk" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ed/10/8cd964865dec1ed799c6615725343bc826a18b69d2de945a688704cbe7a7/punkreq-0.4.0.tar.gz", hash = "sha256:8011022e5ee7e95bf845e37db5efc7ab639962c8acc601f6f58741fb0b4ff713", size = 68093, upload-time = "2026-11-27T19:44:44.546Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/5e/81/a0c6a6c2a6460c2453a9f80dd4ca6bce55b0d6b09cad781acdcac48e32c9/punkreq-0.4.1.tar.gz", hash = "sha256:7788c328246e315217c7f61fdb68bdd25c5603f804db4d790c6257516bc82621", size = 69697, upload-time = "2026-12-10T13:28:03.124Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/c6/0f/d477b51933f4dc56789ab240955c77e84a2b6e21a694699aac80e69658b8/punkreq-0.4.0-py3-none-any.whl", hash = "sha256:fdb14e11da0e2a5d6924e717b55799942b5641d06b84699d949f625cf7d06e00", size = 51306, upload-time = "2026-11-27T19:44:43.53Z" },
+    { url = "https://files.pythonhosted.org/packages/14/5d/d7a16bcd989b0f45d1042e61200bf98d5052dcb5db828e33fcc4d6c8bc09/punkreq-0.4.1-py3-none-any.whl", hash = "sha256:ed16d6bb905755f52617d23beef6a463fa6da3d6661263cbaed640197771d94c", size = 52050, upload-time = "2026-12-10T13:28:02.036Z" },
 ]
 
 [[package]]
