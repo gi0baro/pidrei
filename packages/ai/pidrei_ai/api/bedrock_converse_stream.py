@@ -271,7 +271,7 @@ def stream(
         response_request_id: str | None = None
 
         try:
-            # The AWS SDK sends through its own request handler and has no fetch hook.
+            # `BedrockRuntimeClient` (pi: the AWS SDK's request handler) sends on its own path and has no fetch hook.
             # pi: `options.fetch !== globalThis.fetch`.
             if opts.fetch is not None and opts.fetch is not http.default_fetch:
                 raise RuntimeError("Custom fetch is not supported by the Amazon Bedrock adapter")

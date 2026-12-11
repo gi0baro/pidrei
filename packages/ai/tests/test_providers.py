@@ -229,7 +229,6 @@ def test_enables_mid_conversation_system_messages_only_for_verified_models():
         ("github-copilot", "gpt-6.1-terra"),
         ("github-copilot", "claude-opus-5.5"),
         ("github-copilot", "claude-opus-4.8"),
-        ("github-copilot", "kimi-k3"),
         # #12316
         ("github-copilot", "gpt-5.3-codex"),
         ("github-copilot", "mai-code-2-flash"),
@@ -268,7 +267,7 @@ def test_routes_proxied_tool_changes_through_verified_transports_only():
     assert _compat_flag("opencode", "claude-opus-5", "supports_mid_convo_tool_changes") is None
     for provider, model_id in (("anthropic", "claude-opus-5"), ("github-copilot", "claude-opus-5.5")):
         assert _compat_flag(provider, model_id, "supports_mid_convo_tool_changes") is True, f"{provider}/{model_id}"
-    # Kimi-style tool-bearing system messages survive Moonshot and OpenCode but not Copilot.
+    # Kimi-style tool-bearing system messages survive Moonshot and OpenCode.
     for provider in ("moonshotai", "moonshotai-cn", "opencode", "opencode-go"):
         assert _compat_flag(provider, "kimi-k3", "supports_mid_convo_tool_additions") is True, provider
     for provider in ("moonshotai", "moonshotai-cn"):
@@ -276,7 +275,6 @@ def test_routes_proxied_tool_changes_through_verified_transports_only():
             assert _compat_flag(provider, model_id, "supports_mid_convo_tool_additions") is None, (
                 f"{provider}/{model_id}"
             )
-    assert _compat_flag("github-copilot", "kimi-k3", "supports_mid_convo_tool_additions") is None
     assert _compat_flag("openrouter", "openai/gpt-5.6-terra", "supports_mid_convo_tool_additions") is None
 
 

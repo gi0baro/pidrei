@@ -1293,6 +1293,7 @@ DIVERGED: dict[str, tuple[tuple[str, str], ...]] = {
     "packages/ai/src/api/azure-openai-responses.ts": _STREAMING_ADAPTER,
     "packages/ai/src/api/openai-codex-responses.ts": _STREAMING_ADAPTER,
     "packages/ai/src/api/google-generative-ai.ts": _STREAMING_ADAPTER,
+    "packages/ai/src/api/google-interactions.ts": _STREAMING_ADAPTER,
     "packages/ai/src/api/google-vertex.ts": _STREAMING_ADAPTER,
     "packages/ai/src/api/mistral-conversations.ts": _STREAMING_ADAPTER,
     "packages/ai/src/api/bedrock-converse-stream.ts": _STREAMING_ADAPTER,
@@ -1582,6 +1583,10 @@ DIVERGED: dict[str, tuple[tuple[str, str], ...]] = {
     ),
     "packages/coding-agent/src/core/client-identity.ts": (
         ("no-telemetry", "the mechanism ports 1:1 (attribution is unconditional since 1.7.0); the values are PiDrei's"),
+        (
+            "own-app-client",
+            "the Google AI Ultra OAuth client is PiDrei's own (1.9.0.0); a change to pi's client values is never copied",
+        ),
     ),
     # Configuration schemas (1.2.0.0): PiDrei's settings set, schema URLs and the
     # runtime key-id anchor (recipe `config-schemas`).
@@ -1658,6 +1663,38 @@ DIVERGED: dict[str, tuple[tuple[str, str], ...]] = {
     "packages/codemode/src/source.ts": (
         ("codemode-python", "`# @options` instead of `// @options`; messages say Python"),
     ),
+    # Discovery (1.9.0.0): what api() writes and the description are PiDrei's own.
+    "packages/codemode/src/discovery.ts": (
+        (
+            "codemode-python",
+            (
+                "api() takes keywords (one scoped search per call) and answers in pidrei's compact Python "
+                "notation, a second renderer; the description keeps pidrei's five own lines; DiscoveryTool is "
+                "plain data with an optional stub sample; the catalog, searches, budgets and index port 1:1; "
+                "offeredToolsLine and namespaces as members are not ported"
+            ),
+        ),
+    ),
+    "packages/codemode/src/ranking.ts": (
+        (
+            "tool-search-unigrams",
+            (
+                "non-ASCII text is tokenised by hand (NFC, Unicode categories L/M/N): Han, Hiragana, Katakana, "
+                "Thai, Lao, Khmer, Myanmar and Tibetan give one token per character, where pi's Intl.Segmenter "
+                "gives dictionary words"
+            ),
+        ),
+    ),
+    "packages/codemode/test/discovery.test.ts": (
+        (
+            "codemode-python",
+            "every expected api() answer is pidrei's Python notation and every call uses keywords; the "
+            "offeredToolsLine cases are not mirrored (module docstring)",
+        ),
+    ),
+    "packages/codemode/test/ranking.test.ts": (
+        ("tool-search-unigrams", "the zh/ja/th cases take unigram expectations; every other case is unchanged"),
+    ),
     "packages/coding-agent/src/extensions/codemode/tool.ts": (
         (
             "codemode-python",
@@ -1699,14 +1736,6 @@ DIVERGED: dict[str, tuple[tuple[str, str], ...]] = {
             (
                 "getActiveTools()+setActiveTools() is one update_active_tools(update): candidates, "
                 "ranking and the new list are computed inside the update"
-            ),
-        ),
-        (
-            "tool-search-unigrams",
-            (
-                "non-ASCII text is tokenised by hand (NFC, Unicode categories L/M/N): Han, Hiragana, Katakana, "
-                "Thai, Lao, Khmer, Myanmar and Tibetan give one token per character, where pi's Intl.Segmenter "
-                "gives dictionary words"
             ),
         ),
     ),
