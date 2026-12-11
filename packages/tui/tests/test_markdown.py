@@ -4,6 +4,7 @@ import re
 
 import pytest
 
+from pidrei_tui.components import _marked
 from pidrei_tui.components.markdown import Markdown
 from pidrei_tui.terminal_image import reset_capabilities_cache, set_capabilities
 from pidrei_tui.tui_main_screen import TuiMainScreen
@@ -90,6 +91,105 @@ def test_follows_changed_reference_link_definitions(capabilities_reset):
     markdown.render(80)
     markdown.set_text("[a][x]\n\n[x]: https://two.example")
     assert "https://two.example" in strip_ansi("\n".join(markdown.render(80)))
+
+
+# Streaming lex
+#
+# #6665: a streaming message re-lexed its whole text on every frame. pi records
+# marked's `Lexer.prototype.inlineTokens`; here the recording is what the
+# parser instance hands its inline stage. Relaxation: the streamed component is
+# told it is streaming (`set_streaming`, which pi does not have: only a
+# streaming text keeps its lexed blocks here).
+
+
+def _record_inline_parses(monkeypatch) -> list[str]:
+    parsed: list[str] = []
+    inline = _marked._md.inline
+    parse = inline.parse
+
+    def recording_parse(src, md, env, tokens):
+        parsed.append(src)
+        return parse(src, md, env, tokens)
+
+    monkeypatch.setattr(inline, "parse", recording_parse)
+    return parsed
+
+
+def _streamed(text: str, step: int) -> list[str]:
+    markdown = Markdown("", 1, 0, default_markdown_theme)
+    markdown.set_streaming(True)
+    for end in range(step, len(text), step):
+        markdown.set_text(text[:end])
+        lines = markdown.render(60)
+        fresh = Markdown(text[:end], 1, 0, default_markdown_theme).render(60)
+        assert lines == fresh, f"prefix {text[:end]!r}"
+    markdown.set_text(text)
+    return markdown.render(60)
+
+
+def test_runs_the_inline_pass_only_for_blocks_that_changed(monkeypatch):
+    lexed = _record_inline_parses(monkeypatch)
+    markdown = Markdown("First **one**.\n\nSecond", 0, 0, default_markdown_theme)
+    markdown.set_streaming(True)
+    markdown.render(80)
+    lexed.clear()
+    markdown.set_text("First **one**.\n\nSecond grows.\n\nThird")
+    markdown.render(80)
+    assert lexed == ["Second grows.", "Third"]
+
+
+def test_renders_every_streamed_prefix_as_a_fresh_render_does(capabilities_reset):
+    set_capabilities({"images": None, "trueColor": False, "hyperlinks": False})
+    texts = [
+        "# Title\n\nSee issue\n#6665 for details.\n\n- one\n- two\n  - nested *em*\n\n1. Both\n+++ answers\n",
+        "Intro.\n\n```ts\nconst a = 1;\n```\n\n| a | b |\n|---|---|\n| *x* | `y` |\n\n> quote **bold**\n> more\n\nEnd.\n",
+        "One.\n\n<!-- c1 -->\n\n- item\n  <!-- c2 -->\n\nTwo $x^2$.\n\n$$\n\\frac{1}{2}\n$$\n\nThree.\n",
+        # An unclosed inline tag changes how later blocks lex: no autolinks inside <a>, no emphasis inside <pre>.
+        "A <a href=x>open\n\nwww.example.com\n\n</a> www.example.org\n\nB <pre>raw\n\n*not em*\n\n</pre> *em*\n",
+        # Reference definitions resolve links in earlier blocks.
+        "See [foo].\n\nMore [foo].\n\n[foo]: https://a.example\n\nTail [foo].\n",
+        "CRLF **one**\r\n\r\n- a\r\n- b\r\n\r\nTwo\r\n",
+    ]
+    for text in texts:
+        for step in (1, 5):
+            assert _streamed(text, step) == Markdown(text, 1, 0, default_markdown_theme).render(60)
+
+
+# PiDrei's own: only a streaming text keeps its lexed blocks, so every other
+# component lexes each block again, as before, and keeps nothing.
+def test_lexes_every_block_again_unless_its_text_is_streaming(monkeypatch):
+    lexed = _record_inline_parses(monkeypatch)
+    markdown = Markdown("First **one**.\n\nSecond", 0, 0, default_markdown_theme)
+    markdown.render(80)
+    markdown.set_text("First **one**.\n\nSecond grows.\n\nThird")
+    markdown.render(80)
+    assert lexed == ["First **one**.", "Second", "First **one**.", "Second grows.", "Third"]
+
+    markdown.set_streaming(True)
+    markdown.set_text("First **one**.\n\nSecond grows.\n\nThird.")
+    markdown.render(80)
+    lexed.clear()
+    markdown.set_text("First **one**.\n\nSecond grows.\n\nThird.\n\nFourth")
+    markdown.render(80)
+    assert lexed == ["Third.", "Fourth"]
+
+    assert markdown._lexed_blocks
+    markdown.set_streaming(False)
+    # Dropped at once: a finished message holds no lexed blocks.
+    assert markdown._lexed_blocks is None
+    lexed.clear()
+    markdown.set_text("First **one**.\n\nSecond grows.\n\nThird.\n\nFourth.")
+    markdown.render(80)
+    assert lexed == ["First **one**.", "Second grows.", "Third.", "Fourth."]
+
+
+# Line endings
+
+
+def test_renders_lone_carriage_returns_as_line_breaks():
+    text = "one\r\rtwo\r\r- a\r- b"
+    expected = Markdown(text.replace("\r", "\n"), 0, 0, default_markdown_theme).render(80)
+    assert Markdown(text, 0, 0, default_markdown_theme).render(80) == expected
 
 
 # Images
