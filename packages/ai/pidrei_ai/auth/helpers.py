@@ -51,6 +51,7 @@ def lazy_oauth(
     load: Callable[[], Awaitable[OAuthAuth]],
     is_subscription: bool | None = None,
     login_label: str | None = None,
+    signed_in_label: str | None = None,
 ) -> OAuthAuth:
     """Wraps a lazily imported `OAuthAuth` so provider definitions can advertise
     OAuth without importing the flow implementation; it loads on first
@@ -91,4 +92,5 @@ def lazy_oauth(
         to_auth=to_auth,
         is_subscription=is_subscription,
         login_label=login_label,
+        signed_in_label=signed_in_label,
     )

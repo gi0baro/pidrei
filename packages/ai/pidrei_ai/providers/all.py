@@ -25,6 +25,7 @@ from pidrei_ai.providers.deepseek import deepseek_provider
 from pidrei_ai.providers.fireworks import fireworks_provider
 from pidrei_ai.providers.github_copilot import github_copilot_provider
 from pidrei_ai.providers.google import google_provider
+from pidrei_ai.providers.google_ai_ultra import google_ai_ultra_provider  # noqa: F401 - exported, as pi's all.ts
 from pidrei_ai.providers.google_vertex import google_vertex_provider
 from pidrei_ai.providers.groq import groq_provider
 from pidrei_ai.providers.huggingface import huggingface_provider
@@ -128,7 +129,9 @@ def get_builtin_model_data_generated_at() -> Awaitable[int | None]:
 
 
 def builtin_providers() -> list[Provider]:
-    """All built-in providers, freshly constructed, in pi's order.
+    """All built-in providers, freshly constructed, in pi's order, except
+    `google-ai-ultra`, which needs the app's own Google client (see
+    `google_ai_ultra_provider`).
 
     Complete except for pi's `radius`, deliberately dropped (initial port):
     it is a pi-specific service that does nothing without pi's own credentials.

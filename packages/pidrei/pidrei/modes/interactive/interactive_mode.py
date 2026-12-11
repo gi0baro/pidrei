@@ -6575,7 +6575,16 @@ class InteractiveMode:
         """`first_step` is the caller's UI step that pi runs in the same
         synchronous stretch as this flow's start (the login flows restore the
         editor slot): it applies in this flow's first hold."""
-        action_label = f"Logged in to {provider_name}" if auth_type == "oauth" else f"Saved API key for {provider_name}"
+        if auth_type == "oauth":
+            provider = self.session.model_runtime.get_provider(provider_id)
+            signed_in_label = (
+                provider.auth.oauth.signed_in_label
+                if provider is not None and provider.auth.oauth is not None
+                else None
+            )
+            action_label = signed_in_label if signed_in_label is not None else f"Logged in to {provider_name}"
+        else:
+            action_label = f"Saved API key for {provider_name}"
         # UI steps of the current stretch, applied at the start of its hold (or
         # just before the stretch's await): see `first_step`.
         pending_steps: list = [first_step] if first_step is not None else []
@@ -6911,7 +6920,12 @@ class InteractiveMode:
         """Reached from `_start_provider_login`: mounted here; the OAuth flow
         is spawned."""
         previous_model = self.session.model
-        dialog = LoginDialogComponent(self.ui, provider_id, lambda *_args: None, provider_name)
+        # A provider's own sign-in wording (e.g. "Sign in with ChatGPT") replaces the generic "Login to <provider>".
+        provider = self.session.model_runtime.get_provider(provider_id)
+        login_label = (
+            provider.auth.oauth.login_label if provider is not None and provider.auth.oauth is not None else None
+        )
+        dialog = LoginDialogComponent(self.ui, provider_id, lambda *_args: None, provider_name, login_label)
         self._show_in_editor_slot(dialog)
         self._spawn_flow(self._oauth_login(dialog, provider_id, provider_name, previous_model, on_back))
 

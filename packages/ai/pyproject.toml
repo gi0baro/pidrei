@@ -34,9 +34,12 @@ dependencies = [
     # punkreq still makes the request. Pure Python, so free-threading is safe by
     # construction. pi gets all three from @aws-sdk/client-bedrock-runtime.
     "botocore~=1.43",
-    # RSA-SHA256 only, and only for Vertex AI service-account credentials: ADC
-    # signs a JWT assertion to exchange for an access token (auth/google_adc.py).
-    # pi gets this from google-auth-library via @google/genai.
+    # Asymmetric signing, in two places: RSA-SHA256 for Vertex AI
+    # service-account credentials, where ADC signs a JWT assertion to exchange
+    # for an access token (auth/google_adc.py; pi gets this from
+    # google-auth-library via @google/genai), and the P-256 key pair and ES256
+    # DPoP proofs of the Google AI Ultra plan sign-in
+    # (auth/oauth/google_ai_ultra.py; pi uses WebCrypto).
     "cryptography~=49.0",
     # The engine under tool-argument validation (utils/schema/), and the
     # packages behind its checkers for the formats pi checks; all pure Python.

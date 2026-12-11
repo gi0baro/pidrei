@@ -8,6 +8,8 @@ runtime. pi's `toMatchObject` on a stored credential checks its type and the
 one field the case names.
 """
 
+from dataclasses import replace
+
 import pytest
 import tonio.colored as tonio
 
@@ -247,6 +249,16 @@ async def test_signs_in_with_an_account_in_the_browser_without_asking_for_a_meth
     )
     await assert_stored(credentials, "oauth", access="access-the-code")
     assert any(line.startswith("Logged in to Login Test.") for line in terminal.lines)
+
+
+@pytest.mark.tonio
+async def test_reports_the_sign_in_with_the_providers_own_text():
+    _credentials, model_runtime = await setup(
+        ProviderAuth(oauth=replace(BOTH_OAUTH, signed_in_label="Login Test plan connected"), api_key=BOTH_API_KEY)
+    )
+    terminal = ScriptedTerminal(["the-code"])
+    assert await run([PROVIDER_ID], model_runtime, terminal) == 0
+    assert any(line.startswith("Login Test plan connected. Credentials saved to") for line in terminal.lines)
 
 
 @pytest.mark.tonio

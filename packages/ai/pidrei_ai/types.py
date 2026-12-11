@@ -37,6 +37,7 @@ type KnownApi = Literal[
     "bedrock-converse-stream",
     "google-generative-ai",
     "google-vertex",
+    "google-interactions",
     "pi-messages",
 ]
 type Api = str  # KnownApi or any custom string
@@ -54,6 +55,7 @@ type KnownProvider = Literal[
     "ant-ling",
     "anthropic",
     "google",
+    "google-ai-ultra",
     "google-vertex",
     "openai",
     "azure",

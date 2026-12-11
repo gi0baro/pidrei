@@ -341,7 +341,9 @@ async def _start_login():
 
     session = SimpleNamespace(
         model=unknown_model,
-        model_runtime=SimpleNamespace(get_available_snapshot=lambda: list(available), refresh=refresh),
+        model_runtime=SimpleNamespace(
+            get_available_snapshot=lambda: list(available), refresh=refresh, get_provider=lambda _provider_id: None
+        ),
         set_model=set_model,
     )
 

@@ -243,6 +243,22 @@ class OAuthAuth:
     is_subscription: bool | None = None
     # Selector label for the OAuth login option.
     login_label: str | None = None
+    # Text shown after a successful sign-in, e.g. "Google AI Ultra plan connected". Default: "Logged in to <provider>".
+    signed_in_label: str | None = None
+
+
+@dataclass(slots=True, frozen=True)
+class GoogleAiUltraClient:
+    """An app's own Google `Desktop app` OAuth client, approved by Google for the AI Ultra plan. Google approves each
+    app's client separately and does not allow one app to use another's, so pidrei-ai ships none.
+
+    pi declares it in the flow module (`auth/oauth/google-ai-ultra.ts`) as a type-only interface. Here it is a
+    runtime class an app constructs at startup, so it lives with the other auth types: importing it must not load
+    the flow, which `load_google_ai_ultra_oauth` imports on first use.
+    """
+
+    client_id: str
+    client_secret: str
 
 
 @dataclass(slots=True)
