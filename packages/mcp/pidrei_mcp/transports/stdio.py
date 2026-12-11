@@ -288,9 +288,11 @@ class StdioTransport(TransportEvents):
             except Exception:
                 pass
 
-    def _read_failed(self, error: OSError) -> None:
-        """A read that raised `OSError`. Once the deadline gave the pipes up,
-        that is the transport's own close: pi's `destroy()` emits no error."""
+    def _read_failed(self, error: OSError | RuntimeError) -> None:
+        """A read that failed on its stream: `OSError` from a parked read,
+        `RuntimeError` from one started on a stream already closed. Once the
+        deadline gave the pipes up, that is the transport's own close: pi's
+        `destroy()` emits no error."""
         with self._lock:
             given_up = self._pipes_given_up
         if not given_up:
@@ -321,7 +323,7 @@ class StdioTransport(TransportEvents):
         try:
             while chunk := await stream.receive_some():
                 self._lines.read_stdout(chunk)
-        except OSError as error:
+        except (OSError, RuntimeError) as error:
             self._read_failed(error)
         except Exception as error:
             self._emit_error(error)
@@ -332,7 +334,7 @@ class StdioTransport(TransportEvents):
         try:
             while chunk := await stream.receive_some():
                 await self._lines.read_stderr(chunk)
-        except OSError as error:
+        except (OSError, RuntimeError) as error:
             self._read_failed(error)
         except Exception as error:
             self._emit_error(error)
@@ -346,14 +348,15 @@ class StdioTransport(TransportEvents):
             finally:
                 self._reaped.set()
             await tonio.Waiter(stdout_done, stderr_done)
+            # Children of the server that ignored stdin closing would otherwise outlive it, and so would
+            # those of a server that ended on its own (a wrapper's server, a helper with pipes of its own).
+            # Signalled before the group is untracked, so an immediate exit in between still signals it, and
+            # before the close is announced: `close()` returns on it, and the program may exit next.
+            _kill_process_tree(process.pid, signal.SIGTERM, child_reaped=True)
         finally:
             # Not at the exit: children of the server can outlive it while still holding its pipes.
             _untrack_process_group(process.pid)
         self._lines.end()
-        # Children of the server that ignored stdin closing would otherwise outlive it, and so would
-        # those of a server that ended on its own (a wrapper's server, a helper with pipes of its own).
-        # Signalled before the close is announced: `close()` returns on it, and the program may exit next.
-        _kill_process_tree(process.pid, signal.SIGTERM, child_reaped=True)
         with self._lock:
             escalation, self._escalation = self._escalation, None
             # Nothing more can be written to a process that is gone.

@@ -1410,15 +1410,17 @@ runtime layer from TonIO, httpunk and punkreq.
   the pipes up, where pi destroys them (1.9.1): it marks them given up
   under its lock, then closes the stdout and stderr streams from the timer
   callback. A reader parked in `receive_some()` on a closed stream raises
-  `OSError`, which ends it and is not reported to the error listeners once
-  the pipes were given up. The readers are never cancelled: a stream read is
-  not cancellation safe.
+  `OSError`, and one that starts its next read after the close raises
+  `RuntimeError`; either ends it and is not reported to the error listeners
+  once the pipes were given up. The readers are never cancelled: a stream
+  read is not cancellation safe.
 - **No exit hook**: pi kills the groups of servers still running from a
   `process` `exit` hook installed by the transport. Nothing in PiDrei
   registers an interpreter exit hook (`AGENTS.md`): the transport only
   tracks the live groups, `kill_live_process_groups()` signals them, and
   the application calls it on the exits that leave without closing its
-  transports (`hard_exit()` in `pidrei/utils/fd_io.py`). Upstream hunks to
+  transports: `hard_exit()` in `pidrei/utils/fd_io.py`, and `main()` when a
+  failure escaped a mode (`pidrei/main.py`). Upstream hunks to
   `installExitHook`/`killLiveServers` land in that function; pi's host-exit
   test is not mirrored, and its Windows half (`taskkill`) is not ported.
 - **The client**: its state (transport, pending requests, incoming request

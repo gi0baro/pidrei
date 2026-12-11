@@ -52,8 +52,8 @@ def run() -> None:
     # ones non-blocking for the run. The restore once the runtime is over is
     # half of the stdio teardown policy (`hard_exit` is the other half, for
     # the exits that never get back here).
-    snapshot_stdio_flags()
     try:
+        snapshot_stdio_flags()
         install_stdio_streams()
         status = tonio.run(_run_main(sys.argv[1:]), **runtime_options())
     finally:

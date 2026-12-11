@@ -105,6 +105,7 @@ EXTENSION_LOAD_FAILURE_HINT = f'Hint: Start without extensions using "{APP_NAME}
 
 from pidrei_ai.auth.types import AuthOperationOptions
 from pidrei_ai.registry import ModelsRefreshOptions, models_are_equal
+from pidrei_mcp import kill_live_process_groups
 from pidrei_utils.cancel import CancelToken
 
 
@@ -607,6 +608,9 @@ async def main(
     except* Exception as group:
         for error in group.exceptions:
             write_stderr("".join(traceback.format_exception(error)))
+        # A failure that escaped a mode left without disposing: the stdio MCP servers it started get
+        # the signal `hard_exit()` gives them on the other crash exit.
+        kill_live_process_groups()
         if exit_code is None:
             exit_code = 1  # a deliberate exit's code wins
     return 0 if exit_code is None else exit_code

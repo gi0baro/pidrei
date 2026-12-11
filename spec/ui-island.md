@@ -98,14 +98,19 @@ that thread gives, not the thread itself:
   In this component model the tree walk *is* the snapshot. Moving it out
   from under the state lock would need immutable per-component render data:
   possible, not required.
-- **Frame cost comes from caches, never from partial work.** A streaming
-  message's Markdown is re-lexed whole on every frame on purpose: the tail can
-  still change what came before it (lazy continuation, reference
-  definitions, an unclosed fence), so a cached lex prefix would render wrong
-  output. What is cached is each block's rendered lines, keyed on the lexed
-  token, the width and the next block's type, so an unchanged block costs a
-  dictionary lookup instead of highlighting and styling
-  (`pidrei_tui/components/markdown.py`).
+- **Frame cost comes from caches, never from partial work.** The block stage
+  of a streaming message's Markdown runs over the whole text on every frame
+  on purpose: the tail can still change what came before it (lazy
+  continuation, an unclosed fence), so a cached prefix of block boundaries
+  would render wrong output. Two things are cached per top-level block.
+  While the message streams, a block whose source lines did not change keeps
+  its lexed token, so the inline stage and the conversion run only for the
+  blocks that changed (never for the last block, and for none when the text
+  defines reference links); the kept tokens are dropped when the message is
+  done (`lex_reusing_inline` in `pidrei_tui/components/_marked.py`). And each
+  block's rendered lines are kept, keyed on the lexed token, the width and
+  the next block's type, so an unchanged block costs a dictionary lookup
+  instead of highlighting and styling (`pidrei_tui/components/markdown.py`).
 - **Stop** closes the request channel and joins the loop. Render requests
   made while stopped are dropped; `start()` makes Pi's plain first request,
   and restarts after a terminal handoff force a full redraw, as in Pi.

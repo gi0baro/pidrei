@@ -15,8 +15,8 @@ Tracks [Pi 1.9.1](https://github.com/earendil-works/pi/releases/tag/v1.9.1).
 - `build_system_prompt()` takes a `model` option (`SystemPromptModel`: id,
   name, provider), rendered as the `model` section.
 - `pidrei_tui`: `Markdown.set_streaming()`, which tells a Markdown component
-  that its text is still growing, so that it parses only the blocks that
-  changed since the previous render.
+  that its text is still growing, so that it parses the inline text only of
+  the blocks that changed since the previous render.
 - `pidrei_mcp`: `kill_live_process_groups()`, which sends SIGTERM to the
   process group of every stdio server not closed yet.
 
@@ -28,6 +28,9 @@ Tracks [Pi 1.9.1](https://github.com/earendil-works/pi/releases/tag/v1.9.1).
 - `pidrei_mcp` no longer registers an interpreter exit hook for stdio
   servers left open. A program that exits without closing its transports
   calls `kill_live_process_groups()`, as pidrei does.
+- The runtime's default worker thread count is the CPU count divided by
+  2.5, rounded down and clamped to 2–8 (was the CPU count clamped to 2–8).
+  The blocking pool's default cap, 8 threads per worker thread, follows it.
 - Model catalog regenerated from models.dev.
 - Bumped the punkreq dependency to 0.4.1.
 
@@ -51,6 +54,10 @@ Tracks [Pi 1.9.1](https://github.com/earendil-works/pi/releases/tag/v1.9.1).
 - Markdown with bare carriage returns as line endings crashed the renderer,
   and Markdown with CRLF line endings lost the blank line between a
   paragraph and a list. Both render as the same text with LF line endings.
+- Display math (`$$` or `\[`) inside a blockquote or a list item read past
+  its container: a formula in a quote showed the quote markers, an unclosed
+  one swallowed the rest of the message, and the text after a formula in a
+  list item, or after one with indented lines, was dropped.
 
 ### Not ported
 

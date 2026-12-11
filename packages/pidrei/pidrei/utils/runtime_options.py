@@ -18,6 +18,7 @@ import signal
 #: receives every one of them for the whole process.
 HANDLED_SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGWINCH, signal.SIGCONT, signal.SIGTSTP)
 
+_CPUS_PER_THREAD = 2.5
 _THREADS_MIN = 2
 _THREADS_MAX = 8
 _BLOCKING_PER_THREAD = 8
@@ -32,14 +33,15 @@ def _env_positive_int(name: str) -> int | None:
 
 
 def runtime_threads() -> int:
-    """Worker thread count: process CPU count clamped to [2, 8].
+    """Worker thread count: process CPU count divided by 2.5, rounded down
+    and clamped to [2, 8].
 
     process_cpu_count() respects affinity masks and cgroup limits, and the
     lower clamp doubles as its None fallback.
     """
     if (override := _env_positive_int("PIDREI_THREADS")) is not None:
         return override
-    return min(max(os.process_cpu_count() or 0, _THREADS_MIN), _THREADS_MAX)
+    return min(max(int((os.process_cpu_count() or 0) // _CPUS_PER_THREAD), _THREADS_MIN), _THREADS_MAX)
 
 
 def runtime_options() -> dict:

@@ -269,21 +269,26 @@ def _latex_block_rule(state, start_line: int, end_line: int, silent: bool) -> bo
     # rest of the document for each paragraph line, where this rule runs as a terminator.
     if indent > 3 or not state.src.startswith(("$$", "\\["), start):
         return False
-    source = " " * indent + state.src[start:]
+    # The block reads only the lines of its container (a quote, a list item), without the container's markers
+    # and indentation, as marked hands its extensions a container's inner text. At top level that is the rest
+    # of the document.
+    last_line = start_line + 1
+    while last_line < end_line and (state.isEmpty(last_line) or state.sCount[last_line] >= state.blkIndent):
+        last_line += 1
+    source = (
+        " " * indent
+        + state.src[start : state.eMarks[start_line] + 1]
+        + state.getLines(start_line + 1, last_line, state.blkIndent, True)
+    )
     token = _tokenize_block_latex(source)
     if not token:
         return False
     if silent:
         return True
 
-    consumed = len(token["raw"]) - indent
-    line = start_line
-    remaining = consumed
-    while line < end_line and remaining > 0:
-        line_length = state.eMarks[line] - (state.bMarks[line] + state.tShift[line]) + 1
-        remaining -= line_length
-        line += 1
-    state.line = max(line, start_line + 1)
+    # `raw` is a prefix of `source`, which holds one line of the document per line.
+    raw = token["raw"]
+    state.line = start_line + max(1, raw.count("\n") + (not raw.endswith("\n")))
 
     md_token = state.push("latex_block", "", 0)
     md_token.content = token["text"]
