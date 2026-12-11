@@ -1,10 +1,18 @@
 """Mirror of pi mcp test/stdio.test.ts. The Node fixtures are Python scripts
-run with this interpreter."""
+run with this interpreter.
+
+Not mirrored: "kills the server's tree when the host exits without closing
+it". pi kills the groups of servers still running from the transport's
+`process` `exit` hook; `pidrei_mcp` registers no exit hook, the application
+calls `kill_live_process_groups()` on its immediate exits (PiDrei's
+`hard_exit()`, covered in the pidrei suite's `test_fd_io.py`).
+"""
 
 import os
 import re
 import signal
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -116,6 +124,56 @@ async def test_kills_children_still_holding_the_pipes_after_the_server_process_e
                     os.kill(pid, signal.SIGKILL)
                 except OSError:
                     pass
+
+
+@pytest.mark.tonio
+async def test_finishes_closing_at_the_deadline_when_an_unreachable_helper_keeps_the_pipes_open():
+    """pi #12749: the helper is outside every kill's reach (another process
+    group), and holds the server's stdout and stderr."""
+    helper_pid: list[int] = []
+    announced = tonio.Event()
+
+    async def on_stderr(_chunk: str) -> None:
+        match = re.search(r"helper (\d+)\n", transport.stderr)
+        if match and not helper_pid:
+            helper_pid.append(int(match[1]))
+            announced.set()
+
+    close_events = 0
+    closed = tonio.Event()
+
+    async def on_close() -> None:
+        nonlocal close_events
+        close_events += 1
+        closed.set()
+
+    transport = StdioTransport(
+        sys.executable,
+        args=[str(_FIXTURES / "escaping_launcher_server.py")],
+        close_timeout_ms=100,
+        on_stderr=on_stderr,
+    )
+    transport.on_close(on_close)
+    await transport.start()
+    try:
+        await announced.wait(_WAIT_S)
+        assert announced.is_set()
+
+        started_at = time.monotonic()
+        _result, completed = await tonio.time.timeout(transport.close(), 3.0)
+        assert completed
+        # The deadline: the stdin grace (capped at close_timeout_ms) plus close_timeout_ms.
+        assert time.monotonic() - started_at >= 0.2
+        await closed.wait(_WAIT_S)
+        assert close_events == 1
+        # Still alive: raises if it is gone.
+        os.kill(helper_pid[0], 0)
+    finally:
+        for pid in helper_pid:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
 
 
 @pytest.mark.tonio
