@@ -31,10 +31,12 @@ import pytest
 from pidrei_codemode import CodemodeTool, render_tools
 from pidrei_codemode.discovery import (
     DiscoveryCatalog,
+    DiscoveryGlobal,
     DiscoveryNamespace,
     DiscoveryTool,
     codemode_section,
     discover,
+    named_namespaces,
 )
 
 
@@ -359,6 +361,38 @@ class TestCodemodeSection:
         assert len(lines) == 100
         assert len("\n".join(lines)) <= 4096
         assert re.fullmatch(r"- ns99: x+…", lines[99])
+
+    def test_marks_a_pending_namespace_without_tools_as_connecting_in_the_section_api_and_searches(self):
+        note = "connecting: its tools are not listed yet; a call to one by name waits for it"
+        pending = make_catalog(
+            [section_tool("mcp__docs__search", "Search.", "mcp__docs")],
+            [
+                DiscoveryNamespace("mcp__blender", description="Blender", pending=True),
+                # Pending with a tool already there: not marked.
+                DiscoveryNamespace("mcp__docs", pending=True),
+            ],
+        )
+        section = codemode_section(pending, 0) or ""
+        assert f"- mcp__blender ({note}): Blender" in section
+        assert re.search(r"^- mcp__docs$", section, re.MULTILINE)
+        assert discover(pending, "api", ("mcp__blender",), {}) == f"# mcp__blender ({note})"
+        assert (
+            "# not searched, still connecting: mcp__blender; look again in a later script, or call a tool by name"
+            in discover(pending, "api", (), {"query": "search"})
+        )
+
+    def test_names_the_namespaces_a_lookup_reads_not_those_a_search_across_namespaces_would(self):
+        def named(name: DiscoveryGlobal, *args: Any, **kwargs: Any) -> list[str]:
+            return [namespace.name for namespace in named_namespaces(SECTION_CATALOG, name, args, kwargs)]
+
+        assert named("api", "docs", "mcp__docs__search", query="q") == ["mcp__docs"]
+        assert named("api", query="q", namespace="github") == ["mcp__github"]
+        assert named("api", "Docs.Search") == ["mcp__docs"]
+        assert named("api", "search the docs") == []
+        assert named("search_tools", "q") == []
+        assert named("search_tools", "q", namespace="docs") == ["mcp__docs"]
+        assert named("describe_tool", "mcp__docs__search") == ["mcp__docs"]
+        assert named("describe_namespace", "GitHub") == ["mcp__github"]
 
     def test_shows_inline_tools_whatever_the_budget_and_nothing_for_an_empty_catalog(self):
         section = codemode_section(SECTION_CATALOG, 0, {"mcp__docs__long"}) or ""

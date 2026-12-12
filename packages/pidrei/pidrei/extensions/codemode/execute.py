@@ -14,7 +14,7 @@ import base64
 import json
 import math
 import threading
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any, Literal
 
@@ -46,19 +46,24 @@ from pidrei_codemode import (
     CodemodeTextItem,
     CodemodeTool,
     RenderedTool,
+    drop_none_optionals,
+    find_tool_named,
     parse_codemode_source,
+    pending_namespace_of,
 )
 from pidrei_codemode.discovery import (
     DISCOVERY_GLOBALS,
     DISCOVERY_SIGNATURES,
     DiscoveryCatalog,
     DiscoveryGlobal,
+    DiscoveryNamespace,
     DiscoveryTool,
     discover,
+    named_namespaces,
 )
 from pidrei_utils import clock
 
-from ...core.extensions.types import ToolNamespace
+from ...core.extensions.types import PendingNamespace, ToolNamespace
 from ...core.message_wire import to_wire_value
 from ...core.model_wire import model_to_dict
 from ...core.tools.truncate import format_size
@@ -73,6 +78,7 @@ from .tool import (
     CodemodeToolOptions,
     get_codemode_callable_tools,
     global_signatures,
+    named_pending_namespaces,
     render_codemode_tools,
     stubs_preamble,
     to_codemode_declaration,
@@ -605,17 +611,38 @@ class _ScriptState:
             return details, self._model_usage, self._generated_images
 
 
-def _create_sandbox_tool(
-    rendered: RenderedTool, tool: AgentTool, tool_call_id: str, ctx: Any, state: _ScriptState
-) -> CodemodeTool:
-    async def execute(args: dict[str, Any]) -> Any:
-        row = _CallRow(id=f"{tool_call_id}/?", name=tool.name, args=_preview_args(args))
-        state.add_call(row)
-        started_at = clock.monotonic()
-        outcome = await ctx.execute_tool(tool.name, args)
+@dataclass(frozen=True, slots=True)
+class _NestedRow:
+    """A row of the script's calls and when it started showing as running."""
+
+    row: _CallRow
+    started_at: float
+
+
+class _NestedRows:
+    """The rows of the script's nested calls: one starts running, then runs its
+    tool or fails before the tool ran."""
+
+    def __init__(self, tool_call_id: str, ctx: Any, state: _ScriptState) -> None:
+        self._tool_call_id = tool_call_id
+        self._ctx = ctx
+        self._state = state
+
+    def start(self, name: str, args: Any) -> _NestedRow:
+        row = _CallRow(id=f"{self._tool_call_id}/?", name=name, args=_preview_args(args))
+        self._state.add_call(row)
+        return _NestedRow(row, clock.monotonic())
+
+    async def run(self, started: _NestedRow, tool: AgentTool, args: dict[str, Any]) -> Any:
+        row = started.row
+        # A call by the name the script wrote shows the tool's own name once it is known.
+        if row.name != tool.name:
+            self._state.update_call(row, name=tool.name)
+        # Only tools from ctx.tools are callable, so ctx is set here.
+        outcome = await self._ctx.execute_tool(tool.name, args)
         changes: dict[str, Any] = {
             "id": outcome.tool_call.id,
-            "duration_ms": (clock.monotonic() - started_at) * 1000,
+            "duration_ms": (clock.monotonic() - started.started_at) * 1000,
             "status": "ok",
         }
         if outcome.is_error:
@@ -623,8 +650,23 @@ def _create_sandbox_tool(
             changes["error"] = _truncate_text(
                 _text_of(outcome.result) or f'Tool "{tool.name}" failed', _ERROR_PREVIEW_CHARS
             )
-        state.update_call(row, **changes)
+        self._state.update_call(row, **changes)
         return _to_script_value(tool, outcome)
+
+    def fail(self, started: _NestedRow, error: Exception) -> None:
+        """A call that failed before its tool ran. A cancelled one is left
+        running: `_ScriptState.finish()` marks it cancelled."""
+        self._state.update_call(
+            started.row,
+            duration_ms=(clock.monotonic() - started.started_at) * 1000,
+            status="error",
+            error=_truncate_text(str(error), _ERROR_PREVIEW_CHARS),
+        )
+
+
+def _create_sandbox_tool(rendered: RenderedTool, tool: AgentTool, rows: _NestedRows) -> CodemodeTool:
+    def execute(args: dict[str, Any]) -> Any:
+        return rows.run(rows.start(tool.name, args), tool, args)
 
     # ALL_TOOLS entries carry the declaration.
     return CodemodeTool(
@@ -634,6 +676,107 @@ def _create_sandbox_tool(
         input_schema=rendered.tool.input_schema,
         output_schema=rendered.tool.output_schema,
     )
+
+
+# How long a call, or a lookup, waits for a pending namespace's tools, in seconds (pi's `PENDING_WAIT_MS`).
+_PENDING_WAIT_S = 60.0
+
+# Tools a missing tool's error lists of its namespace.
+_MISSING_TOOL_LIST = 10
+
+
+async def _wait_for_pending(entries: Sequence[PendingNamespace], limit_s: float, cancel: Any = None) -> None:
+    """Waits until each of `entries` stopped being pending (its `ready` is
+    set), `limit_s` at most for all of them together, or until `cancel`
+    fires."""
+    deadline = clock.monotonic() + limit_s
+    for entry in entries:
+        remaining = deadline - clock.monotonic()
+        if remaining <= 0 or (cancel is not None and cancel.cancelled):
+            return
+        if cancel is None:
+            await entry.ready.wait(remaining)
+        else:
+            # `Waiter.any` takes its timeout in microseconds.
+            await tonio.Waiter.any(entry.ready, cancel.event, timeout=max(1, round(remaining * 1_000_000)))
+
+
+class _ScriptPending:
+    """The namespaces pending when the script starts, and what it knows of them
+    while it runs (pi's `createPendingCalls`). A call to one of their tools
+    that the script started without shows as a running row while it waits for
+    the namespace, a minute at most, then runs the tool the name names among
+    the namespace's (`find_tool_named`: `call_tool('Docs__Search')` calls
+    `docs__Search`, which runs `docs__search`), or fails saying whether the
+    namespace failed, is still connecting, or has no such tool.
+
+    Each namespace's outcome is its own: `ready` not set means still
+    connecting; once set, `failure` holds None or why the tools will not
+    come."""
+
+    def __init__(self, ctx: Any, entries: Sequence[PendingNamespace], rows: _NestedRows, *, models: bool) -> None:
+        self._ctx = ctx
+        self._entries = tuple(entries)
+        self._rows = rows
+        self._models = models
+        # Their names: the script calls their tools by name (`CodemodeSandbox.execute`'s `pending_namespaces`).
+        self.names = [entry.namespace.name for entry in self._entries]
+
+    def named(self, wanted: Sequence[str]) -> list[PendingNamespace]:
+        return [entry for entry in self._entries if entry.namespace.name in wanted]
+
+    def wait_for(self, names: Sequence[str]) -> Awaitable[None]:
+        """Waits until each of the namespaces `names` names stopped being pending, a minute at most."""
+        return _wait_for_pending(self.named(names), _PENDING_WAIT_S)
+
+    def still_pending(self) -> list[ToolNamespace]:
+        return [entry.namespace for entry in self._entries if not entry.ready.is_set()]
+
+    def arrived(self) -> list[AgentTool]:
+        """Tools registered since the script started under one of them."""
+        return [tool for name in self.names for tool in self._tools_under(name)]
+
+    def settled(self) -> int:
+        """How many of them stopped being pending so far: a catalog built before a change is stale."""
+        return sum(1 for entry in self._entries if entry.ready.is_set())
+
+    def _tools_under(self, namespace: str) -> list[AgentTool]:
+        if self._ctx is None:
+            return []
+        return [tool for tool in get_codemode_callable_tools(self._ctx.tools) if tool.name.startswith(f"{namespace}__")]
+
+    def _unavailable(self, name: str, entry: PendingNamespace) -> str:
+        namespace = entry.namespace.name
+        if not entry.ready.is_set():
+            why: str | None = f"{namespace} is still connecting after a minute"
+        else:
+            failure = entry.failure.fetch()
+            why = f"{namespace} failed to connect: {failure}" if failure is not None else None
+        if why is not None:
+            return f'Tool "{name}" is not available: {why}'
+        tools = [tool.name for tool in self._tools_under(namespace)]
+        if not tools:
+            return f'Tool "{name}" is not available: {namespace} has no tools'
+        listed = ", ".join(tools[:_MISSING_TOOL_LIST]) + (", ..." if len(tools) > _MISSING_TOOL_LIST else "")
+        return f'Tool "{name}" is not available: {namespace} has no such tool. Its tools: {listed}'
+
+    async def execute(self, name: str, args: dict[str, Any]) -> Any:
+        """`CodemodeSandbox.execute`'s `execute_pending`. The sandbox calls only
+        under one of `names`, by the namespace's name and the rest as the
+        script wrote it."""
+        entry = self.named([pending_namespace_of(name, self.names)])[0]
+        started = self._rows.start(name, args)
+        try:
+            await entry.ready.wait(_PENDING_WAIT_S)
+            tool = find_tool_named(self._tools_under(entry.namespace.name), name)
+            if tool is None:
+                raise RuntimeError(self._unavailable(name, entry))
+        except Exception as error:
+            self._rows.fail(started, error)
+            raise
+        # Its arguments are treated as a listed tool's: rendered as the stubs render it.
+        rendered = render_codemode_tools([to_codemode_declaration(tool)], models=self._models)[0]
+        return await self._rows.run(started, tool, drop_none_optionals(rendered.parameters, args))
 
 
 async def execute_codemode(
@@ -653,14 +796,37 @@ async def execute_codemode(
     # Show the script as running before its first nested call, so the row's timer starts.
     state.publish()
     models = options.models and ctx is not None
+    type_check = type_check_enabled(options)
+    timeout_ms = source.options.timeout_ms if source.options.timeout_ms is not None else math.inf
 
+    # Read before the callable tools: a namespace can stop being pending between the two reads, and read the
+    # other way round it would be neither pending nor have tools.
+    pending = (
+        list(options.get_pending_namespaces()) if ctx is not None and options.get_pending_namespaces is not None else []
+    )
+    # A type-checked script is checked against the tools there when it starts, so it waits first for the pending
+    # namespaces it names: a tool that arrived is then checked like any other. The wait counts toward the
+    # script's deadline. Unchecked scripts wait in each call instead.
+    if type_check:
+        named = named_pending_namespaces(source.code, pending)
+        if named:
+            waited_from = clock.monotonic()
+            await _wait_for_pending(named, min(_PENDING_WAIT_S, timeout_ms / 1000), cancel)
+            if math.isfinite(timeout_ms):
+                # pi's `Math.max(1, Math.round(deadline - waitedMs))` for the wait for a worker.
+                timeout_ms = max(1, round(timeout_ms - (clock.monotonic() - waited_from) * 1000))
+
+    rows = _NestedRows(tool_call_id, ctx, state)
+    script_pending = _ScriptPending(ctx, pending, rows, models=models)
+    # Counted before the tools are read: a namespace that settles after this is caught up by the discovery
+    # catalog on its next call.
+    settled = script_pending.settled()
     callable_tools = get_codemode_callable_tools(ctx.tools) if ctx is not None else []
     by_name = {tool.name: tool for tool in callable_tools}
     # ALL_TOOLS entries, `api()` and `describe_tool()` carry the declaration with the tool's guidelines.
     guidelines = options.get_tool_guidelines() if options.get_tool_guidelines is not None else {}
-    rendered = render_codemode_tools(
-        (to_codemode_declaration(tool, guidelines.get(tool.name, ())) for tool in callable_tools), models=models
-    )
+    declarations = [to_codemode_declaration(tool, guidelines.get(tool.name, ())) for tool in callable_tools]
+    rendered = render_codemode_tools(declarations, models=models)
 
     pool = options.get_pool()
     if pool is None:
@@ -668,7 +834,7 @@ async def execute_codemode(
             ok=False, output=(), calls=(), error=CodemodeError(kind="sandbox", message=_NO_POOL_MESSAGE)
         )
     else:
-        globals = _create_discovery_globals(rendered, options)
+        globals = _create_discovery_globals(declarations, rendered, settled, script_pending, options, models=models)
         if models:
             globals.extend(
                 _create_model_globals(
@@ -677,17 +843,23 @@ async def execute_codemode(
             )
         sandbox = CodemodeSandbox(
             pool,
-            tools=[_create_sandbox_tool(item, by_name[item.tool.name], tool_call_id, ctx, state) for item in rendered],
+            tools=[_create_sandbox_tool(item, by_name[item.tool.name], rows) for item in rendered],
             globals=globals,
             stubs_preamble=stubs_preamble(models),
-            timeout_ms=source.options.timeout_ms if source.options.timeout_ms is not None else math.inf,
+            timeout_ms=timeout_ms,
             memory_limit_bytes=CODEMODE_MEMORY_LIMIT_BYTES,
-            type_check=type_check_enabled(options),
+            type_check=type_check,
         )
         store = read_codemode_store(ctx.session_manager.get_branch()) if ctx is not None else {}
         # Each script has its own sandbox, done with once `execute` returns
         # (pi closes its worker here); the pool stays with its owner.
-        result = await sandbox.execute(source.code, cancel=cancel, store=store)
+        result = await sandbox.execute(
+            source.code,
+            cancel=cancel,
+            store=store,
+            pending_namespaces=script_pending.names,
+            execute_pending=script_pending.execute,
+        )
     details, model_usage, generated_images = state.finish()
 
     script_output: list[CodemodeOutputItem] = [*result.output]
@@ -729,29 +901,88 @@ async def execute_codemode(
     )
 
 
-def _create_discovery_globals(rendered: Sequence[RenderedTool], options: CodemodeToolOptions) -> list[CodemodeGlobal]:
+@dataclass(frozen=True, slots=True)
+class _BuiltCatalog:
+    """A discovery catalog and how many pending namespaces had settled when its build started."""
+
+    catalog: DiscoveryCatalog
+    settled: int
+
+
+def _create_discovery_globals(
+    declarations: Sequence[CodemodeTool],
+    rendered: Sequence[RenderedTool],
+    settled: int,
+    pending: _ScriptPending,
+    options: CodemodeToolOptions,
+    *,
+    models: bool,
+) -> list[CodemodeGlobal]:
     """`api()`, `search_tools()`, `describe_tool()`, and `describe_namespace()`:
     lookup and ranked search over the script's nested tools and their
-    namespaces, answered by pidrei-codemode's `discover`. The catalog holds the
-    declarations rendered with the stubs. pi builds it on the first discovery
-    call; here the discovery calls of one script run in parallel, so it is
-    built before the script starts, which is cheap (it collects what the
-    rendering already produced, and the tools' namespaces in one read)."""
-    by_tool = options.get_tool_namespaces() if options.get_tool_namespaces is not None else {}
-    namespaces: dict[str, ToolNamespace] = {}
-    tools = []
-    for item in rendered:
-        namespace = by_tool.get(item.tool.name)
-        if namespace is not None:
-            namespaces.setdefault(namespace.name, namespace)
-        tools.append(DiscoveryTool.of(item, namespace.name if namespace is not None else None))
-    catalog = DiscoveryCatalog(
-        tools=tuple(tools), namespaces=tuple(to_discovery_namespace(namespace) for namespace in namespaces.values())
-    )
+    namespaces, also the tools that arrived under a pending namespace,
+    answered by pidrei-codemode's `discover`. A lookup that names a pending
+    namespace (`named_namespaces`) waits for it first, a minute at most; a
+    search across namespaces answers from what is there and lists the
+    namespaces still connecting. The catalog holds the declarations rendered
+    with the stubs.
+
+    pi builds the catalog on the first discovery call and again after a
+    pending namespace settled. Here the discovery calls of one script run in
+    parallel, so it is built before the script starts, which is cheap (it
+    collects what the rendering already produced, and the tools' namespaces in
+    one read), and built again, whole, once a pending namespace settled. The
+    catalog and the settled count read before its build are one value: a
+    build that raced a later one is built again on the next call. A rebuild
+    renders the script's start tools first, in their order, then the arrived
+    ones, in one pass, so the start tools keep the type names of the stubs.
+    `declarations` and `rendered` are the script's start tools, read after
+    `settled` was counted."""
+
+    def build(start: Sequence[RenderedTool] | None, settled: int) -> _BuiltCatalog:
+        # The pending namespaces first: their tools are registered before they stop being pending.
+        still_pending = pending.still_pending()
+        items = start
+        if items is None:
+            known = {declaration.name for declaration in declarations}
+            guidelines = options.get_tool_guidelines() if options.get_tool_guidelines is not None else {}
+            arrived = [
+                to_codemode_declaration(tool, guidelines.get(tool.name, ()))
+                for tool in pending.arrived()
+                if tool.name not in known
+            ]
+            items = render_codemode_tools([*declarations, *arrived], models=models)
+        by_tool = options.get_tool_namespaces() if options.get_tool_namespaces is not None else {}
+        namespaces: dict[str, DiscoveryNamespace] = {}
+        tools = []
+        for item in items:
+            namespace = by_tool.get(item.tool.name)
+            if namespace is not None and namespace.name not in namespaces:
+                namespaces[namespace.name] = to_discovery_namespace(namespace)
+            tools.append(DiscoveryTool.of(item, namespace.name if namespace is not None else None))
+        for namespace in still_pending:
+            namespaces[namespace.name] = replace(
+                namespaces.get(namespace.name) or to_discovery_namespace(namespace), pending=True
+            )
+        return _BuiltCatalog(DiscoveryCatalog(tools=tuple(tools), namespaces=tuple(namespaces.values())), settled)
+
+    built = build(rendered, settled)
+
+    def current() -> DiscoveryCatalog:
+        nonlocal built
+        latest = built
+        count = pending.settled()
+        if latest.settled != count:
+            latest = built = build(None, count)
+        return latest.catalog
 
     def answer(name: DiscoveryGlobal) -> Callable[[tuple[Any, ...], dict[str, Any]], Any]:
         async def execute(args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
-            return discover(catalog, name, args, kwargs)
+            waiting = [
+                namespace.name for namespace in named_namespaces(current(), name, args, kwargs) if namespace.pending
+            ]
+            await pending.wait_for(waiting)
+            return discover(current(), name, args, kwargs)
 
         return execute
 

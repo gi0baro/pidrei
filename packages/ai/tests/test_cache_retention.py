@@ -172,6 +172,7 @@ async def test_anthropic_1h_ttl_when_cache_retention_option_is_long():
         "gpt-6.1-terra",
         "gpt-6.2-astra",
         "gpt-6.2-sol",
+        "gpt-6.3-astra",
     ],
 )
 def test_responses_does_not_enable_cache_warming_from_the_documented_ttl_alone(model_id):

@@ -24,7 +24,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from .identifier import is_identifier, to_codemode_identifier
+from .names import is_identifier, to_codemode_identifier
 from .types import CodemodeGlobal, CodemodeJsonSchema, CodemodeTool
 
 

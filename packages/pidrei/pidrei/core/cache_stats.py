@@ -83,8 +83,15 @@ def _detect_miss(prev: _PreviousRequest | None, message: AssistantMessage, model
         missed_tokens=missed_tokens,
         missed_cost=missed_tokens * max(0, paid_per_token - read_per_token),
         idle_ms=max(0, message.timestamp - prev.timestamp),
-        model_changed=f"{message.provider}/{message.model}" != prev.model_key,
+        model_changed=_served_model_key(message) != prev.model_key,
     )
+
+
+def _served_model_key(message: AssistantMessage) -> str:
+    """The model that served the request. Cache entries belong to it, and cache-warm
+    usage entries record it, so configured and served IDs spelled differently
+    (e.g. "claude-opus-5.5" vs "claude-opus-5-5") do not read as a model switch."""
+    return f"{message.provider}/{message.response_model if message.response_model is not None else message.model}"
 
 
 def _as_previous_request(message: AssistantMessage, reported_cache: bool) -> _PreviousRequest | None:
@@ -94,7 +101,7 @@ def _as_previous_request(message: AssistantMessage, reported_cache: bool) -> _Pr
         return None
     return _PreviousRequest(
         prompt_tokens=prompt_tokens,
-        model_key=f"{message.provider}/{message.model}",
+        model_key=_served_model_key(message),
         timestamp=message.timestamp,
         reported_cache=reported_cache or usage.cache_read + usage.cache_write > 0,
     )

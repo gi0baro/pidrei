@@ -8,9 +8,12 @@ context objects extensions actually receive live in `runner.py`
 resolves through the runner at access time.
 """
 
+import threading
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
+
+import tonio.colored as tonio
 
 from pidrei_ai.types import Usage
 
@@ -88,6 +91,21 @@ class ToolNamespace:
 
 
 @dataclass(slots=True, frozen=True, kw_only=True)
+class PendingNamespace:
+    """A namespace whose tools are still coming, such as the tools of an MCP
+    server that is still connecting (see `ExtensionAPI.register_pending_namespace`)."""
+
+    namespace: ToolNamespace
+    # Set when the namespace stops being pending: once its tools are
+    # registered, or once they will not come (a server that failed to connect).
+    ready: tonio.Event
+    # Why the tools will not come, stored before `ready` is set: None once
+    # they are registered, else the reason (a `str`). Read it only once
+    # `ready` is set.
+    failure: tonio.Result
+
+
+@dataclass(slots=True, frozen=True, kw_only=True)
 class ToolLoadout:
     """The tools of a session as `ToolDefinition.prepare_loadout` sees them."""
 
@@ -157,7 +175,9 @@ class ToolDefinition:
     # refers to a tool or namespace whose name it contains, so words may
     # over-match. Extensions that register tools late, such as MCP servers that
     # are still connecting, use it from their `tool_call` handler to finish
-    # registering those tools before the call runs.
+    # registering those tools before the call runs. A tool that waits for
+    # pending namespaces (`ExtensionAPI.get_pending_namespaces`) itself, as
+    # `codemode` does, returns `[]`.
     reaches_tools: Callable[[dict[str, Any]], Awaitable[ToolReach]] | None = None
     # Hints about what the tool does, for example from an MCP server.
     annotations: ToolAnnotations | None = None
@@ -448,6 +468,12 @@ class ExtensionRuntime:
         self.pending_virtual_model_registrations: list[Any] = []
         # Servers registered with `pi.register_mcp_server()`.
         self.mcp_servers = McpServerRegistry()
+        # Namespaces declared with `pi.register_pending_namespace()`, by name.
+        # An entry whose `ready` is set is no longer pending and goes on the
+        # next read. Guarded by `_pending_namespaces_guard`, never held across
+        # an await.
+        self._pending_namespaces: dict[str, PendingNamespace] = {}
+        self._pending_namespaces_guard = threading.Lock()
 
         # register_tools() is valid during extension load, which only records the
         # tools. Once the session is bound, its action records them and refreshes
@@ -517,6 +543,19 @@ class ExtensionRuntime:
             for entry in self.pending_virtual_model_registrations
             if entry["definition"].provider != provider or entry["definition"].id != model_id
         ]
+
+    def register_pending_namespace(self, entry: PendingNamespace) -> None:
+        """Declare `entry` pending, replacing an earlier declaration of its name."""
+        with self._pending_namespaces_guard:
+            self._pending_namespaces[entry.namespace.name] = entry
+
+    def get_pending_namespaces(self) -> list[PendingNamespace]:
+        """The declared namespaces whose `ready` is not set; the others are dropped."""
+        with self._pending_namespaces_guard:
+            for name, entry in list(self._pending_namespaces.items()):
+                if entry.ready.is_set():
+                    del self._pending_namespaces[name]
+            return list(self._pending_namespaces.values())
 
     def invalidate(self, message: str) -> None:
         """Mark this extension instance stale after runtime replacement or reload."""

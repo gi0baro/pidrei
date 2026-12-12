@@ -19,6 +19,7 @@ import tempfile
 from types import SimpleNamespace
 
 import pytest
+import tonio.colored as tonio
 
 from pidrei.core.auth_storage import AuthStorage, FileAuthStorageBackend
 from pidrei.core.event_bus import create_event_bus
@@ -29,7 +30,7 @@ from pidrei.core.extensions.loader import (
     load_extensions,
 )
 from pidrei.core.extensions.runner import ExtensionRunner, emit_project_trust_event
-from pidrei.core.extensions.types import BoundaryContextPreview, ToolRenderers
+from pidrei.core.extensions.types import BoundaryContextPreview, ToolNamespace, ToolRenderers
 from pidrei.core.keybindings import KeybindingsManager
 from pidrei.core.session_manager import ProjectedSessionEntry, SessionManager
 from pidrei.core.system_prompt import BuildSystemPromptOptions, build_system_prompt
@@ -426,6 +427,34 @@ async def test_keeps_first_tool_when_two_extensions_register_the_same_name(fx):
 
     assert len(tools) == 1
     assert tools[0].definition.description == "first"
+
+
+# -- pending namespaces ----------------------------------------------------------
+
+
+@pytest.mark.tonio
+async def test_lists_a_pending_namespace_while_its_event_is_not_set_and_replaces_it_by_name(fx):
+    # pidrei-only: pi forgets a declaration when its promise settles; here the provider's Event says it.
+    captured = []
+
+    async def factory(pi) -> None:
+        captured.append(pi)
+
+    await load_extension_from_factory(factory, fx.root, create_event_bus(), create_extension_runtime())
+    pi = captured[0]
+    first, current = tonio.Event(), tonio.Event()
+    blender = ToolNamespace(name="mcp__blender")
+    replacing = ToolNamespace(name="mcp__docs", description="Docs")
+    pi.register_pending_namespace(ToolNamespace(name="mcp__docs"), first, tonio.Result())
+    pi.register_pending_namespace(blender, tonio.Event(), tonio.Result())
+    pi.register_pending_namespace(replacing, current, tonio.Result())
+    assert [entry.namespace for entry in pi.get_pending_namespaces()] == [replacing, blender]
+
+    # The replaced declaration's Event ends nothing; the current one's ends the namespace.
+    first.set()
+    assert [entry.namespace for entry in pi.get_pending_namespaces()] == [replacing, blender]
+    current.set()
+    assert [entry.namespace for entry in pi.get_pending_namespaces()] == [blender]
 
 
 # -- command collection ----------------------------------------------------------

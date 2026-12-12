@@ -6,11 +6,13 @@ grammar input JSON buffer cases and the streamed custom tool input cases, and
 the 1.6.0 untyped-node and enum-only strict cases (406e719a); the
 other pre-existing grammar/replay cases remain covered by the adapter suites
 and are a recorded parity gap in scripts/upstream_diff.py. pi builds schemas
-with TypeBox; plain JSON-schema dicts carry the same shapes here.
+with TypeBox; plain JSON-schema dicts carry the same shapes here. pi's "streams
+custom tool input in time and memory linear in its length" measures V8 heap
+allocation and is not mirrored: Python has no such measure, and a test must not
+assert on measured time.
 """
 
 import json
-import math
 import re
 import time
 
@@ -303,25 +305,6 @@ def custom_tool_call_events(initial_input: str, deltas: list[str]) -> list[dict]
             "response": {"status": "completed", "usage": {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}},
         },
     ]
-
-
-# #9265
-@pytest.mark.tonio
-async def test_streams_custom_tool_input_in_time_linear_in_its_length():
-    # pi measures V8 heap allocation; this measures wall time, best of two runs.
-    async def run(size: int) -> float:
-        best = math.inf
-        deltas = [f'chunk {index} "quoted" \\ \n'.ljust(32, "x") for index in range(size // 32)]
-        for _ in range(2):
-            started = time.perf_counter()
-            _, _, json_deltas = await run_custom_tool_call(custom_tool_call_events("", deltas))
-            best = min(best, time.perf_counter() - started)
-        assert json.loads("".join(json_deltas)) == {"payload": "".join(deltas)}
-        return best
-
-    small = await run(25_600)
-    large = await run(256_000)
-    assert large / small < 25
 
 
 @pytest.mark.tonio

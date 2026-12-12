@@ -45,7 +45,12 @@ from pidrei.core.event_bus import EventBus
 from pidrei.core.exec import DEFAULT_EXEC_MAX_BUFFER, exec_command
 from pidrei.core.mcp_servers import McpServerConfig, RegisteredMcpServer, validate_mcp_server_config
 from pidrei.core.pidrei_manifest import read_pidrei_manifest_blocking
-from pidrei.core.source_info import create_synthetic_source_info, get_synthetic_path_source, is_synthetic_path
+from pidrei.core.source_info import (
+    create_synthetic_source_info,
+    get_resource_path_key_blocking,
+    get_synthetic_path_source,
+    is_synthetic_path,
+)
 from pidrei.core.timings import time as record_time
 from pidrei.core.virtual_models import VirtualModelDefinition
 from pidrei.utils.paths import canonicalize_path_blocking, paths_equal, resolve_path
@@ -62,9 +67,11 @@ from .types import (
     LoadExtensionsResult,
     MarkdownMessageType,
     MarkdownTransformerRegistration,
+    PendingNamespace,
     RegisteredCommand,
     RegisteredTool,
     ToolDefinition,
+    ToolNamespace,
     ToolRendererResolver,
     UsageRecord,
 )
@@ -450,6 +457,26 @@ class ExtensionAPI:
         """All configured tools with parameter schema, prompt guidelines, exposure, and source metadata."""
         self._assert_active()
         return self._action("get_all_tools")()
+
+    def register_pending_namespace(self, namespace: ToolNamespace, ready: tonio.Event, failure: tonio.Result) -> None:
+        """Declare a namespace whose tools are still coming, until `ready` is
+        set, for example the tools of an MCP server on its first connect. The
+        extension owns both: once the tools are registered, or once they will
+        not come, it stores the outcome in `failure` (None, or a `str` with why
+        they will not come) and then sets `ready`. The tools must be named
+        `<namespace.name>__<tool>`. The `codemode` section lists the namespace
+        as connecting while none of its tools are there, and a codemode script
+        may call its tools before they are registered: the call waits for
+        them, a minute at most. Declaring a name again replaces the earlier
+        declaration."""
+        self._assert_active()
+        self._runtime.register_pending_namespace(PendingNamespace(namespace=namespace, ready=ready, failure=failure))
+
+    def get_pending_namespaces(self) -> list[PendingNamespace]:
+        """The namespaces declared with `register_pending_namespace()` that are
+        still pending: those whose `ready` is not set."""
+        self._assert_active()
+        return self._runtime.get_pending_namespaces()
 
     def get_settings(self) -> dict[str, Any]:
         """A copy of the effective settings (global and project settings merged, with overrides)."""
@@ -865,16 +892,17 @@ async def discover_and_load_extensions(
     all_paths: list[str] = []
     seen: set[str] = set()
 
-    def add_paths(paths: list[str]) -> None:
-        for path in paths:
-            resolved = os.path.abspath(path)
-            if resolved not in seen:
-                seen.add(resolved)
+    # `paths` pairs each path with its `get_resource_path_key_blocking` key, computed in
+    # the discovery job (it reads the real path), so this only compares keys.
+    def add_paths(paths: list[tuple[str, str]]) -> None:
+        for path, path_key in paths:
+            if path_key not in seen:
+                seen.add(path_key)
                 all_paths.append(path)
 
     # Discovery is a directory scan plus a manifest read per candidate — one
     # blocking unit, so it goes to the pool whole rather than a hop per probe.
-    def _discover_blocking() -> list[list[str]]:
+    def _discover_blocking() -> list[list[tuple[str, str]]]:
         found: list[list[str]] = [
             # 1. Project-local extensions: cwd/<CONFIG_DIR_NAME>/extensions/
             discover_extensions_in_dir_blocking(os.path.join(resolved_cwd, CONFIG_DIR_NAME, "extensions")),
@@ -889,7 +917,7 @@ async def discover_and_load_extensions(
                 found.append(entries if entries else discover_extensions_in_dir_blocking(resolved))
                 continue
             found.append([resolved])
-        return found
+        return [[(path, get_resource_path_key_blocking(path)) for path in group] for group in found]
 
     for group in await tonio.spawn_blocking(_discover_blocking):
         add_paths(group)

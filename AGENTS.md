@@ -392,6 +392,12 @@ experiments.
     that the test fires by hand.
   - Manual clocks seeded from real time must advance *past* thresholds with
     margin: float rounding makes exact advances fall short.
+- **No assertion on measured time.** A test never compares elapsed time with
+  a number or with another run: no stopwatch ratios, no "took less than N
+  seconds", no "at least N seconds passed". Where a Pi test measures cost
+  (heap allocation, time), assert a count of the work the code hands out, or
+  don't mirror the case. A wait is bounded so that a failure fails fast, and
+  a timer is fired by hand through the timer seams.
 - **No vacuous tests.** A test earns its place by failing under a meaningful
   mutation. Don't restate constants or test stdlib behaviour.
 - Don't test dependency behaviour (TonIO, httpunk, punkreq); they're assumed

@@ -12,7 +12,6 @@ import os
 import re
 import signal
 import sys
-import time
 from pathlib import Path
 
 import pytest
@@ -20,6 +19,7 @@ import tonio.colored as tonio
 from tonio.colored import net
 
 from pidrei_mcp import McpClient, StdioTransport
+from pidrei_utils import timers
 
 
 _FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -127,9 +127,14 @@ async def test_kills_children_still_holding_the_pipes_after_the_server_process_e
 
 
 @pytest.mark.tonio
-async def test_finishes_closing_at_the_deadline_when_an_unreachable_helper_keeps_the_pipes_open():
+async def test_finishes_closing_at_the_deadline_when_an_unreachable_helper_keeps_the_pipes_open(monkeypatch):
     """pi #12749: the helper is outside every kill's reach (another process
-    group), and holds the server's stdout and stderr."""
+    group), and holds the server's stdout and stderr.
+
+    pi lets the deadline pass and checks that at least its 200 ms went by.
+    Here the deadline timer is held back and fired by hand, so nothing is
+    measured: the close is still waiting until the deadline fires, and the
+    timer is armed for the stdin grace plus the close timeout."""
     helper_pid: list[int] = []
     announced = tonio.Event()
 
@@ -154,16 +159,43 @@ async def test_finishes_closing_at_the_deadline_when_an_unreachable_helper_keeps
         on_stderr=on_stderr,
     )
     transport.on_close(on_close)
+
+    # The close deadline is held back; every other timer runs as usual.
+    start_timer = timers._start
+    deadline_delays: list[float] = []
+    deadline_armed = tonio.Event()
+
+    def hold_back_the_deadline(cancelled, delay_ms, fn, repeat, on_error) -> None:
+        if fn == transport._close_deadline:
+            deadline_delays.append(delay_ms)
+            deadline_armed.set()
+            return
+        start_timer(cancelled, delay_ms, fn, repeat, on_error)
+
+    monkeypatch.setattr(timers, "_start", hold_back_the_deadline)
+
+    finished = tonio.Event()
+
+    async def close() -> None:
+        await transport.close()
+        finished.set()
+
     await transport.start()
     try:
         await announced.wait(_WAIT_S)
         assert announced.is_set()
 
-        started_at = time.monotonic()
-        _result, completed = await tonio.time.timeout(transport.close(), 3.0)
-        assert completed
-        # The deadline: the stdin grace (capped at close_timeout_ms) plus close_timeout_ms.
-        assert time.monotonic() - started_at >= 0.2
+        async with tonio.scope(cancel_on_exc=True) as scope:
+            scope.spawn(close())
+            await deadline_armed.wait(_WAIT_S)
+            # The deadline: the stdin grace (capped at close_timeout_ms) plus close_timeout_ms.
+            assert deadline_delays == [200]
+            # Only the deadline gives the pipes up: until it fires the close waits for them.
+            assert not finished.is_set()
+            assert close_events == 0
+            transport._close_deadline()
+            await finished.wait(_WAIT_S)
+            assert finished.is_set()
         await closed.wait(_WAIT_S)
         assert close_events == 1
         # Still alive: raises if it is gone.

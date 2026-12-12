@@ -36,6 +36,7 @@ def assistant(
     cache_write: int = 0,
     cost: dict | None = None,
     model: str = "test-model",
+    response_model: str | None = None,
     timestamp: int = 0,
 ) -> AssistantMessage:
     return AssistantMessage(
@@ -43,6 +44,7 @@ def assistant(
         api="anthropic-messages",
         provider="test",
         model=model,
+        response_model=response_model,
         usage=Usage(
             input=input,
             output=10,
@@ -60,7 +62,7 @@ def entry(message: AssistantMessage) -> dict:
     return {"type": "message", "id": "x", "parentId": None, "timestamp": "", "message": message}
 
 
-def usage_entry(kind: str, timestamp_ms: int) -> dict:
+def usage_entry(kind: str, timestamp_ms: int, model: str = "test-model") -> dict:
     return {
         "type": "usage",
         "id": f"usage-{kind}",
@@ -69,7 +71,7 @@ def usage_entry(kind: str, timestamp_ms: int) -> dict:
         "timestamp": datetime.fromtimestamp(timestamp_ms / 1000, UTC).isoformat(timespec="milliseconds"),
         "kind": kind,
         "provider": "test",
-        "model": "test-model",
+        "model": model,
         "usage": Usage(input=0, output=0, cache_read=100_000, cache_write=0, total_tokens=100_000, cost=UsageCost()),
     }
 
@@ -158,6 +160,22 @@ class TestDetectCacheMiss:
 
         assert after_cache_warm.idle_ms == 100_000
         assert after_other_usage.idle_ms == 600_000
+
+    # #13009
+    def test_does_not_flag_a_model_switch_after_a_cache_warm_recorded_with_the_served_model_id(self):
+        configured = {"model": "claude-opus-5.5", "response_model": "claude-opus-5-5"}
+        first = assistant(**configured, cache_write=100_000, cost={"cache_write": 0.375})
+        miss_message = assistant(**configured, cache_write=110_000, cost={"cache_write": 0.4125}, timestamp=600_000)
+
+        miss = detect_cache_miss(
+            [entry(first), usage_entry("cache_warm", 500_000, "claude-opus-5-5")],
+            miss_message,
+            models,
+        )
+
+        assert miss is not None
+        assert miss.missed_tokens == 100_000
+        assert miss.model_changed is False
 
     def test_returns_none_for_healthy_turns(self):
         healthy = assistant(

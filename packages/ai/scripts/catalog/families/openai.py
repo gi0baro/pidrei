@@ -41,6 +41,7 @@ OPENAI_STANDARD_COSTS: dict[str, dict[str, Any]] = {
     "gpt-6.1-terra": {"input": 1, "output": 5, "cacheRead": 0.05, "cacheWrite": 1.25},
     "gpt-6.2-astra": {"input": 8, "output": 40, "cacheRead": 0.4, "cacheWrite": 10},
     "gpt-6.2-sol": {"input": 2, "output": 10, "cacheRead": 0.1, "cacheWrite": 2.5},
+    "gpt-6.3-astra": {"input": 8, "output": 40, "cacheRead": 0.4, "cacheWrite": 10},
 }
 
 
@@ -74,6 +75,7 @@ OPENAI_TOOL_SEARCH_MODEL_IDS = frozenset(
         "gpt-6.1-terra",
         "gpt-6.2-astra",
         "gpt-6.2-sol",
+        "gpt-6.3-astra",
     }
 )
 # OpenAI documents configuration_update for the GPT-6 family; the Codex backend applies it to the
@@ -89,6 +91,7 @@ OPENAI_MID_CONVO_EFFORT_MODEL_IDS = frozenset(
         "gpt-6.1-terra",
         "gpt-6.2-astra",
         "gpt-6.2-sol",
+        "gpt-6.3-astra",
     }
 )
 # Models that accept mid-conversation developer messages.
@@ -122,11 +125,20 @@ _GPT_6_MODEL_IDS = frozenset(
         "gpt-6.1-terra",
         "gpt-6.2-astra",
         "gpt-6.2-sol",
+        "gpt-6.3-astra",
     }
 )
-# GPT-6 models that reject reasoning.effort "none", so `off` is unavailable. For GPT-6.2 see
-# https://developers.openai.com/api/docs/models/gpt-6.2-sol
-_GPT_6_NO_NONE_EFFORT_MODEL_IDS = frozenset({"gpt-6-astra", "gpt-6.1-sol", "gpt-6.2-astra", "gpt-6.2-sol"})
+# GPT-6 models that reject reasoning.effort "none", so `off` is unavailable. For GPT-6.2 and GPT-6.3 see
+# https://developers.openai.com/api/docs/guides/reasoning#reasoning-effort
+_GPT_6_NO_NONE_EFFORT_MODEL_IDS = frozenset(
+    {
+        "gpt-6-astra",
+        "gpt-6.1-sol",
+        "gpt-6.2-astra",
+        "gpt-6.2-sol",
+        "gpt-6.3-astra",
+    }
+)
 
 
 def apply_openai_family_rules(model: ChatModel) -> None:

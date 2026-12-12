@@ -163,13 +163,15 @@ def get_word_segmenter() -> _WordSegmenter:
 _PRINTABLE_ASCII_RE = re.compile(r"[\x20-\x7e]*\Z")
 
 # Characters that always form a grapheme cluster on their own (pi's isStandaloneGraphemeUnit):
-# printable ASCII, Latin, punctuation, arrows, box drawing, symbols, kana, CJK ideographs and
-# fullwidth forms. These ranges hold no combining marks, joiners, variation selectors, Hangul jamo
-# or astral characters, so no Unicode grapheme rule can join two of them. Left out of
-# U+2010-U+2BFF: line and bidi controls, invisible operators and combining marks for symbols.
+# printable ASCII, Latin, Greek, Cyrillic, punctuation, arrows, box drawing, symbols, kana, CJK
+# ideographs and fullwidth forms. These ranges hold no combining marks, joiners, variation
+# selectors, Hangul jamo or astral characters, so no Unicode grapheme rule can join two of them.
+# Greek and Cyrillic (U+0370-U+052F) leave out the Cyrillic combining marks U+0483-U+0489. Left out
+# of U+2010-U+2BFF: line and bidi controls, invisible operators and combining marks for symbols.
 _STANDALONE_GRAPHEME_CLASS = (
     r"[\x20-\x7e"
     r"\xa0-\xac\xae-˿"
+    r"Ͱ-҂Ҋ-ԯ"
     r"‐-‧ - ⁰-⃏℀-⯿"
     r"぀-ゖ゠-ヿ一-鿿！-｠]"
 )
@@ -708,7 +710,7 @@ def get_osc8_link_at_column(line: str, column: int) -> str | None:
                 return active_url
             current_col += len(text)
         else:
-            for segment in grapheme_lib.graphemes(text):
+            for segment in _graphemes_of(text):
                 width = 3 if segment == "\t" else _grapheme_width(segment)
                 if current_col <= column < current_col + width:
                     return active_url
@@ -1119,9 +1121,9 @@ def _split_into_tokens_with_ansi(text: str) -> list[str]:
         end = _text_run_end(text, i)
 
         chunk = text[i:end]
-        # Printable ASCII characters are single graphemes, so skip the segmenter for them.
+        # Printable ASCII holds no CJK, so skip the CJK test for it.
         ascii_chunk = _is_printable_ascii(chunk)
-        for segment in chunk if ascii_chunk else grapheme_lib.graphemes(chunk):
+        for segment in _graphemes_of(chunk):
             segment_is_space = segment == " "
             if not ascii_chunk and not segment_is_space and cjk_break_regex.search(segment):
                 flush_current()
@@ -1305,7 +1307,7 @@ def _break_long_word(word: str, width: int, tracker: AnsiCodeTracker) -> list[st
             while end < len(word) and not extract_ansi_code(word, end):
                 end += 1
             # Segment this non-ANSI portion into graphemes
-            for segment in grapheme_lib.graphemes(word[i:end]):
+            for segment in _graphemes_of(word[i:end]):
                 segments.append(("grapheme", segment))
             i = end
 
@@ -1369,7 +1371,7 @@ def _truncate_fragment_to_width(text: str, max_width: int) -> tuple[str, int]:
     if not has_ansi and not has_tabs:
         result = ""
         width = 0
-        for segment in grapheme_lib.graphemes(text):
+        for segment in _graphemes_of(text):
             w = _grapheme_width(segment)
             if width + w > max_width:
                 break
@@ -1406,7 +1408,7 @@ def _truncate_fragment_to_width(text: str, max_width: int) -> tuple[str, int]:
                 break
             end += 1
 
-        for segment in grapheme_lib.graphemes(text[i:end]):
+        for segment in _graphemes_of(text[i:end]):
             w = _grapheme_width(segment)
             if width + w > max_width:
                 return result, width
@@ -1481,7 +1483,7 @@ def truncate_to_width(text: str, max_width: int, ellipsis: str = "...", pad: boo
     has_tabs = "\t" in text
 
     if not has_ansi and not has_tabs:
-        for segment in grapheme_lib.graphemes(text):
+        for segment in _graphemes_of(text):
             width = _grapheme_width(segment)
             if keep_contiguous_prefix and kept_width + width <= target_width:
                 result += segment
@@ -1525,7 +1527,7 @@ def truncate_to_width(text: str, max_width: int, ellipsis: str = "...", pad: boo
                     break
                 end += 1
 
-            for segment in grapheme_lib.graphemes(text[i:end]):
+            for segment in _graphemes_of(text[i:end]):
                 width = _grapheme_width(segment)
                 if keep_contiguous_prefix and kept_width + width <= target_width:
                     if pending_ansi:
@@ -1689,7 +1691,7 @@ def extract_segments(
                 after_width += after_last - after_first
             current_col = run_end_col
         else:
-            for segment in grapheme_lib.graphemes(text):
+            for segment in _graphemes_of(text):
                 w = _grapheme_width(segment)
 
                 if current_col < before_end and current_col + w <= before_end:

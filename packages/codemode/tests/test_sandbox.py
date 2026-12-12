@@ -17,9 +17,15 @@ script" as a type-checked script rebinding `tools`. pi's "calls the one tool a m
 but for case and punctuation" runs through `call_tool` with the type check on
 and through `tools.<Name>()` with it off (with it on, the script is rejected),
 without pi's namespace written as a member (`tools.mcp__radius.MembersList()`)
-and its JS proxy identity (`tools.Echo === tools.echo`). Not mirrored: "reads a
-dotted namespace as the flat tool names below it" (namespaces written as
-members are not ported) and "says when the script's own declaration hides a
+and its JS proxy identity (`tools.Echo === tools.echo`). pi's "calls a pending
+namespace's tools by name, however the script spells them" keeps the flat
+names: through `call_tool` in any case with the type check on, through
+`tools.<name>()` with it off, and `has_tool()` for pi's `in` check; it drops
+the member spellings (`tools.mcp__docs.search`, `tools.mcp.docs.search`) and
+calling `tools.mcp`, a namespace on the way to a pending one. Not mirrored:
+"reads a dotted namespace as the flat tool names below it" and "matches a
+namespace's members in any spelling once its tools are there" (namespaces
+written as members are not ported), and "says when the script's own declaration hides a
 global" (it rewords a QuickJS error Python does not have: at top level
 `api = await api('x')` calls the global, then rebinds the name). Cases with no
 pi counterpart are at the end: the type check, `all_settled`, `call_tool`,
@@ -501,6 +507,81 @@ async def test_names_close_matches_when_a_script_calls_a_tool_that_does_not_exis
     # Reading a member without calling it is Monty's own AttributeError.
     read = await sandbox.execute("f = tools.nothing")
     assert read.error.name == "AttributeError"
+
+
+@pytest.mark.tonio
+async def test_calls_a_pending_namespaces_tools_by_name_however_the_script_spells_them(make_sandbox):
+    async def members(_args):
+        return "members"
+
+    async def listed(_args):
+        return "listed"
+
+    tools = [tool("mcp__radius__members_list", members), tool("mcp__docs__list", listed)]
+    called = []
+
+    async def execute_pending(name, args):
+        called.append(name)
+        return {"name": name, "args": args}
+
+    pending = {"pending_namespaces": ["mcp__docs", "mcp__docs__deep"], "execute_pending": execute_pending}
+    # With the type check on, by name: the check rejects a member the stubs lack.
+    checked = make_sandbox(tools)
+    result = await checked.execute(
+        "[\n"
+        "    await call_tool('mcp__docs__search', q=1),\n"
+        "    await call_tool('MCP__Docs__Search', q=4),\n"
+        # A tool already there wins over a pending call, also spelled otherwise.
+        "    await call_tool('MCP__Docs__List'),\n"
+        "    await call_tool('MCP__Radius__MembersList'),\n"
+        # The longest pending namespace, and names below a pending tool's.
+        "    await call_tool('MCP__DOCS__DEEP__x', q=6),\n"
+        "    await call_tool('mcp__docs__a__b', q=7),\n"
+        "    has_tool('mcp__docs__search'),\n"
+        "]",
+        **pending,
+    )
+    assert result.ok
+    assert result.value == [
+        {"name": "mcp__docs__search", "args": {"q": 1}},
+        # The namespace's name, the rest as written: the host matches it to a tool.
+        {"name": "mcp__docs__Search", "args": {"q": 4}},
+        "listed",
+        "members",
+        {"name": "mcp__docs__deep__x", "args": {"q": 6}},
+        {"name": "mcp__docs__a__b", "args": {"q": 7}},
+        False,
+    ]
+    assert statuses(result) == [
+        ("mcp__docs__search", "ok"),
+        ("mcp__docs__Search", "ok"),
+        ("mcp__docs__list", "ok"),
+        ("mcp__radius__members_list", "ok"),
+        ("mcp__docs__deep__x", "ok"),
+        ("mcp__docs__a__b", "ok"),
+    ]
+    unchecked = make_sandbox(tools, type_check=False)
+    result = await unchecked.execute(
+        "[await tools.mcp__docs__search(q=2), await tools.MCP__Docs__Search(q=5), await tools.MCP__Docs__List()]",
+        **pending,
+    )
+    assert result.ok
+    assert result.value == [
+        {"name": "mcp__docs__search", "args": {"q": 2}},
+        {"name": "mcp__docs__Search", "args": {"q": 5}},
+        "listed",
+    ]
+    assert len(called) == 6
+    namespace = await checked.execute("await call_tool('mcp__docs__deep')", **pending)
+    assert namespace.ok and namespace.value == {"name": "mcp__docs__deep", "args": {}}
+    # pidrei-only: keyword arguments only, without an example, since the tool's parameters are not known yet.
+    positional = await unchecked.execute("await tools.mcp__docs__search(1)", **pending)
+    assert positional.error.message == "tools.mcp__docs__search() takes keyword arguments only."
+    other = await checked.execute("await call_tool('mcp__other__search')", **pending)
+    assert other.error.message.startswith("tools.mcp__other__search does not exist.")
+    without = await checked.execute("await call_tool('mcp__docs__search')")
+    assert without.error.message.startswith("tools.mcp__docs__search does not exist.")
+    assert len(called) == 7
 
 
 @pytest.mark.tonio

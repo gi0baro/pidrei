@@ -46,6 +46,7 @@ SHORT_CONTEXT_CAPPED_MODEL_IDS = frozenset(
         "gpt-6.1-terra",
         "gpt-6.2-astra",
         "gpt-6.2-sol",
+        "gpt-6.3-astra",
     }
 )
 LONG_CONTEXT_PRICING_MODEL_IDS = frozenset({*SHORT_CONTEXT_CAPPED_MODEL_IDS, "gpt-5.4-pro", "gpt-5.5-pro"})

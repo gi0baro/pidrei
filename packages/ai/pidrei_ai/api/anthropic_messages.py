@@ -66,6 +66,7 @@ from pidrei_ai.types import (
     ProviderEnv,
     ProviderHeaders,
     ProviderResponse,
+    ProviderStreams,
     SimpleStreamOptions,
     StartEvent,
     StopReason,
@@ -499,7 +500,7 @@ def _record_thread_reply(
     thread: _PreparedThreadRequest,
     params: dict[str, Any],
     output: AssistantMessageBuilder,
-    is_oauth: bool,
+    claude_code_tool_names: bool,
     allow_empty_signature: bool,
 ) -> None:
     """Records where the session's next request can continue: after `output`, the clean reply to
@@ -515,7 +516,7 @@ def _record_thread_reply(
         message
         for message in _convert_messages(
             transform_messages([output.freeze()], model, _normalize_tool_call_id),
-            is_oauth,
+            claude_code_tool_names,
             None,
             allow_empty_signature,
         ).messages
@@ -583,6 +584,17 @@ class AnthropicOptions(StreamOptions):
     tool_choice: str | dict[str, str] | None = None
     # Pre-built client instance (test injection / alternative transports).
     client: AnthropicClient | None = None
+    # With an OAuth token (Claude Pro/Max), send tools under Claude Code's names (`bash` as `Bash`, `read` as
+    # `Read`, ...), so the model sees those names. Tool calls in the reply are mapped back to the request's tool
+    # names. Default: True (None means the default, as pi's absent key; only False turns it off).
+    claude_code_tool_names: bool | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class AnthropicMessagesSettings:
+    """Settings applied to every request of `anthropic_messages_streams()`; a request's own options win."""
+
+    claude_code_tool_names: bool | None = None
 
 
 class AnthropicResponseLike(Protocol):
@@ -1015,6 +1027,7 @@ def stream(
                     opts.fetch,
                     opts.identity,
                 )
+            claude_code_tool_names = is_oauth and opts.claude_code_tool_names is not False
 
             def send(body: dict[str, Any]) -> Awaitable[AnthropicResponseLike]:
                 return retry_provider_request(
@@ -1147,7 +1160,7 @@ def stream(
                         blocks.append(
                             ToolCallBuilder(
                                 id=content_block.get("id", ""),
-                                name=_from_claude_code_name(name, current_tools) if is_oauth else name,
+                                name=_from_claude_code_name(name, current_tools) if claude_code_tool_names else name,
                                 arguments=content_block.get("input") or {},
                             )
                         )
@@ -1254,7 +1267,9 @@ def stream(
             if output.stop_reason in ("aborted", "error"):
                 raise RuntimeError(output.error_message or "An unknown error occurred")
             if thread is not None:
-                _record_thread_reply(model, thread, params, output, is_oauth, compat.allow_empty_signature)
+                _record_thread_reply(
+                    model, thread, params, output, claude_code_tool_names, compat.allow_empty_signature
+                )
             if input_transformations:
                 _append_input_transformations_diagnostic(output, input_transformations)
 
@@ -1291,6 +1306,55 @@ def stream_simple(
     *,
     into: AssistantMessageEventStream | None = None,
 ) -> AssistantMessageEventStream:
+    return _stream_simple_with(model, context, AnthropicMessagesSettings(), options, into=into)
+
+
+class _AnthropicMessagesStreams:
+    """`stream` and `stream_simple` with `settings` applied to every request; a request's own options win."""
+
+    __slots__ = ("_settings",)
+
+    def __init__(self, settings: AnthropicMessagesSettings) -> None:
+        self._settings = settings
+
+    def stream(
+        self,
+        model: Model,
+        context: TranscriptContext,
+        options: StreamOptions | None = None,
+        *,
+        into: AssistantMessageEventStream | None = None,
+    ) -> AssistantMessageEventStream:
+        # pi's `{ ...settings, ...options }`: the request's value wins when it sets one.
+        opts = _anthropic_options(options)
+        if opts.claude_code_tool_names is None:
+            opts = replace(opts, claude_code_tool_names=self._settings.claude_code_tool_names)
+        return stream(model, context, opts, into=into)
+
+    def stream_simple(
+        self,
+        model: Model,
+        context: TranscriptContext,
+        options: SimpleStreamOptions | None = None,
+        *,
+        into: AssistantMessageEventStream | None = None,
+    ) -> AssistantMessageEventStream:
+        return _stream_simple_with(model, context, self._settings, options, into=into)
+
+
+def anthropic_messages_streams(settings: AnthropicMessagesSettings) -> ProviderStreams:
+    """`stream` and `stream_simple` with `settings` applied to every request; a request's own options win."""
+    return _AnthropicMessagesStreams(settings)
+
+
+def _stream_simple_with(
+    model: Model,
+    context: TranscriptContext,
+    settings: AnthropicMessagesSettings,
+    options: SimpleStreamOptions | None = None,
+    *,
+    into: AssistantMessageEventStream | None = None,
+) -> AssistantMessageEventStream:
     api_key = options.api_key if options else None
     headers = options.headers if options else None
     if get_anthropic_federation(model, api_key, headers, options.env if options else None) is None:
@@ -1300,6 +1364,7 @@ def stream_simple(
 
     def with_thinking(**extra) -> AnthropicOptions:
         anthropic = _anthropic_options(base)
+        anthropic.claude_code_tool_names = settings.claude_code_tool_names
         anthropic.tool_choice = options.tool_choice if options else None
         for key, value in extra.items():
             setattr(anthropic, key, value)
@@ -1358,7 +1423,7 @@ class _ConvertedAnthropicMessages:
 
 def _convert_messages(
     transformed_messages: list[Message],
-    is_oauth_token: bool,
+    claude_code_tool_names: bool,
     cache_control: dict | None,
     allow_empty_signature: bool,
     managed_provider: str | None = None,
@@ -1398,7 +1463,7 @@ def _convert_messages(
                     # A new definition under the same name replaces the old one, so no removal is needed.
                     if tool.name in redefined:
                         continue
-                    name = _to_claude_code_name(tool.name) if is_oauth_token else tool.name
+                    name = _to_claude_code_name(tool.name) if claude_code_tool_names else tool.name
                     system_blocks.append({"type": "tool_removal", "tool": {"type": "tool_reference", "name": name}})
                 for definition in convert_tool_definitions(list(added)):
                     system_blocks.append(
@@ -1458,7 +1523,7 @@ def _convert_messages(
                         {
                             "type": "tool_use",
                             "id": block.id,
-                            "name": _to_claude_code_name(block.name) if is_oauth_token else block.name,
+                            "name": _to_claude_code_name(block.name) if claude_code_tool_names else block.name,
                             "input": block.arguments if block.arguments is not None else {},
                         }
                     )
@@ -1625,7 +1690,7 @@ def _is_anthropic_strict_unsupported_keyword(key: str, value: Any) -> bool:
 
 def _convert_tools(
     tools: list[Tool],
-    is_oauth_token: bool,
+    claude_code_tool_names: bool,
     supports_eager_tool_input_streaming: bool,
     supports_strict_tools: bool,
     cache_control: dict | None = None,
@@ -1661,7 +1726,7 @@ def _convert_tools(
         input_schema = {**schema, **legacy_input_schema} if strict is True else legacy_input_schema
 
         entry: dict[str, Any] = {
-            "name": _to_claude_code_name(tool.name) if is_oauth_token else tool.name,
+            "name": _to_claude_code_name(tool.name) if claude_code_tool_names else tool.name,
             "description": tool.description,
         }
         if supports_eager_tool_input_streaming:
@@ -1713,6 +1778,7 @@ def _build_params(
     """
     cache_control = _get_cache_control(model, options.cache_retention, options.env)
     compat = _get_compat(model)
+    claude_code_tool_names = is_oauth_token and options.claude_code_tool_names is not False
     initial_system_message = get_initial_system_message(context.messages)
     initial_system_text = get_system_message_text(initial_system_message) if initial_system_message is not None else ""
     transformed_messages = transform_messages(context.messages, model, _normalize_tool_call_id)
@@ -1727,7 +1793,7 @@ def _build_params(
         nonlocal has_preferred_strict_tools
         definitions = _convert_tools(
             tools,
-            is_oauth_token,
+            claude_code_tool_names,
             compat.supports_eager_tool_input_streaming,
             compat.supports_strict_tools,
             tool_cache_control,
@@ -1755,7 +1821,7 @@ def _build_params(
     effort_messages = supports_mid_convo_effort and not thinking_disabled
     converted = _convert_messages(
         conversation_messages,
-        is_oauth_token,
+        claude_code_tool_names,
         cache_control,
         compat.allow_empty_signature,
         model.provider if effort_messages else None,

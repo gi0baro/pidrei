@@ -19,6 +19,13 @@ Translations:
 - "prefers the mcp.json server over a registered ..." waits for the startup
   connections through `/mcp` (whose handler waits for them) where pi sleeps
   10 ms.
+- Connecting servers: scripts are type-checked against the tools there when
+  they start, and a checked script that names a connecting server waits for
+  it first. A call pi writes as `tools.mcp__slow__<tool>` to a tool that never
+  arrives runs through `call_tool`, which the check does not read. A case
+  about the wait inside a call names the tool with a string the script's
+  words do not give (`'mcp__' + 'slow__search'`), or runs unchecked, and the
+  server is released once that call shows as running.
 """
 
 import base64
@@ -38,7 +45,7 @@ from pidrei.core.extensions import ToolDefinition
 from pidrei.core.extensions.loader import ExtensionAPI
 from pidrei.core.extensions.runner import emit_session_shutdown_event
 from pidrei.core.extensions.types import ToolAnnotations
-from pidrei.extensions.codemode import create_codemode_extension
+from pidrei.extensions.codemode import create_codemode_extension, execute as codemode_execute
 from pidrei.extensions.mcp import MCP_SERVERS_SECTION, _McpExtension, create_mcp_extension
 from pidrei.extensions.mcp.config import LoadedMcpConfig, McpServerEntry
 from pidrei.extensions.mcp.runtime import McpServerConnection
@@ -1012,9 +1019,14 @@ async def setup_slow(
     release: tonio.Event | None = None,
     release_on: str | None = None,
     startup_wait_ms: float | None = None,
+    fail_with: str | None = None,
+    releaser=None,
 ):
     """A server named `slow` that answers `initialize` once `release` is set,
-    without waiting for it. `release_on` releases it at that event."""
+    without waiting for it. `release_on` releases it at that event; `releaser`
+    is an extension that releases it, loaded in the same place. With
+    `fail_with`, its transport fails to open with that error (once `release`
+    is set, when given)."""
     created, _releases = harnesses
     calls: list[str] = []
     notifications: list[str] = []
@@ -1029,6 +1041,11 @@ async def setup_slow(
         return LoadedMcpConfig(servers=[entry], errors=[])
 
     async def create_transport(_entry, _cwd, _auth_provider):
+        if fail_with is not None:
+            if release is not None:
+                # Bounded: closing the connection waits for this open, and the fixture releases after the shutdown.
+                await release.wait(_WAIT_S)
+            raise RuntimeError(fail_with)
         client, _server = await fake_server(calls, instructions=instructions, release=release)
         return client
 
@@ -1038,6 +1055,7 @@ async def setup_slow(
             create_codemode_extension(),
             create_tool_search_extension(),
             *([releasing_on(release_on, release)] if release_on and release is not None else []),
+            *([releaser] if releaser is not None else []),
             create_mcp_extension(
                 load_config=load_config, create_transport=create_transport, startup_wait_ms=startup_wait_ms
             ),
@@ -1077,8 +1095,13 @@ async def test_keeps_the_codemode_description_unchanged_when_the_server_connects
     assert codemode_description(harness) == before
 
 
+CONNECTING = "connecting: its tools are not listed yet; a call to one by name waits for it"
+
+
 @pytest.mark.tonio
-async def test_lists_a_server_before_it_connects_and_appends_its_summary_with_the_next_prompt(harnesses, changes):
+async def test_lists_a_server_as_connecting_before_it_connects_and_appends_its_summary_with_the_next_prompt(
+    harnesses, changes
+):
     release = held(harnesses)
     harness, *_ = await setup_slow(harnesses, changes, instructions="Slow docs.\nMore.", release=release)
     harness.set_responses([faux_assistant_message("one"), faux_assistant_message("two")])
@@ -1089,13 +1112,12 @@ async def test_lists_a_server_before_it_connects_and_appends_its_summary_with_th
     await harness.session.prompt("second")
 
     system_messages = [message for message in harness.session.messages if message.role == "system"]
-    # The first request lists the server by name; once connected, the codemode section lists it with its summary,
-    # as an appended patch.
+    # The first request lists the server as connecting; once connected, the codemode section lists it with its
+    # summary, as an appended patch.
     assert len(system_messages) == 2
-    assert "- mcp__slow (codemode)\n" in system_messages[0].sections[MCP_SERVERS_SECTION]
-    assert "codemode" not in system_messages[0].sections
-    assert set(system_messages[1].sections) == {MCP_SERVERS_SECTION, "codemode"}
-    assert system_messages[1].sections[MCP_SERVERS_SECTION] is None
+    assert MCP_SERVERS_SECTION not in system_messages[0].sections
+    assert f"\n- mcp__slow ({CONNECTING})" in system_messages[0].sections["codemode"]
+    assert set(system_messages[1].sections) == {"codemode"}
     assert "\n- mcp__slow: Slow docs.\n" in system_messages[1].sections["codemode"]
     first_assistant = next(
         index for index, message in enumerate(harness.session.messages) if message.role == "assistant"
@@ -1104,7 +1126,7 @@ async def test_lists_a_server_before_it_connects_and_appends_its_summary_with_th
 
 
 @pytest.mark.tonio
-async def test_waits_for_servers_with_direct_tools_before_listing_the_servers(harnesses, changes):
+async def test_lists_a_server_with_direct_tools_as_connecting_while_the_first_prompt_waits_for_it(harnesses, changes):
     release = held(harnesses)
     harness, *_ = await setup_slow(
         harnesses,
@@ -1119,9 +1141,10 @@ async def test_waits_for_servers_with_direct_tools_before_listing_the_servers(ha
 
     await harness.session.prompt("start")
 
-    # The servers connected meanwhile stay in the servers section until the next prompt.
-    assert "- mcp__slow (codemode): Slow docs." in servers_section(harness)
-    assert servers_section(harness, "codemode") is None
+    # The sections are taken before the wait; the server connected meanwhile shows with the next prompt.
+    assert servers_section(harness) is None
+    assert f"- mcp__slow ({CONNECTING})" in servers_section(harness, "codemode")
+    assert "mcp__slow__search" in declared_tool_names(harness)
 
 
 @pytest.mark.tonio
@@ -1165,14 +1188,45 @@ async def test_leaves_servers_with_only_direct_tools_out_of_the_servers_section(
     assert servers_section(harness) is None
 
 
+def releasing_once_a_call_waits(release: tonio.Event):
+    """An extension that releases a held server once a codemode call row
+    shows, so a call made before the server connected waits for it."""
+
+    async def extension(pi) -> None:
+        async def handler(event, _ctx):
+            details = event["partialResult"].details
+            if details is not None and details.calls:
+                release.set()
+
+        pi.on("tool_execution_update", handler)
+
+    return extension
+
+
 @pytest.mark.tonio
-# pi also reads `tools.mcp.slow.search`: namespaces written as members are not ported. The cased spelling
-# goes through `call_tool`, since the type check rejects `tools.MCP__Slow__Search` before the script runs.
-@pytest.mark.parametrize("call", ["tools.mcp__slow__search(query='q')", "call_tool('MCP__Slow__Search', query='q')"])
-async def test_waits_for_the_servers_a_codemode_script_names(harnesses, changes, call):
+# pi also reads `tools.mcp.slow.search`, `tools.mcp__slow.search` and `tools.MCP.Slow.Search`: namespaces written as
+# members are not ported. A type-checked script that names the server waits for it before the check; a name the
+# script's words do not give (`'MCP__' + 'Slow__Search'`), or a script that is not checked, waits in the call.
+@pytest.mark.parametrize(
+    ("call", "type_check"),
+    [
+        ("tools.mcp__slow__search(query='q')", True),
+        ("call_tool('MCP__' + 'Slow__Search', query='q')", True),
+        ("tools.MCP__Slow__Search(query='q')", False),
+    ],
+)
+async def test_calls_a_connecting_server_s_tool_from_a_codemode_script_once_it_is_there(
+    harnesses, changes, call, type_check
+):
+    release = held(harnesses)
     harness, calls, _notifications = await setup_slow(
-        harnesses, changes, release=held(harnesses), release_on="tool_call"
+        harnesses,
+        changes,
+        release=release,
+        release_on="tool_call" if type_check and call.startswith("tools.") else None,
+        releaser=None if type_check and call.startswith("tools.") else releasing_once_a_call_waits(release),
     )
+    harness.settings_manager.apply_overrides({"codemode": {"typeCheck": type_check}})
     harness.set_responses(
         [
             codemode_call(f"(await {call}).get('structuredContent')"),
@@ -1182,11 +1236,104 @@ async def test_waits_for_the_servers_a_codemode_script_names(harnesses, changes,
 
     await harness.session.prompt("go")
 
-    assert get_tool_result(harness, "codemode").is_error is False, get_message_text(
-        get_tool_result(harness, "codemode")
-    )
+    result = get_tool_result(harness, "codemode")
+    assert result.is_error is False, get_message_text(result)
     assert json.loads(script_value(harness)) == {"hits": ["q guide", "q faq"]}
     assert calls == ['search:{"query":"q"}']
+    assert [(row.name, row.status) for row in result.details.calls] == [("mcp__slow__search", "ok")]
+
+
+@pytest.mark.tonio
+async def test_fails_a_script_s_call_to_a_tool_the_connecting_server_does_not_bring(harnesses, changes):
+    # Through `call_tool`: the type check rejects `tools.mcp__slow__nope` once the server's tools are there. The
+    # server connects once the call waits for it, so the name is one the script's words do not give.
+    release = held(harnesses)
+    harness, calls, _notifications = await setup_slow(
+        harnesses, changes, release=release, releaser=releasing_once_a_call_waits(release)
+    )
+    harness.set_responses([codemode_call("await call_tool('mcp__' + 'slow__nope')"), faux_assistant_message("done")])
+
+    await harness.session.prompt("go")
+
+    result = get_tool_result(harness, "codemode")
+    assert result.is_error is True
+    assert (
+        'Tool "mcp__slow__nope" is not available: mcp__slow has no such tool. Its tools: mcp__slow__search, '
+        "mcp__slow__fail, mcp__slow__shot"
+    ) in get_message_text(result)
+    assert calls == []
+
+
+@pytest.mark.tonio
+async def test_waits_for_a_connecting_server_before_a_script_looks_up_tools(harnesses, changes, monkeypatch):
+    # Unchecked, so the lookup's own wait is the one that waits (a checked script waits before it starts). The
+    # server is released once the lookup read which pending namespaces it names, so it waits with `mcp__slow`
+    # still connecting.
+    release = held(harnesses)
+    looked_up = tonio.Event()
+    named_namespaces = codemode_execute.named_namespaces
+
+    def recording_named_namespaces(*args, **kwargs):
+        named = named_namespaces(*args, **kwargs)
+        looked_up.set()
+        return named
+
+    monkeypatch.setattr(codemode_execute, "named_namespaces", recording_named_namespaces)
+
+    async def release_once_looked_up() -> None:
+        await looked_up.wait(_WAIT_S)
+        release.set()
+
+    harness, *_ = await setup_slow(harnesses, changes, release=release)
+    harness.settings_manager.apply_overrides({"codemode": {"typeCheck": False}})
+    harness.set_responses([codemode_call('await api("mcp__slow")'), faux_assistant_message("done")])
+
+    releasing = tonio.spawn(release_once_looked_up())
+    await harness.session.prompt("go")
+    await releasing
+
+    assert looked_up.is_set()
+    result = get_tool_result(harness, "codemode")
+    assert result.is_error is False, get_message_text(result)
+    assert "mcp__slow__search" in get_message_text(result)
+
+
+@pytest.mark.tonio
+async def test_fails_a_script_s_call_to_a_server_that_failed_to_connect_with_why(harnesses, changes):
+    # Through `call_tool`: the type check rejects `tools.mcp__slow__search`, which never registered. The server
+    # fails once the call waits for it (pi's fails at once; here a failure before the script starts would end the
+    # pending namespace first), so the name is one the script's words do not give.
+    release = held(harnesses)
+    harness, *_ = await setup_slow(
+        harnesses,
+        changes,
+        fail_with="spawn blender ENOENT",
+        release=release,
+        releaser=releasing_once_a_call_waits(release),
+    )
+    harness.set_responses([codemode_call("await call_tool('mcp__' + 'slow__search')"), faux_assistant_message("done")])
+
+    await harness.session.prompt("go")
+
+    assert 'Tool "mcp__slow__search" is not available: mcp__slow failed to connect: spawn blender ENOENT' in (
+        get_message_text(get_tool_result(harness, "codemode"))
+    )
+
+
+@pytest.mark.tonio
+async def test_answers_a_search_across_namespaces_without_waiting_for_a_connecting_server_and_says_so(
+    harnesses, changes
+):
+    # The server never answers `initialize`.
+    harness, *_ = await setup_slow(harnesses, changes, release=held(harnesses))
+    harness.set_responses([codemode_call('await api(query="search")'), faux_assistant_message("done")])
+
+    await harness.session.prompt("go")
+
+    assert (
+        "# not searched, still connecting: mcp__slow; look again in a later script, or call a tool by name"
+        in get_message_text(get_tool_result(harness, "codemode"))
+    )
 
 
 @pytest.mark.tonio

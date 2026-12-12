@@ -21,8 +21,8 @@ from .declarations import (
     resolve_schema_ref,
     schema_to_type,
 )
-from .identifier import to_codemode_identifier
-from .runtime.host import CodemodeSandbox
+from .names import comparable_name, find_tool_named, pending_namespace_of, to_codemode_identifier
+from .runtime.host import CodemodeSandbox, drop_none_optionals
 from .runtime.pool import CodemodePool
 from .runtime.prelude import MAX_OUTPUT_CHARS, MAX_OUTPUT_ITEMS, MAX_STORE_TOTAL_CHARS, MAX_STORE_VALUE_CHARS
 from .source import (
@@ -38,6 +38,7 @@ from .types import (
     CodemodeCallStatus,
     CodemodeError,
     CodemodeErrorKind,
+    CodemodeExecutePending,
     CodemodeGlobal,
     CodemodeImageItem,
     CodemodeJsonSchema,
@@ -62,6 +63,7 @@ __all__ = [
     "CodemodeCallStatus",
     "CodemodeError",
     "CodemodeErrorKind",
+    "CodemodeExecutePending",
     "CodemodeGlobal",
     "CodemodeImageItem",
     "CodemodeJsonSchema",
@@ -78,9 +80,13 @@ __all__ = [
     "ParsedCodemodeSource",
     "RenderedTool",
     "RenderedType",
+    "comparable_name",
     "describe_tool_output",
+    "drop_none_optionals",
+    "find_tool_named",
     "input_parameters",
     "parse_codemode_source",
+    "pending_namespace_of",
     "render_stubs",
     "render_tools",
     "reserved_type_names",

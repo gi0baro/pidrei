@@ -8,8 +8,9 @@ extension's pool.
 `defaultTools` setting, or `set_active_tools()`; the MCP extension activates it
 when MCP tools are only reachable from scripts. While it is active, every
 prompt lists the tools and namespaces scripts can call in the `codemode`
-section, as they are when the prompt starts; pidrei appends the section when
-it changed.
+section, as they are when the prompt starts, pending namespaces
+(`pi.register_pending_namespace()`) as connecting; pidrei appends the section
+when it changed.
 
 Scripts run in a Monty pool, one per extension instance: opened by the
 `session_start` handler, closed by the `session_shutdown` handler. Every
@@ -106,11 +107,15 @@ def create_codemode_extension(
             nonlocal listed
             sections = event["systemPromptOptions"].sections
             active = frozenset(pi.get_active_tools())
+            # Read before the tools: a namespace can stop being pending between the two reads, and read the other
+            # way round it would be neither pending nor have tools.
+            pending = pi.get_pending_namespaces()
             tools = pi.get_all_tools()
             listed = frozenset(tool.name for tool in tools if tool.exposure == "direct" and tool.name in active)
             section = (
                 create_codemode_section(
                     tools,
+                    pending,
                     active,
                     get_mode(),
                     inline_budget if inline_budget is not None else _read_inline_budget(pi),
@@ -143,6 +148,7 @@ def create_codemode_extension(
         options = CodemodeToolOptions(
             get_pool=lambda: pool,
             get_tool_namespaces=get_tool_namespaces,
+            get_pending_namespaces=pi.get_pending_namespaces,
             get_tool_guidelines=get_tool_guidelines,
             models=models,
             append_entry=pi.append_entry,

@@ -9,9 +9,18 @@ Where it differs:
   The reference reading below checks the same rules at every prefix. The
   repair case compares complete text with `parse_json_with_repair`, which is
   what `parseStreamingJson` returns for complete text.
-- pi's cost tests measure V8 heap allocation (its `memory-helpers.ts`); these
-  measure the thread's CPU time, best of three runs, for a document ten times
-  larger than the other: linear growth is about 10x, quadratic about 100x.
+- pi's cost tests measure V8 heap allocation (its `memory-helpers.ts`).
+  Python has no such measure and a test must not assert on measured time, so
+  these count instead what the parser hands out: the sizes of the partial
+  arguments that are new objects, per character received
+  (`shown_per_character`), for a document ten times larger than the other.
+  The count is the same on every run. pi's "allocates linearly in the
+  streamed text, never per accumulated text" is
+  `test_shows_a_very_large_open_string_at_a_cost_that_does_not_grow_with_the_text`;
+  "reads deep nesting without recursion and in linear time" is mirrored
+  without its five-second bound; "reads one huge piece, such as a provider's
+  complete arguments, in linear time" has one call and one answer, so nothing
+  to count, and is not mirrored.
 - Not mirrored, JavaScript-specific: `__proto__` as an own member (a dict has
   no prototype) and "is collected with its snapshots once the stream is
   dropped" (dicts cannot be weakly referenced; CPython frees them by reference
@@ -25,7 +34,6 @@ import copy
 import json
 import math
 import re
-import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -35,6 +43,7 @@ import pytest
 
 from pidrei_ai.utils.json_parse import parse_json_with_repair, parse_tool_call_arguments
 from pidrei_ai.utils.streaming_json import (
+    MAX_PENDING_SCALAR_LENGTH,
     NO_VALUE,
     JsonAppend,
     JsonChange,
@@ -807,42 +816,46 @@ def write_arguments(size: int) -> str:
     return json.dumps({"path": "/src/file.ts", "content": CONTENT[:size]})
 
 
-def cpu_seconds(run: Callable[[], object]) -> float:
-    """The calling thread's CPU time for `run`, best of three."""
-    best = math.inf
-    for _ in range(3):
-        started = time.thread_time()
-        run()
-        best = min(best, time.thread_time() - started)
-    return best
-
-
-def stream_arguments(text: str, delta: int) -> tuple[dict, str | None]:
+def shown_per_character(text: str, delta: int, size_of: Callable[[dict], int]) -> float:
+    """What showing the partial arguments costs, per character received: the
+    sizes (`size_of`) of the partial arguments that are new objects, summed,
+    over the text's length. The partial arguments stay the same object while a
+    fresh copy of what is still open is not paid for, so this does not grow
+    with the text; a fresh copy at every piece makes it grow in proportion."""
     args = ToolCallArgumentsStream()
+    previous: dict | None = None
+    shown = 0
     for index in range(0, len(text), delta):
-        args.append(text[index : index + delta])
-    return args.finish()
+        partial = args.append(text[index : index + delta])
+        if partial is not previous:
+            shown += size_of(partial)
+            previous = partial
+    assert args.finish()[0] == json.loads(text)
+    return shown / len(text)
 
 
-def test_takes_time_linear_in_the_streamed_text_never_per_accumulated_text():
-    small = write_arguments(50_000)
-    large = write_arguments(500_000)
-    assert stream_arguments(large, 32)[0] == json.loads(large)
-    small_seconds = cpu_seconds(lambda: stream_arguments(small, 32))
-    large_seconds = cpu_seconds(lambda: stream_arguments(large, 32))
-    # Ten times the text: linear growth is about 10x, re-reading the accumulated text about 100x.
-    assert large_seconds / small_seconds < 20
+def test_shows_a_very_large_open_string_at_a_cost_that_does_not_grow_with_the_text():
+    def content_shown(partial: dict) -> int:
+        return len(partial.get("content", ""))
+
+    small = shown_per_character(write_arguments(50_000), 32, content_shown)
+    large = shown_per_character(write_arguments(500_000), 32, content_shown)
+    # Ten times the text: a fresh string at every piece shows ten times more per character.
+    assert 0 < large <= small * 1.1
 
 
 def test_keeps_very_large_open_arrays_linear_by_letting_their_preview_lag():
     def elements(count: int) -> str:
         return json.dumps({"items": list(range(count))})
 
-    small = elements(10_000)
+    def items_shown(partial: dict) -> int:
+        return len(partial.get("items", []))
+
     large = elements(100_000)
-    small_seconds = cpu_seconds(lambda: stream_arguments(small, 16))
-    large_seconds = cpu_seconds(lambda: stream_arguments(large, 16))
-    assert large_seconds / small_seconds < 20
+    small_shown = shown_per_character(elements(10_000), 16, items_shown)
+    large_shown = shown_per_character(large, 16, items_shown)
+    # Ten times the elements: a fresh list at every piece shows ten times more per character.
+    assert 0 < large_shown <= small_shown * 1.1
 
     parser = StreamingJsonParser()
     shown = 0
@@ -874,24 +887,21 @@ def test_keeps_a_very_large_open_string_linear_by_letting_its_preview_lag():
 
 def test_keeps_a_very_long_open_number_linear_by_not_showing_it():
     # PiDrei-only: Python strings are not ropes, so an oversized number is measured before it is joined.
-    def stream_number(digits: int) -> Any:
-        text = f'{{"x":0.{"7" * digits}}}'
-        parser = StreamingJsonParser()
-        for index in range(0, len(text), 32):
-            parser.append(text[index : index + 32])
-            parser.snapshot()
-        return parser.snapshot()
-
-    assert stream_number(400_000) == {"x": 0.7777777777777778}
-    small_seconds = cpu_seconds(lambda: stream_number(40_000))
-    large_seconds = cpu_seconds(lambda: stream_number(400_000))
-    assert large_seconds / small_seconds < 20
+    opening = '{"x":'
+    text = f"{opening}0.{'7' * 400_000}}}"
+    parser = StreamingJsonParser()
+    for end in range(32, len(text), 32):
+        parser.append(text[end - 32 : end])
+        # Still unfinished: once it is longer than the limit, no snapshot shows it.
+        if end - len(opening) > MAX_PENDING_SCALAR_LENGTH:
+            assert parser.snapshot() == {}
+    parser.append(text[end:])
+    assert parser.snapshot() == {"x": 0.7777777777777778}
 
 
-def test_reads_deep_nesting_without_recursion_and_in_linear_time():
+def test_reads_deep_nesting_without_recursion():
     depth = 200_000
     text = f"{'[' * depth}1{']' * depth}"
-    started = time.perf_counter()
     parser = StreamingJsonParser()
     for index in range(0, len(text), 7):
         parser.append(text[index : index + 7])
@@ -900,20 +910,6 @@ def test_reads_deep_nesting_without_recursion_and_in_linear_time():
     for _ in range(depth):
         value = value[0]
     assert value == 1
-    assert time.perf_counter() - started < 5
-
-
-def test_reads_one_huge_piece_such_as_a_providers_complete_arguments_in_linear_time():
-    small = write_arguments(50_000)
-    large = write_arguments(500_000)
-
-    def read(text: str) -> Any:
-        parser = StreamingJsonParser()
-        parser.append(text)
-        return parser.snapshot()
-
-    assert read(large) == json.loads(large)
-    assert cpu_seconds(lambda: read(large)) / cpu_seconds(lambda: read(small)) < 20
 
 
 # --- ToolCallArgumentsStream --------------------------------------------------

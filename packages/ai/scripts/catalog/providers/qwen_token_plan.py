@@ -39,15 +39,36 @@ def qwen_token_plan_models(
         return model_ids is None or model.id in model_ids
 
     def map_model(model: ChatModel, source: ModelsDevModel) -> ChatModel:
-        thinking_level_map = get_effort_thinking_level_map(source.reasoning_options or [])
-        if thinking_level_map is None and model["id"] in _REASONING_EFFORT_FALLBACK_MODEL_IDS:
+        options = source.reasoning_options or []
+        effort_levels = get_effort_thinking_level_map(options)
+        # The qwen format turns thinking off with enable_thinking: false, not with a reasoning_effort value,
+        # so a model with the toggle supports off even when its effort values lack "none" (#12996).
+        if (
+            effort_levels is not None
+            and effort_levels["off"] is None
+            and any(option.get("type") == "toggle" for option in options)
+        ):
+            # pi's `{ ...effortLevels, off: undefined }`: JSON drops `undefined`, so the key goes.
+            thinking_level_map = {level: value for level, value in effort_levels.items() if level != "off"}
+        elif effort_levels is not None:
+            thinking_level_map = effort_levels
+        elif model["id"] in _REASONING_EFFORT_FALLBACK_MODEL_IDS:
             thinking_level_map = dict(_FALLBACK_THINKING_LEVELS)
+        else:
+            thinking_level_map = None
+        if thinking_level_map is not None:
+            return {**model, "compat": dict(_COMPAT), "thinkingLevelMap": thinking_level_map}
+        # Toggle-only models otherwise think up to the whole response limit. thinking_budget caps them; it is
+        # only for models without effort levels, because the gateway rejects it next to reasoning_effort
+        # (#12996). Kimi's entries list a budget without a range and stay uncapped until verified.
+        has_budget_range = any(option.get("type") == "budget_tokens" and "max" in option for option in options)
         return {
             **model,
-            "compat": (
-                dict(_COMPAT) if thinking_level_map is not None else {**_COMPAT, "supportsReasoningEffort": False}
-            ),
-            **({"thinkingLevelMap": thinking_level_map} if thinking_level_map is not None else {}),
+            "compat": {
+                **_COMPAT,
+                "supportsReasoningEffort": False,
+                **({"thinkingTokenBudgetField": "thinking_budget"} if has_budget_range else {}),
+            },
         }
 
     return models_dev_models(

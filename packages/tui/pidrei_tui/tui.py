@@ -519,6 +519,7 @@ class Container:
         return self._child_lines.lines
 
 
+# Ends every text line written to the terminal, so styles and hyperlinks never carry into the next line.
 SEGMENT_RESET = "\x1b[0m\x1b]8;;\x07"
 
 
@@ -2072,14 +2073,17 @@ class TuiBase(Container, ABC):
         for i, line in enumerate(lines):
             finished = previous.get(line)
             if finished is None:
-                # Cursor markers are internal render metadata and must never reach terminal output.
-                finished = (
-                    line if is_image_line(line) else normalize_terminal_output(line.replace(CURSOR_MARKER, "")) + reset
-                )
+                finished = line if is_image_line(line) else self._prepare_text_line(line) + reset
             memo[line] = finished
             lines[i] = finished
         self._line_reset_memo = memo
         return lines
+
+    def _prepare_text_line(self, line: str) -> str:
+        """Make a text line ready for the terminal, except for the SEGMENT_RESET that ends it: drop cursor
+        markers and normalize it. Returns the same string when there is nothing to change."""
+        # Cursor markers are internal render metadata and must never reach terminal output.
+        return normalize_terminal_output(line.replace(CURSOR_MARKER, "") if CURSOR_MARKER in line else line)
 
     def _composite_line_at(
         self, base_line: str, overlay_line: str, start_col: int, overlay_width: int, total_width: int
@@ -2120,15 +2124,14 @@ class TuiBase(Container, ABC):
 
         Reads `_show_hardware_cursor`: call it where the frame's state is pinned (under the state lock).
         """
-        show_hardware_cursor = self._show_hardware_cursor
-        resolved_lines = []
-        for line in lines:
-            if FAKE_CURSOR_START not in line:
-                resolved_lines.append(line)
-                continue
-            resolved = _FOCUSED_FAKE_CURSOR.sub(r"\1\2", line, count=1) if show_hardware_cursor else line
-            resolved_lines.append(resolved.replace(FAKE_CURSOR_START, "\x1b[7m").replace(FAKE_CURSOR_END, "\x1b[27m"))
-        return resolved_lines
+        return [self._resolve_fake_cursor(line) for line in lines]
+
+    def _resolve_fake_cursor(self, line: str) -> str:
+        """Resolve the fake cursor markers of one line; see `_resolve_fake_cursors`."""
+        if FAKE_CURSOR_START not in line:
+            return line
+        resolved = _FOCUSED_FAKE_CURSOR.sub(r"\1\2", line, count=1) if self._show_hardware_cursor else line
+        return resolved.replace(FAKE_CURSOR_START, "\x1b[7m").replace(FAKE_CURSOR_END, "\x1b[27m")
 
     def query_terminal_colors(self, *, timeout_ms: float) -> tonio.Event:
         """Query the terminal's theme colors: the default foreground (OSC 10),

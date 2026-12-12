@@ -7,10 +7,15 @@ reach the model catalog, classifiers, and image models through `models.*`.
 Results start with a "Script completed" or "Script failed" header.
 
 Scripts can call the agent loop's nested tools: active `direct` tools and every
-`codemode` or `deferred` tool. Nested calls run through the agent loop's tool
-pipeline (`ctx.execute_tool`), so validation, `tool_call`/`tool_result` hooks,
-and permission checks apply exactly as for direct calls. Only the script's
-output reaches the model; nested results do not.
+`codemode` or `deferred` tool, also one registered while the script runs under
+a pending namespace (`pi.register_pending_namespace()`): such a call waits for
+the namespace's tools. A type-checked script is checked against the tools there
+when it starts, so it first waits for the pending namespaces it names; a tool
+that arrived is then checked like any other. Nested calls run through the agent
+loop's tool pipeline (`ctx.execute_tool`), so validation,
+`tool_call`/`tool_result` hooks, and permission checks apply exactly as for
+direct calls. Only the script's output reaches the model; nested results do
+not.
 
 Nested results are handed to the script as follows:
 - A tool that declares `output_schema` resolves to its `structured_content`,
@@ -34,7 +39,7 @@ takes the caller's.
 import os
 import re
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence, Set as AbstractSet
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
 from pidrei_agent.types import AgentTool
@@ -44,6 +49,7 @@ from pidrei_codemode import (
     CodemodePool,
     CodemodeTool,
     RenderedTool,
+    comparable_name,
     describe_tool_output,
     render_tools,
     reserved_type_names,
@@ -60,7 +66,14 @@ from pidrei_codemode.discovery import (
 )
 
 from ...config import get_docs_path
-from ...core.extensions.types import ToolDefinition, ToolLoadout, ToolLoadoutChanges, ToolNamespace, ToolReach
+from ...core.extensions.types import (
+    PendingNamespace,
+    ToolDefinition,
+    ToolLoadout,
+    ToolLoadoutChanges,
+    ToolNamespace,
+    ToolReach,
+)
 from ...core.settings_defaults import SETTINGS_DEFAULTS
 from ...core.settings_manager import CodemodeMode
 from ...core.tools.tool_definition_wrapper import WrappedDefinitionTool, wrap_tool_definition
@@ -114,6 +127,9 @@ class CodemodeToolOptions:
     # Namespace of every tool that has one, by tool name, for `api()` and `search_tools()`. pi asks per tool;
     # here the catalog is built for every script, so it is one read.
     get_tool_namespaces: Callable[[], Mapping[str, ToolNamespace]] | None = None
+    # Namespaces whose tools are still coming (`pi.get_pending_namespaces()`). A script may call their tools
+    # before they are registered, and its lookups that name one wait for it. Without it, no namespace is pending.
+    get_pending_namespaces: Callable[[], Sequence[PendingNamespace]] | None = None
     # Prompt guidelines of every tool, by tool name, shown with declarations by `api()`, `describe_tool()` and
     # `ALL_TOOLS`.
     get_tool_guidelines: Callable[[], Mapping[str, Sequence[str]]] | None = None
@@ -322,7 +338,13 @@ def render_codemode_tools(tools: Iterable[CodemodeTool], *, models: bool) -> lis
 
 
 def create_codemode_section(
-    tools: Sequence[Any], active: AbstractSet[str], mode: CodemodeMode, budget: float, *, models: bool
+    tools: Sequence[Any],
+    pending: Sequence[PendingNamespace],
+    active: AbstractSet[str],
+    mode: CodemodeMode,
+    budget: float,
+    *,
+    models: bool,
 ) -> str | None:
     """The `codemode` prompt section: the namespaces of the tools scripts can
     call, one line each, and the names of the other tools, with declarations
@@ -333,13 +355,22 @@ def create_codemode_section(
     not named, but their namespaces are listed. Listed tools carry their
     prompt guidelines, which the system prompt only has for declared tools.
     Listing by exposure, not by the active set, keeps the section unchanged
-    when `tool_search` loads a tool."""
+    when `tool_search` loads a tool. Pending namespaces (`pending`, read
+    before `tools`) are listed too, as connecting while none of their tools
+    are listed."""
 
     def hidden(tool: Any) -> bool:
         return mode == "only" and tool.exposure == "direct" and tool.name in active
 
     listed = [tool for tool in tools if tool.exposure in ("codemode", "deferred") or hidden(tool)]
-    namespaces = {tool.namespace.name: tool.namespace for tool in listed if tool.namespace is not None}
+    namespaces = {
+        tool.namespace.name: to_discovery_namespace(tool.namespace) for tool in listed if tool.namespace is not None
+    }
+    for entry in pending:
+        namespace = entry.namespace
+        namespaces[namespace.name] = replace(
+            namespaces.get(namespace.name) or to_discovery_namespace(namespace), pending=True
+        )
     # Every tool callable now is rendered in one pass, in the order the stubs are rendered in when a script runs
     # (`AgentSession._get_callable_tools()`: registration order, the codemode and deferred tools and the active
     # direct ones), so the type names in the section are the stubs' names. When the callable tools change during
@@ -364,7 +395,7 @@ def create_codemode_section(
             # Tools whose names give another tool's identifier are not reachable from scripts.
             if tool.exposure != "deferred" and tool.name in rendered
         ),
-        namespaces=tuple(to_discovery_namespace(namespace) for namespace in namespaces.values()),
+        namespaces=tuple(namespaces.values()),
     )
     return codemode_section(catalog, budget, {tool.name for tool in listed if hidden(tool)})
 
@@ -416,25 +447,24 @@ def _prepare_codemode_loadout(loadout: ToolLoadout, options: CodemodeToolOptions
     return ToolLoadoutChanges(descriptions=descriptions)
 
 
-# Script globals that list, look up, or call tools and namespaces by name, so the script may
-# then reach any tool (`has_tool` reads `ALL_TOOLS`; `call_tool` calls a tool by any name).
-# `api` counts only as a call.
-_DISCOVERY_GLOBALS = re.compile(
-    r"\b(api\s*\(|(search_tools|describe_namespace|describe_tool|ALL_TOOLS|call_tool|has_tool)\b)"
-)
 # A word of the script, as JavaScript's ASCII `\w+`.
 _SCRIPT_WORD = re.compile(r"\w+", re.ASCII)
 
 
-async def _get_script_reach(tool_input: dict[str, Any]) -> ToolReach:
-    """The tools a script may call (`ToolDefinition.reaches_tools`): every tool
-    when it uses a discovery global, else the words of its source, so
-    `tools.mcp__docs__search` and `getattr(tools, "mcp__docs__" + name)` both
-    name the `mcp__docs` namespace."""
-    code = tool_input.get("code")
-    if not isinstance(code, str):
-        return []
-    return "all" if _DISCOVERY_GLOBALS.search(code) else _SCRIPT_WORD.findall(code)
+def named_pending_namespaces(code: str, pending: Sequence[PendingNamespace]) -> list[PendingNamespace]:
+    """The pending namespaces a script names, which a type-checked script waits
+    for before it is checked: those whose name a word of the script contains,
+    compared without case and punctuation, so `tools.mcp__docs__search` and
+    `call_tool("MCP__Docs__search")` both name `mcp__docs`. Words may
+    over-match. A script that looks tools up or calls them by a computed name
+    names no more than its words: its calls and lookups wait on their own."""
+    words = [comparable_name(word) for word in _SCRIPT_WORD.findall(code)]
+    return [entry for entry in pending if any(comparable_name(entry.namespace.name) in word for word in words)]
+
+
+async def _reaches_no_tools(_tool_input: dict[str, Any]) -> ToolReach:
+    """`ToolDefinition.reaches_tools` of the codemode tool (see where it is set)."""
+    return []
 
 
 def create_codemode_tool_definition(options: CodemodeToolOptions) -> ToolDefinition:
@@ -456,7 +486,9 @@ def create_codemode_tool_definition(options: CodemodeToolOptions) -> ToolDefinit
         # Scripts must not start other scripts.
         exposure="model-only",
         prepare_loadout=lambda loadout: _prepare_codemode_loadout(loadout, options),
-        reaches_tools=_get_script_reach,
+        # A script waits for the tools it calls through pending namespaces itself, so nothing has to be registered
+        # before it starts.
+        reaches_tools=_reaches_no_tools,
         # Capable models write the script as raw text instead of a JSON-escaped string.
         constrained_sampling=GrammarConstrainedSampling(variants={"openai_lark": CODEMODE_SOURCE_GRAMMAR}),
         execute=execute,
