@@ -103,6 +103,44 @@ async def test_names_the_requests_model_and_patches_only_that_section_after_a_mo
     assert get_current_system_prompt(harness.session.messages) == harness.session.system_prompt
 
 
+@pytest.mark.tonio
+async def test_before_agent_start_sees_the_model_of_the_request_after_a_model_switch(harnesses):
+    seen: list[dict] = []
+
+    async def extension(pi) -> None:
+        async def on_before_agent_start(event, ctx):
+            model = event["systemPromptOptions"].model
+            seen.append(
+                {
+                    "prompt": event["systemPrompt"],
+                    "options": model.id if model is not None else None,
+                    "ctx": ctx.get_system_prompt(),
+                }
+            )
+            # Extensions that extend the prompt send the text they were given.
+            return {"systemPrompt": f"{event['systemPrompt']}\nextended"}
+
+        pi.on("before_agent_start", on_before_agent_start)
+
+    harness = await create_harness(
+        models=[{"id": "faux-1", "name": "One"}, {"id": "faux-2", "name": "Two"}],
+        extension_factories=[extension],
+    )
+    harnesses.append(harness)
+    requests: list = []
+    harness.set_responses([_recording(requests, faux_assistant_message("ok"))])
+    await harness.session.set_model(harness.get_model("faux-2"))
+    await harness.session.prompt("which model?")
+    named = "You are powered by the model Two (id: faux-2"
+    assert named in seen[0]["prompt"]
+    assert seen[0]["options"] == "faux-2"
+    assert named in seen[0]["ctx"]
+    head = requests[0].messages[0]
+    assert head.role == "system"
+    assert named in head.content
+    assert "model One" not in head.content
+
+
 # #11495
 @pytest.mark.tonio
 async def test_does_not_patch_the_prompt_when_the_active_tools_are_only_reordered(harnesses):

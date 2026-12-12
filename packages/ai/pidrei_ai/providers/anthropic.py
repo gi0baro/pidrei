@@ -1,5 +1,7 @@
 """Port of pi's anthropic provider factory (packages/ai/src/providers/anthropic.ts)."""
 
+from typing import TYPE_CHECKING
+
 from pidrei_ai.api.anthropic_messages_lazy import anthropic_messages_api
 from pidrei_ai.auth.helpers import lazy_oauth
 from pidrei_ai.auth.oauth.load import load_anthropic_oauth
@@ -26,6 +28,10 @@ from pidrei_ai.env_api_keys import (
 from pidrei_ai.models_generated import MODELS
 from pidrei_ai.registry import Provider, create_provider
 from pidrei_utils.cancel import CancelToken
+
+
+if TYPE_CHECKING:
+    from pidrei_ai.api.anthropic_messages import AnthropicMessagesSettings
 
 
 def _anthropic_api_key_auth() -> ApiKeyAuth:
@@ -79,7 +85,9 @@ def _anthropic_api_key_auth() -> ApiKeyAuth:
     return ApiKeyAuth(name="Anthropic API key", resolve=resolve, login=login)
 
 
-def anthropic_provider() -> Provider:
+def anthropic_provider(settings: AnthropicMessagesSettings | None = None) -> Provider:
+    """The Anthropic provider; `settings` apply to every request, e.g.
+    `AnthropicMessagesSettings(claude_code_tool_names=False)`."""
     return create_provider(
         id="anthropic",
         name="Anthropic",
@@ -93,5 +101,5 @@ def anthropic_provider() -> Provider:
             ),
         ),
         models=list(MODELS.get("anthropic", [])),
-        api=anthropic_messages_api(),
+        api=anthropic_messages_api(settings),
     )

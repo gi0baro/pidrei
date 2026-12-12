@@ -96,6 +96,7 @@ def test_includes_xhigh_but_not_off_or_max_for_xai_grok_46():
         "gpt-6.1-terra",
         "gpt-6.2-astra",
         "gpt-6.2-sol",
+        "gpt-6.3-astra",
     ],
 )
 def test_includes_xhigh_for_openai_codex_models(model_id):
@@ -125,6 +126,7 @@ def test_includes_xhigh_and_max_for_openai_models(model_id):
         ("gpt-6.1-terra", ModelCost(input=1, output=5, cache_read=0.05, cache_write=1.25), 500000),
         ("gpt-6.2-astra", ModelCost(input=8, output=40, cache_read=0.4, cache_write=10), 272000),
         ("gpt-6.2-sol", ModelCost(input=2, output=10, cache_read=0.1, cache_write=2.5), 500000),
+        ("gpt-6.3-astra", ModelCost(input=8, output=40, cache_read=0.4, cache_write=10), 272000),
     ],
 )
 def test_includes_official_metadata_for_openai_and_codex(model_id, cost, codex_context_window):
@@ -156,8 +158,8 @@ def test_includes_official_metadata_for_openai_and_codex(model_id, cost, codex_c
         assert model.compat.supports_tool_search is True
 
 
-# OpenAI and Codex reject reasoning.effort "none" for GPT-6.1 Sol and GPT-6.2.
-@pytest.mark.parametrize("model_id", ["gpt-6.1-sol", "gpt-6.2-astra", "gpt-6.2-sol"])
+# OpenAI and Codex reject reasoning.effort "none" for GPT-6.1 Sol, GPT-6.2, and GPT-6.3 Astra.
+@pytest.mark.parametrize("model_id", ["gpt-6.1-sol", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra"])
 def test_does_not_support_off(model_id):
     expected = {
         "openai": ["low", "medium", "high", "xhigh", "max"],

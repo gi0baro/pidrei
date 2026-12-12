@@ -929,6 +929,47 @@ class TestSystemPromptSources:
         assert [source.path for source in loader.get_append_system_prompt_sources()] == [str(append_system_prompt_path)]
 
 
+class TestContextFilesThroughDifferentPaths:
+    """loadProjectContextFiles — same file through different paths. pi's casing case
+    (#13004) runs only on Windows and is not mirrored."""
+
+    # https://github.com/earendil-works/pi/issues/12534
+    @pytest.mark.tonio
+    async def test_loads_the_global_context_once_when_the_agent_dir_is_a_symlink_to_an_ancestor(self, dirs):
+        tmp, _agent_dir, _cwd, _home = dirs
+        shared_dir = tmp / "shared"
+        project_dir = shared_dir / "project"
+        linked_agent_dir = tmp / "linked-agent"
+        project_dir.mkdir(parents=True)
+        write(shared_dir / "AGENTS.md", "shared instructions")
+        linked_agent_dir.symlink_to(shared_dir, target_is_directory=True)
+
+        files = await load_project_context_files(cwd=str(project_dir), agent_dir=str(linked_agent_dir))
+
+        assert [f.path for f in files] == [str(linked_agent_dir / "AGENTS.md")]
+
+    # https://github.com/earendil-works/pi/issues/8116
+    @pytest.mark.tonio
+    async def test_loads_an_ancestor_context_once_when_it_symlinks_to_the_global_file(self, dirs):
+        _tmp, agent_dir, cwd, _home = dirs
+        write(agent_dir / "AGENTS.md", "global instructions")
+        (cwd / "AGENTS.md").symlink_to(agent_dir / "AGENTS.md")
+
+        files = await load_project_context_files(cwd=str(cwd), agent_dir=str(agent_dir))
+
+        assert [f.path for f in files] == [str(agent_dir / "AGENTS.md")]
+
+    @pytest.mark.tonio
+    async def test_keeps_distinct_files_with_identical_content(self, dirs):
+        _tmp, agent_dir, cwd, _home = dirs
+        write(agent_dir / "AGENTS.md", "same instructions")
+        write(cwd / "AGENTS.md", "same instructions")
+
+        files = await load_project_context_files(cwd=str(cwd), agent_dir=str(agent_dir))
+
+        assert [f.path for f in files] == [str(agent_dir / "AGENTS.md"), str(cwd / "AGENTS.md")]
+
+
 class TestNestedWorktreeContextDedup:
     """loadProjectContextFiles — nested worktree dedup (pi #7221)."""
 

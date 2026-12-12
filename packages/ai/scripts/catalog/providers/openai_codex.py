@@ -16,7 +16,9 @@ from catalog.families.openai import (
 # accounts: GPT-5.5 and GPT-5.3 Codex Spark are rejected with "not supported
 # when using Codex with a ChatGPT account".
 MODELS: tuple[tuple[str, str, int], ...] = (
-    # Context windows are the defaults /backend-api/codex/models returns (checked November 2026).
+    # Context windows are the defaults /backend-api/codex/models returns (checked November 2026; GPT-6.3
+    # Astra December 2026).
+    ("gpt-6.3-astra", "GPT-6.3 Astra", 272000),
     ("gpt-6.2-astra", "GPT-6.2 Astra", 272000),
     ("gpt-6.2-sol", "GPT-6.2 Sol", 500000),
     ("gpt-6.1-sol", "GPT-6.1 Sol", 500000),
@@ -42,6 +44,7 @@ ADDITIONAL_TOOLS_MODEL_IDS = frozenset(
         "gpt-6.1-terra",
         "gpt-6.2-astra",
         "gpt-6.2-sol",
+        "gpt-6.3-astra",
     }
 )
 

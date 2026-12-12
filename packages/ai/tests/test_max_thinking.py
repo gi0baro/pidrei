@@ -118,6 +118,7 @@ async def capture_codex_max_request(model) -> dict:
         "gpt-6.1-terra",
         "gpt-6.2-astra",
         "gpt-6.2-sol",
+        "gpt-6.3-astra",
     ],
 )
 async def test_sends_max_as_the_initial_reasoning_effort_for_openai_codex(model_id):

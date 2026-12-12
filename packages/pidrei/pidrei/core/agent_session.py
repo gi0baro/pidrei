@@ -1936,6 +1936,16 @@ class AgentSession:
         model = self.agent.state.model
         return SystemPromptModel(id=model.id, name=model.name, provider=model.provider)
 
+    def _current_base_system_prompt_options(
+        self, base: NormalizedBuildSystemPromptOptions
+    ) -> NormalizedBuildSystemPromptOptions:
+        """A copy of the base prompt options `base`, naming the model the next request goes to.
+        A model switch does not rebuild them, so `before_agent_start` and `get_system_prompt_options()`
+        would otherwise show the model of the last rebuild, and a prompt an extension builds from them
+        would send it. pi sets the model on its live base object; here the base is a published value
+        that is only rebound, so readers get a copy."""
+        return dataclass_replace(base, model=self._prompt_model())
+
     @property
     def retry_attempt(self) -> int:
         return self._retry_attempt
@@ -2204,7 +2214,7 @@ class AgentSession:
         """A command's private copy of the base prompt options, with the value it was
         copied from (`ctx.get_system_prompt_options()`)."""
         source = self._base_system_prompt_options
-        return source, normalize_build_system_prompt_options(source)
+        return source, normalize_build_system_prompt_options(self._current_base_system_prompt_options(source))
 
     def _publish_system_prompt_options(self, source: Any, options: NormalizedBuildSystemPromptOptions) -> None:
         """Publish a command's copy once its handler returns — only if the base is still
@@ -2513,7 +2523,9 @@ class AgentSession:
 
         base_options = self._base_system_prompt_options  # one read: rebound from other tasks
         selected_tools_before = list(base_options.selected_tools or [])
-        result = await self._extension_runner.emit_before_agent_start(trigger, base_options)
+        result = await self._extension_runner.emit_before_agent_start(
+            trigger, self._current_base_system_prompt_options(base_options)
+        )
         system_prompt_options = result["systemPromptOptions"]
         # Handlers may edit event["systemPromptOptions"].selected_tools or call set_active_tools(),
         # which updates the live loadout instead. An explicit edit wins; otherwise the live

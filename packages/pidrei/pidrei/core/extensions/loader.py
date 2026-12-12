@@ -45,7 +45,12 @@ from pidrei.core.event_bus import EventBus
 from pidrei.core.exec import DEFAULT_EXEC_MAX_BUFFER, exec_command
 from pidrei.core.mcp_servers import McpServerConfig, RegisteredMcpServer, validate_mcp_server_config
 from pidrei.core.pidrei_manifest import read_pidrei_manifest_blocking
-from pidrei.core.source_info import create_synthetic_source_info, get_synthetic_path_source, is_synthetic_path
+from pidrei.core.source_info import (
+    create_synthetic_source_info,
+    get_resource_path_key_blocking,
+    get_synthetic_path_source,
+    is_synthetic_path,
+)
 from pidrei.core.timings import time as record_time
 from pidrei.core.virtual_models import VirtualModelDefinition
 from pidrei.utils.paths import canonicalize_path_blocking, paths_equal, resolve_path
@@ -887,16 +892,17 @@ async def discover_and_load_extensions(
     all_paths: list[str] = []
     seen: set[str] = set()
 
-    def add_paths(paths: list[str]) -> None:
-        for path in paths:
-            resolved = os.path.abspath(path)
-            if resolved not in seen:
-                seen.add(resolved)
+    # `paths` pairs each path with its `get_resource_path_key_blocking` key, computed in
+    # the discovery job (it reads the real path), so this only compares keys.
+    def add_paths(paths: list[tuple[str, str]]) -> None:
+        for path, path_key in paths:
+            if path_key not in seen:
+                seen.add(path_key)
                 all_paths.append(path)
 
     # Discovery is a directory scan plus a manifest read per candidate — one
     # blocking unit, so it goes to the pool whole rather than a hop per probe.
-    def _discover_blocking() -> list[list[str]]:
+    def _discover_blocking() -> list[list[tuple[str, str]]]:
         found: list[list[str]] = [
             # 1. Project-local extensions: cwd/<CONFIG_DIR_NAME>/extensions/
             discover_extensions_in_dir_blocking(os.path.join(resolved_cwd, CONFIG_DIR_NAME, "extensions")),
@@ -911,7 +917,7 @@ async def discover_and_load_extensions(
                 found.append(entries if entries else discover_extensions_in_dir_blocking(resolved))
                 continue
             found.append([resolved])
-        return found
+        return [[(path, get_resource_path_key_blocking(path)) for path in group] for group in found]
 
     for group in await tonio.spawn_blocking(_discover_blocking):
         add_paths(group)

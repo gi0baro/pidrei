@@ -160,12 +160,14 @@ def _load_project_context_files_blocking(*, cwd: str, agent_dir: str) -> list[Ag
     resolved_agent_dir = resolve_path(agent_dir)
 
     context_files: list[AgentsFile] = []
-    seen_paths: set[str] = set()
+    # Keyed by real path and platform casing: the agent dir can name an ancestor's
+    # file through a symlink, and the same file must be injected only once.
+    seen_path_keys: set[str] = set()
 
     global_context = _load_context_file_from_dir_blocking(resolved_agent_dir)
     if global_context is not None:
         context_files.append(global_context)
-        seen_paths.add(global_context.path)
+        seen_path_keys.add(get_resource_path_key_blocking(global_context.path))
 
     ancestor_context_files: list[AgentsFile] = []
 
@@ -183,9 +185,11 @@ def _load_project_context_files_blocking(*, cwd: str, agent_dir: str) -> list[Ag
                 shadowed_context_file,
             )
         )
-        if context_file is not None and not is_shadowed and context_file.path not in seen_paths:
-            ancestor_context_files.insert(0, context_file)
-            seen_paths.add(context_file.path)
+        if context_file is not None and not is_shadowed:
+            path_key = get_resource_path_key_blocking(context_file.path)
+            if path_key not in seen_path_keys:
+                ancestor_context_files.insert(0, context_file)
+                seen_path_keys.add(path_key)
 
         parent_dir = os.path.dirname(current_dir)
         if parent_dir == current_dir:

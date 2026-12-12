@@ -227,6 +227,18 @@ async def test_skips_non_existent_paths_declared_in_the_manifest(temp):
 
 
 @pytest.mark.tonio
+async def test_loads_a_configured_symlink_to_a_discovered_extension_once(temp):
+    extension_path = write(os.path.join(temp.extensions, "foo.py"), EXTENSION_CODE)
+    alias_path = os.path.join(temp.root, "alias.py")
+    os.symlink(extension_path, alias_path)
+
+    result = await discover_and_load_extensions([alias_path], temp.root, temp.root)
+
+    assert result.errors == []
+    assert [e.path for e in result.extensions] == [extension_path]
+
+
+@pytest.mark.tonio
 async def test_loads_extensions_and_registers_commands(temp):
     write(os.path.join(temp.extensions, "with-command.py"), EXTENSION_CODE)
 

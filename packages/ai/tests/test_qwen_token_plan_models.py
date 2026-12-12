@@ -2,19 +2,26 @@
 
 pi asserts payloads via streamSimple + a mocked OpenAI SDK; here the payload
 comes straight from `build_params`, which is the object pi's mock captures.
+The #12996 cases pass a `reasoning` level, which `stream_simple` maps, so
+they go through it and capture the payload with `on_payload`.
 """
 
 import pytest
 
-from pidrei_ai.api.openai_completions import OpenAICompletionsOptions, build_params
+from pidrei_ai.api.openai_completions import (
+    OpenAICompletionsOptions,
+    build_params,
+    stream_simple as stream_simple_completions,
+)
 from pidrei_ai.env_api_keys import find_env_keys, get_env_api_key
 from pidrei_ai.providers.all import get_builtin_model, get_builtin_models
 from pidrei_ai.providers.qwen_token_plan import qwen_token_plan_provider
 from pidrei_ai.providers.qwen_token_plan_cn import qwen_token_plan_cn_provider
 from pidrei_ai.providers.qwen_token_plan_individual import qwen_token_plan_individual_provider
 from pidrei_ai.providers.qwen_token_plan_individual_cn import qwen_token_plan_individual_cn_provider
-from pidrei_ai.registry import create_models
-from pidrei_ai.types import Context, UserMessage
+from pidrei_ai.registry import clamp_thinking_level, create_models, get_supported_thinking_levels
+from pidrei_ai.types import Context, SimpleStreamOptions, UserMessage
+from pidrei_ai.utils.transcript import normalize_context
 
 
 QWEN_PROVIDERS = {
@@ -271,6 +278,68 @@ def test_sends_qwen_reasoning_effort(provider, model_id):
     payload = _payload(model, "high")
 
     assert payload["reasoning_effort"] == "high"
+
+
+def _get_qwen_model(provider: str, model_id: str):
+    model = next((candidate for candidate in get_builtin_models(provider) if candidate.id == model_id), None)
+    if model is None:
+        raise AssertionError(f"Missing model: {provider}/{model_id}")
+    return model
+
+
+async def _capture_payload(provider: str, model_id: str, reasoning: str | None) -> dict:
+    """pi's `capturePayload()`: the request `stream_simple` builds, captured by `on_payload`,
+    which aborts the request before any transport is touched."""
+    captured: dict = {}
+
+    async def on_payload(payload, _model):
+        captured["payload"] = payload
+        raise RuntimeError("payload captured")
+
+    await stream_simple_completions(
+        _get_qwen_model(provider, model_id),
+        normalize_context(_context()),
+        SimpleStreamOptions(api_key="test", reasoning=reasoning, on_payload=on_payload),
+    ).result()
+    return captured["payload"]
+
+
+# #12996
+@pytest.mark.tonio
+@pytest.mark.parametrize(("provider", "model_id"), QWEN38_MODEL_CASES)
+async def test_turns_qwen38_thinking_off(provider, model_id):
+    model = _get_qwen_model(provider, model_id)
+    assert clamp_thinking_level(model, "off") == "off"
+
+    payload = await _capture_payload(provider, model_id, None)
+    assert payload["enable_thinking"] is False
+    assert "reasoning_effort" not in payload
+    assert "thinking_budget" not in payload
+
+
+# #12996: models.dev lists no thinking toggle for these, so off stays unavailable.
+@pytest.mark.parametrize("model_id", ["glm-5.2", "glm-5.3"])
+def test_keeps_thinking_on_for_qwen_token_plan_individual(model_id):
+    assert "off" not in get_supported_thinking_levels(_get_qwen_model("qwen-token-plan-individual", model_id))
+
+
+# #12996
+@pytest.mark.tonio
+@pytest.mark.parametrize("model_id", ["qwen3.6-flash", "qwen3.7-max", "qwen3.7-plus"])
+async def test_caps_toggle_only_thinking_with_thinking_budget_for_qwen_token_plan_individual(model_id):
+    payload = await _capture_payload("qwen-token-plan-individual", model_id, "medium")
+    assert payload["enable_thinking"] is True
+    assert payload["thinking_budget"] == 8192
+    assert "reasoning_effort" not in payload
+
+
+# #12996: the gateway rejects thinking_budget next to reasoning_effort.
+@pytest.mark.tonio
+@pytest.mark.parametrize(("provider", "model_id"), QWEN38_MODEL_CASES)
+async def test_sends_no_thinking_budget_with_reasoning_effort(provider, model_id):
+    payload = await _capture_payload(provider, model_id, "medium")
+    assert payload["reasoning_effort"] == "medium"
+    assert "thinking_budget" not in payload
 
 
 @pytest.mark.parametrize(("provider", "model_id"), QWEN38_MODEL_CASES)
