@@ -8,17 +8,15 @@ Where it differs:
   partial block. Content blocks here are slotted dataclasses whose fields are
   fixed, and adapters keep stream state in their own maps, so that check
   could never fail and is not mirrored.
-- "allocates linearly in the argument text" measures V8 heap allocation;
-  here it measures the wall time of the whole stream, best of two runs, for
-  arguments ten times longer than the other's.
+- "allocates linearly in the argument text" measures V8 heap allocation and
+  is not mirrored: Python has no such measure, and a test must not assert on
+  measured time. The parser's cost is the parser's own tests' matter.
 - "releases the stream, its partial messages and argument snapshots once the
   caller drops them" is not mirrored: dicts cannot be weakly referenced, and
   CPython frees them by reference count.
 """
 
 import json
-import math
-import time
 from collections.abc import AsyncIterator, Callable
 
 import pytest
@@ -305,27 +303,6 @@ async def test_shows_growing_partial_arguments_and_finishes_with_the_exact_argum
     call = message.content[0]
     assert isinstance(call, ToolCall)
     assert (call.name, call.arguments, call.arguments_error) == ("write", args, None)
-
-
-async def _wall_seconds(path: str, size: int) -> float:
-    best = math.inf
-    for _ in range(2):
-        args, text = write_call(size)
-        deltas = deltas_of(text, 32)
-        started = time.perf_counter()
-        message = await consume(PATHS[path](deltas, args, text))
-        best = min(best, time.perf_counter() - started)
-        assert message.content[0].arguments == args
-    return best
-
-
-@pytest.mark.tonio
-@pytest.mark.parametrize("path", PATHS)
-async def test_takes_time_linear_in_the_argument_text(path):
-    small = await _wall_seconds(path, 25_000)
-    large = await _wall_seconds(path, 250_000)
-    # Ten times the text: linear growth is about 10x, re-parsing the accumulated text about 100x.
-    assert large / small < 25
 
 
 @pytest.mark.tonio

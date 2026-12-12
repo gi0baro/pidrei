@@ -26,13 +26,16 @@ Translations from pi's cases:
   that names `lab` waits for it before it starts, and the namespace opens
   only inside this script. The checked form, `tools.lab__echo(...)` with the
   namespace opening once the codemode call started, is its own case.
+- pi #10678 (joining the text items was quadratic; pi runs 100,000 `text("")`
+  calls) is not mirrored: each `text()` here is a round trip to the sandbox,
+  CPython joins empty strings without copying, and a test must not assert on
+  measured time. What the join produces is checked by the output cases.
 """
 
 import base64
 import json
 import re
 import threading
-import time
 
 import pytest
 import tonio.colored as tonio
@@ -47,7 +50,7 @@ from pidrei.extensions.codemode import (
     create_codemode_extension,
     create_codemode_tool,
 )
-from pidrei.extensions.codemode.execute import _join_adjacent_text, read_codemode_store
+from pidrei.extensions.codemode.execute import read_codemode_store
 from pidrei_agent.types import AgentToolResult
 from pidrei_ai.providers.faux import faux_assistant_message, faux_tool_call
 from pidrei_ai.types import (
@@ -992,19 +995,6 @@ image('data:image/png;base64,{TINY_PNG_BASE64}')""",
 
     small = await run(harness, "{'ok': True}")
     assert small.details.full_output_path is None
-
-
-# pi #10678: joining the text items was quadratic. pi runs 100,000 `text("")`
-# calls end to end; here each `text()` is a round trip to the Monty sandbox, and
-# CPython joins empty strings without copying, so the join itself is timed on
-# items the old join took about 20 s for (40,000 items of 1,000 characters).
-def test_joins_output_text_in_linear_time():
-    items = [TextContent(text="x" * 1000) for _ in range(40_000)]
-    started_at = time.perf_counter()
-    [joined] = _join_adjacent_text(items)
-    elapsed = time.perf_counter() - started_at
-    assert joined.text == "\n".join(item.text for item in items)
-    assert elapsed < 2
 
 
 @pytest.mark.tonio

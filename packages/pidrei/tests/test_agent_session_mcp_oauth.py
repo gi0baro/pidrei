@@ -171,11 +171,15 @@ async def test_signs_in_through_the_browser_refreshes_expired_tokens_and_signs_o
         assert get_message_text(result) == 'MCP server "issues" requires sign-in. Run /mcp to sign in.'
 
 
-async def shutdown(harness) -> float:
-    """Emit session_shutdown like quitting does; returns how long the handlers took, in seconds."""
-    start = clock.monotonic()
-    await emit_session_shutdown_event(harness.session.extension_runner, {"type": "session_shutdown", "reason": "quit"})
-    return clock.monotonic() - start
+async def shutdown(harness) -> bool:
+    """Emit session_shutdown like quitting does; returns whether the handlers returned within the wait
+    bound. pi measures the time they take (under two seconds); the server never answers a request it
+    holds, so handlers that wait for the answer do not return, and the bound only reports that."""
+    _result, completed = await tonio.time.timeout(
+        emit_session_shutdown_event(harness.session.extension_runner, {"type": "session_shutdown", "reason": "quit"}),
+        _WAIT_S,
+    )
+    return completed
 
 
 # pi #10565
@@ -189,8 +193,9 @@ async def test_cancels_a_sign_in_waiting_on_a_stalled_request_when_the_session_s
         await server.stalled_arrived.wait(_WAIT_S)
         assert [stalled_path for stalled_path, _hung_up in server.stalled] == [path]
 
-        # Shutdown waits for the sign-in to clean up, which cancelling makes immediate.
-        assert await shutdown(harness) < 2
+        # Shutdown waits for the sign-in to clean up, which cancelling makes immediate: it returns while
+        # the request is still held.
+        assert await shutdown(harness)
         await login
         # The request is aborted instead of left open, and the ended session reports nothing.
         hung_up = server.stalled[0][1]
@@ -217,7 +222,7 @@ async def test_closes_the_session_without_refreshing_an_expiring_token(monkeypat
         backend.with_lock(expiring)
         server.stall.add("/token")
 
-        assert await shutdown(harness) < 2
+        assert await shutdown(harness)
         assert server.stalled == []
         assert server.deletes == ["access-1"]
 

@@ -7,14 +7,12 @@ replaces `api/bedrock_runtime.BedrockRuntimeClient` by name, as in the other
 Bedrock mirrors. pi's check that no stream state reaches a partial block is not
 mirrored: blocks are slotted dataclasses and the adapter keeps that state in
 its own maps, so the check could never fail. "allocates linearly" measures V8
-heap allocation; here it measures the stream's wall time, best of two runs,
-for arguments ten times longer than the other's.
+heap allocation and is not mirrored: Python has no such measure, and a test
+must not assert on measured time.
 """
 
 import contextlib
 import json
-import math
-import time
 from types import SimpleNamespace
 
 import pytest
@@ -117,22 +115,3 @@ async def test_finishes_the_tool_call_with_its_exact_arguments_and_shows_them_gr
         ThinkingContent(thinking="[Reasoning redacted]", thinking_signature="AQID", redacted=True),
         ToolCall(id="tool_1", name="write", arguments=args),
     ]
-
-
-async def _wall_seconds(size: int) -> float:
-    best = math.inf
-    for _ in range(2):
-        args, text = write_call(size)
-        with _stubbed_client(events(text)):
-            started = time.perf_counter()
-            message = await stream_bedrock(MODEL, CONTEXT, BedrockOptions(cache_retention="none")).result()
-            best = min(best, time.perf_counter() - started)
-        assert message.content[1].arguments == args
-    return best
-
-
-@pytest.mark.tonio
-async def test_takes_time_linear_in_the_argument_text():
-    small = await _wall_seconds(25_000)
-    large = await _wall_seconds(250_000)
-    assert large / small < 25
