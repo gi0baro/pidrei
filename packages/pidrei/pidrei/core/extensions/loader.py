@@ -62,9 +62,11 @@ from .types import (
     LoadExtensionsResult,
     MarkdownMessageType,
     MarkdownTransformerRegistration,
+    PendingNamespace,
     RegisteredCommand,
     RegisteredTool,
     ToolDefinition,
+    ToolNamespace,
     ToolRendererResolver,
     UsageRecord,
 )
@@ -450,6 +452,26 @@ class ExtensionAPI:
         """All configured tools with parameter schema, prompt guidelines, exposure, and source metadata."""
         self._assert_active()
         return self._action("get_all_tools")()
+
+    def register_pending_namespace(self, namespace: ToolNamespace, ready: tonio.Event, failure: tonio.Result) -> None:
+        """Declare a namespace whose tools are still coming, until `ready` is
+        set, for example the tools of an MCP server on its first connect. The
+        extension owns both: once the tools are registered, or once they will
+        not come, it stores the outcome in `failure` (None, or a `str` with why
+        they will not come) and then sets `ready`. The tools must be named
+        `<namespace.name>__<tool>`. The `codemode` section lists the namespace
+        as connecting while none of its tools are there, and a codemode script
+        may call its tools before they are registered: the call waits for
+        them, a minute at most. Declaring a name again replaces the earlier
+        declaration."""
+        self._assert_active()
+        self._runtime.register_pending_namespace(PendingNamespace(namespace=namespace, ready=ready, failure=failure))
+
+    def get_pending_namespaces(self) -> list[PendingNamespace]:
+        """The namespaces declared with `register_pending_namespace()` that are
+        still pending: those whose `ready` is not set."""
+        self._assert_active()
+        return self._runtime.get_pending_namespaces()
 
     def get_settings(self) -> dict[str, Any]:
         """A copy of the effective settings (global and project settings merged, with overrides)."""

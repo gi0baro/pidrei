@@ -32,7 +32,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from .declarations import INDENT, RenderedTool, _literal, _union, input_parameters, resolve_schema_ref
-from .identifier import is_identifier, to_codemode_identifier
+from .names import is_identifier, to_codemode_identifier
 from .ranking import SearchDocument, rank_documents, tool_search_text
 from .types import CodemodeJsonSchema
 
@@ -73,12 +73,17 @@ class DiscoveryTool:
 
 @dataclass(frozen=True, slots=True)
 class DiscoveryNamespace:
-    """A namespace in a `DiscoveryCatalog`. `aliases` are other names scripts may look it up by."""
+    """A namespace in a `DiscoveryCatalog`. `aliases` are other names scripts
+    may look it up by. `pending`: its tools may still arrive (an MCP server
+    connecting), so a script may call them before they are listed
+    (`CodemodeSandbox.execute`'s `pending_namespaces`); while the catalog has
+    none of them, it is listed as connecting."""
 
     name: str
     description: str | None = None
     instructions: str | None = None
     aliases: tuple[str, ...] = ()
+    pending: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -197,6 +202,9 @@ def codemode_description(*, type_check: bool) -> str:
     return "\n".join(paragraphs)
 
 
+# How a pending namespace without listed tools is marked where it is listed: what a script can do about it.
+PENDING_NOTE = "connecting: its tools are not listed yet; a call to one by name waits for it"
+
 # Characters per token when estimating the cost of a declaration in the `codemode` section.
 _CHARS_PER_TOKEN = 4
 
@@ -252,18 +260,64 @@ def codemode_section(catalog: DiscoveryCatalog, budget: float, inline: AbstractS
         lines.append(
             'Namespaces of tools scripts can call; a namespace is not a tool, api("<namespace>") shows its tools:'
         )
+    heads = [
+        f"{namespace.name} ({PENDING_NOTE})" if _is_connecting(namespace, groups[namespace.name]) else namespace.name
+        for namespace in namespaces
+    ]
     # Each description also takes a ": " separator.
-    names = sum(len(namespace.name) + 3 for namespace in namespaces)
+    names = sum(len(head) + 3 for head in heads)
     per_line = (_NAMESPACE_LINES_CHARS - names) // max(len(namespaces), 1) - 2
-    for namespace in namespaces:
+    for namespace, head in zip(namespaces, heads, strict=True):
         whole = re.sub(r"\s+", " ", (namespace.description or "").strip())
         if len(whole) <= per_line:
             summary = whole
         else:
             summary = f"{whole[: per_line - 1].rstrip()}…" if per_line > 1 else ""
-        lines.append(f"- {namespace.name}{f': {summary}' if summary else ''}")
+        lines.append(f"- {head}{f': {summary}' if summary else ''}")
         lines.extend(declarations(groups[namespace.name]))
     return "\n".join(lines)
+
+
+def _is_connecting(namespace: DiscoveryNamespace, tools: Sequence[Any]) -> bool:
+    """Whether a namespace shows as connecting: it is pending and none of its tools are there yet."""
+    return namespace.pending and not tools
+
+
+def named_namespaces(
+    catalog: DiscoveryCatalog, name: DiscoveryGlobal, args: Sequence[Any], kwargs: Mapping[str, Any]
+) -> list[DiscoveryNamespace]:
+    """The namespaces a call of discovery global `name` names, for a host to
+    wait for those still pending before it answers: a namespace or a
+    namespace's tool by name (`api("blender")`, `api("blender.render")`,
+    `describe_tool("mcp__blender__render")`), or the namespace of a search
+    within one (`namespace=`). A search across namespaces names none: it
+    answers from what is there, listing the connecting namespaces it could not
+    search. Arguments the global does not take name nothing: `discover` raises
+    for them."""
+    named: list[DiscoveryNamespace] = []
+
+    def by_name(value: Any) -> None:
+        if not isinstance(value, str):
+            return
+        wanted = _loose_name(value)
+        for namespace in catalog.namespaces:
+            aliases = [_loose_name(alias) for alias in (namespace.name, *namespace.aliases)]
+            if any(wanted == alias or wanted.startswith(f"{alias}__") for alias in aliases) and namespace not in named:
+                named.append(namespace)
+
+    match name:
+        case "api":
+            # A dict among the names is no query here (it gets the line that says what `api()` takes).
+            for arg in _flatten(args):
+                by_name(arg)
+            by_name(kwargs.get("namespace"))
+        case "search_tools" | "describe_tool" | "describe_namespace":
+            try:
+                bound = _bind(name, args, kwargs)
+            except TypeError:
+                return []
+            by_name(bound.get("namespace" if name == "search_tools" else "name"))
+    return named
 
 
 def _select_declarations(groups: Sequence[Sequence[_SectionEntry]], budget: float) -> set[str]:
@@ -585,6 +639,8 @@ class _Answer:
         found = [] if within == [] or query == "" else search_catalog(self._catalog, query, limit, within)
         if not found:
             self.line(f'# no namespace named "{namespace}"' if within == [] else f'# nothing matches "{query}"{where}')
+            if within != []:
+                self._unsearched(within)
             return
         lines = [f'# best matches for "{query}"{where}']
         for index, tool in enumerate(found):
@@ -595,6 +651,19 @@ class _Answer:
         if len(found) > _FULL_SEARCH_HITS:
             lines.append('# full signatures: api("<name>")')
         self._blocks.append("\n".join(lines))
+        self._unsearched(within)
+
+    def _unsearched(self, within: Sequence[DiscoveryNamespace] | None) -> None:
+        """The connecting namespaces a search could not search, among `within` or all."""
+        connecting = [
+            namespace
+            for namespace in (within if within is not None else self._catalog.namespaces)
+            if _is_connecting(namespace, _tools_of(self._catalog, namespace))
+        ]
+        if not connecting:
+            return
+        names = ", ".join(namespace.name for namespace in connecting)
+        self.line(f"# not searched, still connecting: {names}; look again in a later script, or call a tool by name")
 
     def _header(self, name: str | None) -> str:
         """`# <namespace>` and its instructions, the first time the answer
@@ -603,15 +672,16 @@ class _Answer:
         if name is None or name in self._headers:
             return ""
         self._headers.add(name)
-        instructions = next(
-            (namespace.instructions for namespace in self._catalog.namespaces if namespace.name == name), None
-        )
+        namespace = next((candidate for candidate in self._catalog.namespaces if candidate.name == name), None)
+        connecting = namespace is not None and _is_connecting(namespace, _tools_of(self._catalog, namespace))
+        title = f"# {name} ({PENDING_NOTE})" if connecting else f"# {name}"
+        instructions = namespace.instructions if namespace is not None else None
         text = re.sub(r"\s+", " ", instructions).strip() if instructions else ""
         if not text:
-            return f"# {name}"
+            return title
         if len(text) > _INSTRUCTIONS_CHARS:
-            return f'# {name} (instructions: describe_namespace("{name}"))'
-        return f"# {name}\n# {text}"
+            return f'{title} (instructions: describe_namespace("{name}"))'
+        return f"{title}\n# {text}"
 
     def text(self) -> str:
         return "\n\n".join([*self._types.declarations(), *self._blocks])

@@ -2759,6 +2759,65 @@ to leave them as they are; no other change lands in between. It runs
 synchronously while the session's tool loadout is locked, so keep it quick and
 never block in it.
 
+### pi.register_pending_namespace(namespace, ready, failure) / pi.get_pending_namespaces()
+
+Declare a [namespace](#tool-exposure) whose tools are still coming, for example
+the tools of a server that is still starting. The tools must be named
+`<namespace.name>__<tool>`. `ready` is a `tonio.Event` and `failure` a
+`tonio.Result`, both the extension's: the namespace is pending until `ready` is
+set. Once the tools are registered, or once they will not come, store `None`
+or a string saying why in `failure`, then set `ready`. Declaring the same name
+again replaces the earlier declaration. `pi.get_pending_namespaces()` returns
+the pending ones as `PendingNamespace` records (`namespace`, `ready`,
+`failure`, from `pidrei.core.extensions.types`).
+
+```python
+from dataclasses import replace
+
+import tonio.colored as tonio
+
+from pidrei.core.extensions.types import ToolNamespace
+
+LAB = ToolNamespace(name="lab", description="Lab tools")
+
+
+async def extension(pi):
+    ready, failure = tonio.Event(), tonio.Result()
+    pi.register_pending_namespace(LAB, ready, failure)
+
+    async def start() -> None:
+        reason = None
+        try:
+            # start_server(): the extension's own, returning ToolDefinitions.
+            for tool in await start_server():
+                pi.register_tool(replace(tool, name=f"lab__{tool.name}", exposure="codemode", namespace=LAB))
+        except Exception as error:
+            reason = str(error)
+        finally:
+            failure.store(reason)
+            ready.set()
+
+    tonio.spawn.without_tracking(start())
+```
+
+While a pending namespace has none of its tools, the `codemode` section lists
+it as `connecting`. A script may call its tools before they are registered
+(`call_tool("lab__run", ...)`, also spelled `call_tool("Lab__Run", ...)`): the
+call shows as running and waits until the namespace stops being pending, a
+minute at most, then runs the tool of that name, or the one tool of the
+namespace whose name differs only in case and punctuation. Otherwise it fails,
+saying whether the namespace failed (the reason in `failure`), is still
+connecting, or has no such tool. A type-checked script (the default) is checked
+against the tools there when it starts, so one that names a pending namespace
+(`tools.lab__run(...)`) waits for it first, a minute at most and within its
+`timeout_ms`, and is then checked against the tools that arrived; with
+`codemode.typeCheck` off, `tools.lab__run(...)` waits in the call like
+`call_tool()`. `api()`, `search_tools()`, `describe_tool()`, and
+`describe_namespace()` wait the same way for the pending namespaces they name;
+a search across namespaces answers right away and lists those still
+connecting. The MCP extension declares each server with `codemode` or
+`deferred` tools pending while it connects without tools registered.
+
 ### pi.set_model(model)
 
 Set the model for the current session. The change is recorded in the session
@@ -4111,11 +4170,12 @@ exposure types, `ToolNamespace`, `ToolAnnotations`, `ToolLoadout` and
 A tool that reaches other tools declares which ones a call may reach with
 `async reaches_tools(input)`: `"all"`, or the words of the input that may name
 them, where a word refers to every tool or namespace whose name it contains.
-`codemode` returns `"all"` for scripts that search, list, or call tools by name
-and the words of the script otherwise; `tool_search` always returns `"all"`.
-Extensions that register tools late use it from their `tool_call` handler to
-finish registering the tools a call needs before it runs, as the MCP extension
-does for servers that are still connecting. The MCP extension also activates
+`tool_search` returns `"all"`. Extensions that register tools late use it from
+their `tool_call` handler to finish registering the tools a call needs before
+it runs, as the MCP extension does for servers that are still connecting. A
+tool that waits for [pending namespaces](#piregister_pending_namespacenamespace-ready-failure--piget_pending_namespaces)
+itself returns `[]`, as `codemode` does: its scripts' calls wait for the tools
+they need. The MCP extension also activates
 `codemode` or `tool_search` for MCP tools only when the tool of that name
 declares `reaches_tools`.
 

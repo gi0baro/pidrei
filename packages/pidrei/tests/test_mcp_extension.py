@@ -1600,7 +1600,6 @@ def test_leaves_out_the_last_servers_when_their_names_alone_do_not_fit():
 
 
 def test_reaches_a_server_named_in_any_case_and_punctuation():
-    # pidrei-only: pi covers this through the MCP readiness case's `tools.MCP__Slow__Search`, which the type check
-    # rejects here; a script reaches the spelling through `call_tool`, which already reaches every server.
+    # pidrei-only: a tool that declares a reach (`ToolDefinition.reaches_tools`) names servers in any spelling.
     assert _reaches_server(["MCP__Docs__search"], "docs")
     assert not _reaches_server(["mcp__other__search"], "docs")

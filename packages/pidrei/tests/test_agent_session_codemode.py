@@ -20,6 +20,12 @@ Translations from pi's cases:
   is not an object (a string, an array) have no counterpart. Its unknown-key
   cases become unknown keywords (`api_key=`, and `aspectRatio=` for pi's
   snake-case key), which fail with Python's own `TypeError`.
+- "lists a pending namespace as connecting, and a script's call ...": pi's
+  `tools.lab.echo(...)` is a namespace member, not ported; the call by name is
+  `call_tool('lab__echo', ...)` in an unchecked script, since a checked script
+  that names `lab` waits for it before it starts, and the namespace opens
+  only inside this script. The checked form, `tools.lab__echo(...)` with the
+  namespace opening once the codemode call started, is its own case.
 """
 
 import base64
@@ -358,6 +364,103 @@ async def test_lists_the_namespaces_of_codemode_and_deferred_tools_and_names_onl
         'Namespaces of tools scripts can call; a namespace is not a tool, api("<namespace>") shows its tools:\n'
         "- notes: Shared notes\n</codemode>"
     )
+
+
+LAB = ToolNamespace(name="lab", description="Lab tools")
+LAB_CONNECTING = "\n- lab (connecting: its tools are not listed yet; a call to one by name waits for it): Lab tools"
+
+
+def lab_echo(pi) -> None:
+    pi.register_tool(
+        ToolDefinition(
+            name="lab__echo",
+            label="lab__echo",
+            description="Echo text back.",
+            parameters=ECHO_SCHEMA,
+            exposure="codemode",
+            namespace=LAB,
+            execute=_echo,
+        )
+    )
+
+
+@pytest.mark.tonio
+async def test_lists_a_pending_namespace_as_connecting_and_a_script_s_call_to_its_tool_waits_for_the_tool(harnesses):
+    # The call by name, in an unchecked script: it starts before the tool exists, shows as running and waits.
+    async def register(pi) -> None:
+        ready, failure = tonio.Event(), tonio.Result()
+        pi.register_pending_namespace(LAB, ready, failure)
+
+        async def open_lab(*_rest):
+            lab_echo(pi)
+            failure.store(None)
+            ready.set()
+            return AgentToolResult(content=[TextContent(text="opened")], details=None)
+
+        pi.register_tool(
+            ToolDefinition(
+                name="open_lab",
+                label="open_lab",
+                description="Register the lab's tools.",
+                parameters=EMPTY_SCHEMA,
+                exposure="codemode",
+                execute=open_lab,
+            )
+        )
+
+    harness = await setup(harnesses, [register])
+    harness.settings_manager.apply_overrides({"codemode": {"typeCheck": False}})
+    result = await run(
+        harness,
+        # The call starts before the tool exists and waits for it.
+        "echoed = call_tool('lab__echo', text='hi')\nawait tools.open_lab()\nawait echoed",
+    )
+
+    assert LAB_CONNECTING in (codemode_section(harness) or "")
+    assert result_text(result) == "echo: hi"
+    # The waiting call shows from the start.
+    assert [(row.name, row.status) for row in call_rows(result)] == [("lab__echo", "ok"), ("open_lab", "ok")]
+
+
+@pytest.mark.tonio
+async def test_a_type_checked_script_that_names_a_pending_namespace_waits_for_it_before_the_check(harnesses):
+    # pidrei-only form of pi's case above: a checked script is checked against the tools there when it starts, so
+    # it waits first for the pending namespaces it names, and `tools.lab__echo(...)` then passes the check.
+    # The namespace opens once the codemode call started (its first update).
+    async def register(pi) -> None:
+        ready, failure = tonio.Event(), tonio.Result()
+        pi.register_pending_namespace(LAB, ready, failure)
+
+        async def open_lab(event, _ctx) -> None:
+            if event["toolName"] == "codemode" and not ready.is_set():
+                lab_echo(pi)
+                failure.store(None)
+                ready.set()
+
+        pi.on("tool_execution_update", open_lab)
+
+    harness = await setup(harnesses, [register])
+    result = await run(harness, "await tools.lab__echo(text='hi')")
+
+    assert LAB_CONNECTING in (codemode_section(harness) or "")
+    assert result_text(result) == "echo: hi"
+    assert [(row.name, row.status) for row in call_rows(result)] == [("lab__echo", "ok")]
+
+
+@pytest.mark.tonio
+async def test_the_wait_for_a_pending_namespace_counts_toward_the_script_s_deadline(harnesses):
+    # pidrei-only: the namespace never opens; the wait before the check ends at the script's `timeout_ms`, and the
+    # sandbox gets what is left of it.
+    async def register(pi) -> None:
+        pi.register_pending_namespace(LAB, tonio.Event(), tonio.Result())
+
+    harness = await setup(harnesses, [register])
+    result = await run(harness, "# @options: {\"timeout_ms\": 200}\nawait call_tool('lab__echo', text='hi')")
+
+    assert result.is_error is True
+    left = re.search(r"Script timed out: Execution timed out after (\d+) ms", result_text(result))
+    assert left is not None, result_text(result)
+    assert int(left[1]) < 200
 
 
 # #11501

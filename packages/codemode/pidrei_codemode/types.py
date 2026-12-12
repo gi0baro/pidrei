@@ -50,6 +50,15 @@ class CodemodeGlobal:
     signature: str = "(*args: Any, **kwargs: Any) -> Any"
 
 
+# Runs a call to a pending namespace's tool (`CodemodeSandbox.execute`'s
+# `execute_pending`): `(name, args)`, the name the namespace's own name followed
+# by the rest as the script wrote it, the keyword arguments after a JSON round
+# trip. The host waits for the namespace's tools if need be, then runs the tool
+# the name names among them (`find_tool_named`), or fails the call; the same
+# contract as `CodemodeTool.execute` otherwise.
+type CodemodeExecutePending = Callable[[str, dict[str, Any]], Awaitable[Any]]
+
+
 @dataclass(frozen=True, slots=True)
 class CodemodeTextItem:
     text: str

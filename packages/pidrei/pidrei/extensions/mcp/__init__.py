@@ -5,13 +5,16 @@ Connects the servers from `mcp.json` and the servers extensions register with
 `pi.register_mcp_server()` when a session starts, and servers registered later
 right away. A server in `mcp.json` takes precedence over a registered server of
 the same name. Connections run in the background: the first prompt waits only
-for servers with `direct` tools, and codemode scripts, `tool_search`, and the
-resource tools wait for the servers they need when they run. Tools are
+for servers with `direct` tools. A server with tools not declared to the model
+is a pending namespace (`pi.register_pending_namespace()`) until its first
+connect ends: a codemode script's call to one of its tools waits for it, and
+`tool_search` and the resource tools wait for every server. Tools are
 registered as `mcp__<server>__<tool>`. By default (`"exposure": "codemode"`)
 the tools are only callable from codemode scripts, which keeps MCP tools out of
-the model's tool declarations: the prompt lists each server as a namespace (in
-the `mcp_servers` section until it is connected, then in the `codemode`
-section) and scripts look up its tools with `api()`. The codemode tool is
+the model's tool declarations: the prompt lists each server as a namespace in
+the `codemode` section (as connecting until its tools are there), or in the
+`mcp_servers` section while codemode cannot list it (it failed, or needs a
+sign-in), and scripts look up its tools with `api()`. The codemode tool is
 activated for that unless
 `autoEnableCodemode` is false. `"deferred"` declares the tools to the model once
 the `tool_search` tool loads them, and activates `tool_search` instead of
@@ -70,6 +73,7 @@ from typing import Any
 import tonio.colored as tonio
 
 from pidrei_ai.utils.tasks import gather
+from pidrei_codemode.discovery import PENDING_NOTE
 from pidrei_mcp import create_mcp_tool_name, is_mcp_input_schema_declarable, mcp_namespace, mcp_server_summary
 from pidrei_utils import clock
 from pidrei_utils.cancel import CancelToken, combine_cancel_tokens
@@ -296,6 +300,21 @@ def _reaches_server(reach: ToolReach, server: str) -> bool:
 def _comparable(name: str) -> str:
     """A name without case and punctuation, as codemode compares tool names."""
     return re.sub(r"[^a-z0-9]", "", name.lower())
+
+
+def _server_namespace(entry: McpServerEntry, instructions: str | None = None) -> ToolNamespace:
+    """The namespace of a server's tools. Its summary comes from the config's
+    description or the server's instructions, known once it connected."""
+    description = _truncate(
+        mcp_server_summary(entry.config.get("description"), instructions), _MAX_SERVER_DESCRIPTION_CHARS
+    )
+    return ToolNamespace(
+        name=mcp_namespace(entry.name),
+        # `describe_namespace("docs")` finds `mcp__docs`.
+        aliases=(entry.name,),
+        description=description or None,
+        instructions=instructions,
+    )
 
 
 def _view_of(server: _McpServer) -> ConnectionView | None:
@@ -643,17 +662,7 @@ class _McpExtension:
             return None
         entry = found.entry
         view = connection.view
-        # The `codemode` section lists the namespace with this summary once the server is connected.
-        description = _truncate(
-            mcp_server_summary(entry.config.get("description"), view.instructions), _MAX_SERVER_DESCRIPTION_CHARS
-        )
-        namespace = ToolNamespace(
-            name=mcp_namespace(server),
-            # `describe_namespace("docs")` finds `mcp__docs`.
-            aliases=(server,),
-            description=description or None,
-            instructions=view.instructions,
-        )
+        namespace = _server_namespace(entry, view.instructions)
         previous = self._server_tools.get(server, {})
         current: dict[str, None] = {}
         tools = view.tools
@@ -897,7 +906,20 @@ class _McpExtension:
         with self._lock:
             for connection in signed_in:
                 self._tokens_at_sign_in.pop(connection, None)
-        await _settle_all([connection.reconnect() for connection in signed_in])
+
+        async def reconnect(connection: McpServerConnection) -> None:
+            server = self._find_server(connection.entry.name)
+            ready, failure = tonio.Event(), tonio.Result()
+            if server is not None:
+                self._declare_pending_reconnect(server, ready, failure)
+            try:
+                await connection.reconnect()
+            finally:
+                if server is not None:
+                    failure.store(self._pending_failure(server))
+                ready.set()
+
+        await _settle_all([reconnect(connection) for connection in signed_in])
         self._ensure_discovery_active(ctx)
 
     async def _provider_token(self, provider: str) -> str | None:
@@ -940,6 +962,38 @@ class _McpExtension:
         server.connection = connection
         return connection
 
+    def _declare_pending(self, server: _McpServer, ready: tonio.Event, failure: tonio.Result) -> None:
+        """Make the server's namespace pending (`pi.register_pending_namespace()`)
+        until `ready` is set, while an attempt connects it, when some of its
+        tools are not declared to the model: codemode scripts can call them
+        before they are registered, and the call waits. Whoever sets `ready`
+        stores `_pending_failure(server)` in `failure` first."""
+        if not _has_indirect_tools(server.entry):
+            return
+        self._pi.register_pending_namespace(_server_namespace(server.entry), ready, failure)
+
+    def _declare_pending_reconnect(self, server: _McpServer, ready: tonio.Event, failure: tonio.Result) -> None:
+        """A reconnect is pending like a first connect while the server has no
+        tools registered, such as after a failure."""
+        with self._lock:
+            has_tools = bool(self._server_tools.get(server.entry.name))
+        if not has_tools:
+            self._declare_pending(server, ready, failure)
+
+    @staticmethod
+    def _pending_failure(server: _McpServer) -> str | None:
+        """Why the tools of a server whose attempt ended will not come, from its
+        connection's state: the attempt failed, or the server needs a sign-in.
+        None when nothing says they will not."""
+        view = _view_of(server)
+        if view is None:
+            return None
+        if view.state == "failed":
+            return _first_line(view.error if view.error is not None else "unknown error")
+        if view.state == "needs-auth":
+            return f"it needs a sign-in (/mcp login {server.entry.name})"
+        return None
+
     def _start_connection(
         self,
         server: _McpServer,
@@ -950,9 +1004,13 @@ class _McpExtension:
         `server.ready`) is set when it connected or failed; failures show in
         its state. It starts once `after` is set, unless the server was
         disabled, replaced (a newer attempt), or removed, or the session ended
-        meanwhile: nothing would close its connection. `on_attempt` receives
-        the new attempt, under the lock that sets it."""
+        meanwhile: nothing would close its connection. Until then, a server
+        with tools not declared to the model is a pending namespace, so
+        codemode scripts can call its tools before they are registered.
+        `on_attempt` receives the new attempt, under the lock that sets it."""
         ready = tonio.Event()
+        # Why the tools will not come, stored before `ready` is set (`_pending_failure`).
+        failure = tonio.Result()
         attempt = object()
         with self._lock:
             session = self._session
@@ -985,8 +1043,10 @@ class _McpExtension:
                     # Shown in the connection's state.
                     pass
             finally:
+                failure.store(self._pending_failure(server))
                 ready.set()
 
+        self._declare_pending(server, ready, failure)
         tonio.spawn.without_tracking(connect())
         return ready
 
@@ -1078,10 +1138,15 @@ class _McpExtension:
             self._untrack(done)
         # The challenge that asked for this sign-in (for example for more scope) is answered.
         connection.challenge = None
+        ready, failure = tonio.Event(), tonio.Result()
+        self._declare_pending_reconnect(server, ready, failure)
         try:
             await connection.reconnect()
         except Exception as error:
             return f"Signed in, but {error}"
+        finally:
+            failure.store(self._pending_failure(server))
+            ready.set()
         return None
 
     async def _sign_out(self, server: _McpServer) -> bool:
@@ -1099,9 +1164,11 @@ class _McpExtension:
             return f'MCP server "{server.entry.name}" is disabled.'
         # Queued behind the previous attempt, and the server's readiness until it ends.
         ready = tonio.Event()
+        failure = tonio.Result()
         with self._lock:
             previous = server.ready
             server.ready = ready
+        self._declare_pending_reconnect(server, ready, failure)
         try:
             if previous is not None:
                 await previous.wait()
@@ -1109,6 +1176,7 @@ class _McpExtension:
         except Exception as error:
             return str(error)
         finally:
+            failure.store(self._pending_failure(server))
             ready.set()
         return None
 
@@ -1778,20 +1846,27 @@ class _McpExtension:
         it changed, for example after a server connected.
 
         When codemode wrote its `codemode` section, which lists the namespaces
-        of the registered tools scripts can call, this one lists only the
-        servers that section does not: taken before waiting, as that section
-        saw them. Servers connected meanwhile stay here until the next prompt.
-        pi reads the tool list again to tell; here a server can register its
-        tools between the two handlers, so the answer is read from the section
-        itself, one published string: a server is listed when the section has
-        its `- <namespace>` line."""
+        of the registered tools scripts can call and the pending namespaces,
+        this one lists only the other servers (failed, or waiting for a
+        sign-in): taken before waiting, as that section saw them. A codemode
+        tool that writes no such section leaves every server here. pi reads
+        the tool list and the pending namespaces again to tell; here a server
+        can register its tools or stop being pending between the two handlers,
+        so the answer is read from the section itself, one published string: a
+        server is listed when the section has its `- <namespace>` line, or its
+        `- <namespace> (connecting: …)` line."""
         sections = event["systemPromptOptions"].sections
         codemode_section = sections.get(CODEMODE_TOOL_NAME)
         listed = set(codemode_section.split("\n")) if codemode_section is not None else set()
 
         def is_listed(server: Any) -> bool:
             namespace = mcp_namespace(server.entry.name)
-            return f"- {namespace}" in listed or any(line.startswith(f"- {namespace}: ") for line in listed)
+            connecting = f"- {namespace} ({PENDING_NOTE})"
+            return (
+                f"- {namespace}" in listed
+                or connecting in listed
+                or any(line.startswith((f"- {namespace}: ", f"{connecting}: ")) for line in listed)
+            )
 
         await self._wait_for_direct_servers(ctx)
         # A connected server's demoted tools need codemode.
@@ -1804,12 +1879,12 @@ class _McpExtension:
 
     async def _on_tool_call(self, event: Any, ctx: Any) -> None:
         """A tool that reaches other tools (`reaches_tools`) waits for the
-        servers it may reach, so their tools are registered before it runs: a
-        codemode script for the servers it names, or for every server when it
-        searches or enumerates tools, and tool_search for every server. The
-        resource tools reach every server, so they wait for all of them. Direct
-        MCP calls wait only for their own server, including a reconnect still
-        closing its old transport."""
+        servers it may reach, so their tools are registered before it runs:
+        tool_search for every server. Codemode reaches none ahead: a script's
+        calls wait for connecting servers through pending namespaces. The
+        resource tools reach every server, so they wait for all of them. MCP
+        tool calls, also those of scripts, wait only for their own server,
+        including a reconnect still closing its old transport."""
         tool = next((candidate for candidate in self._pi.get_all_tools() if candidate.name == event["toolName"]), None)
         if tool is None:
             return

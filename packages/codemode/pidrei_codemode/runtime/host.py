@@ -23,16 +23,22 @@ tools.
   `models.Classify` is `models.classify`). With the type check on, such a
   spelling written as an attribute (`tools.Bash(...)`) is still rejected
   before the script runs.
+- A call to a tool the script started without, under a namespace pending for
+  the execution (an MCP server still connecting), goes to the execution's
+  `execute_pending` by the namespace's name and the rest as written
+  (`call_tool('MCP__Docs__Search')` calls `mcp__docs__Search` for `mcp__docs`;
+  under nested ones the longest wins). pi's prelude also takes such a
+  namespace written as a member (`tools.mcp.docs.search`); namespaces written
+  as members are not ported.
 """
 
 import functools
 import math
 import os
-import re
 import signal
 import threading
 import uuid
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -56,18 +62,20 @@ from pidrei_utils import clock, timers
 from pidrei_utils.cancel import CancelToken
 
 from ..declarations import (
+    CodemodeParameter,
     RenderedTool,
     namespace_class_name,
     render_stubs,
     render_tools,
     reserved_type_names,
 )
-from ..identifier import is_identifier
+from ..names import comparable_name, is_identifier
 from ..types import (
     CodemodeCall,
     CodemodeCallStatus,
     CodemodeError,
     CodemodeErrorKind,
+    CodemodeExecutePending,
     CodemodeGlobal,
     CodemodeOutputItem,
     CodemodeResult,
@@ -127,26 +135,59 @@ _STOP = object()
 _EXIT = object()
 
 
-def _comparable(name: str) -> str:
-    return re.sub(r"[^a-z0-9]", "", name.lower())
-
-
 def _loose_member(member: str, names: Iterable[str]) -> str | None:
     """The one name `member` names but for case and punctuation (`Bash` for
     `bash`, `WebSearch` for `web_search`), or None when none or several do:
     models trained on other harnesses write such names."""
-    wanted = _comparable(member)
-    exact = [name for name in names if _comparable(name) == wanted]
+    wanted = comparable_name(member)
+    exact = [name for name in names if comparable_name(name) == wanted]
     return exact[0] if len(exact) == 1 else None
+
+
+def _segments(name: str) -> tuple[str, ...]:
+    """A name's `__`-separated segments, each as a `comparable_name`."""
+    return tuple(comparable_name(segment) for segment in name.split("__"))
+
+
+def _pending_call_name(written: str, namespaces: Sequence[tuple[str, tuple[str, ...]]]) -> str | None:
+    """The name a call to `written` goes by when it is under one of the pending
+    `namespaces` (`(name, segments)`): the namespace whose segments start
+    `written`'s and are fewer, the longest such, joined by its own name with
+    the rest of `written` as the script wrote it (`MCP__Docs__Search` is
+    `mcp__docs__Search` under `mcp__docs`). None when it is under none."""
+    segments = _segments(written)
+    under: tuple[str, tuple[str, ...]] | None = None
+    for namespace in namespaces:
+        prefix = namespace[1]
+        below = len(segments) > len(prefix) and segments[: len(prefix)] == prefix
+        if below and (under is None or len(prefix) > len(under[1])):
+            under = namespace
+    if under is None:
+        return None
+    return "__".join([under[0], *written.split("__")[len(under[1]) :]])
+
+
+def drop_none_optionals(parameters: Iterable[CodemodeParameter] | None, args: Mapping[str, Any]) -> dict[str, Any]:
+    """A tool call's keyword arguments without the `None`s passed for optional
+    parameters whose schema does not accept null: the stubs declare such a
+    parameter `T | None = None`, so a script may pass `None` for it, which the
+    schema would reject. `parameters` are the tool's as rendered
+    (`RenderedTool.parameters`); None (`**args: Any`) drops nothing."""
+    if parameters is None:
+        return dict(args)
+    dropped = {parameter.name for parameter in parameters if not parameter.required and not parameter.accepts_null}
+    return {name: value for name, value in args.items() if not (value is None and name in dropped)}
 
 
 def missing_member_message(label: str, member: str, names: list[str], *, tools: bool, api: bool = False) -> str:
     """The error for a member that does not exist, naming close matches. A
     missing tool points to `api()` when the host has it (it answers a
     namespace or a search alike), else to `ALL_TOOLS`."""
-    wanted = _comparable(member)
-    exact = [name for name in names if _comparable(name) == wanted]
-    close = exact or [name for name in names if wanted and (wanted in _comparable(name) or _comparable(name) in wanted)]
+    wanted = comparable_name(member)
+    exact = [name for name in names if comparable_name(name) == wanted]
+    close = exact or [
+        name for name in names if wanted and (wanted in comparable_name(name) or comparable_name(name) in wanted)
+    ]
     message = f"{label}.{member} does not exist."
     if close:
         message += f" Did you mean {', '.join(f'{label}.{name}' for name in close[:5])}?"
@@ -243,6 +284,8 @@ class _Execution:
         timeout_ms: float,
         cancel: CancelToken | None,
         store: Mapping[str, Any] | None,
+        pending_namespaces: Sequence[str],
+        execute_pending: CodemodeExecutePending | None,
     ) -> None:
         self._setup = setup
         self._code = code
@@ -251,6 +294,11 @@ class _Execution:
         self._store = ScriptStore(dict(store) if store is not None else None)
         self._tools = {tool.identifier: tool for tool in setup.tools}
         self._tool_names = [tool.identifier for tool in setup.tools]
+        # Without `execute_pending`, calls under a pending namespace fail as unknown tools.
+        self._pending_namespaces = (
+            tuple((name, _segments(name)) for name in pending_namespaces) if execute_pending is not None else ()
+        )
+        self._execute_pending = execute_pending
         self._globals = {item.name: item for item in setup.globals}
         self._tools_object = _host_object("Tools")
         self._namespace_objects: dict[str, ClassInstance] = {}
@@ -477,27 +525,32 @@ class _Execution:
         rendered = self._tools.get(identifier)
         if rendered is None and (loose := _loose_member(identifier, self._tool_names)) is not None:
             rendered = self._tools[loose]
-        if rendered is None:
+        # A tool the script started without, under a pending namespace: the host waits for it, so its schema is
+        # not known here (no example for positional arguments; the host drops `None`s once it has the tool).
+        late = _pending_call_name(identifier, self._pending_namespaces) if rendered is None else None
+        if rendered is None and late is None:
             message = missing_member_message(
                 "tools", identifier, self._tool_names, tools=True, api="api" in self._globals
             )
             return {"exception": AttributeError(message)}
         if args:
+            if rendered is None:
+                return {"exception": TypeError(f"{label}() takes keyword arguments only.")}
             example = _keyword_example(rendered)
             if label == "call_tool":
                 example = f"{identifier!r}{', ' if example else ''}{example}"
             return {"exception": TypeError(f"{label}() takes keyword arguments only, for example {label}({example}).")}
-        if rendered.parameters is not None:
-            dropped = {
-                parameter.name
-                for parameter in rendered.parameters
-                if not parameter.required and not parameter.accepts_null
-            }
-            kwargs = {name: value for name, value in kwargs.items() if not (value is None and name in dropped)}
+        if rendered is not None:
+            kwargs = drop_none_optionals(rendered.parameters, kwargs)
         try:
             payload = json_round_trip(kwargs)
         except TypeError as error:
             return {"exception": error}
+        if rendered is None:
+            # Namespaces are pending only with an `execute_pending`.
+            execute_pending, name = self._execute_pending, late
+            record = _CallRecord(name=name, started_at=clock.monotonic())
+            return self._spawn(_PendingCall(call_id, lambda: execute_pending(name, payload), record))
         execute = rendered.tool.execute
         record = _CallRecord(name=rendered.tool.name, started_at=clock.monotonic())
         return self._spawn(_PendingCall(call_id, lambda: execute(payload), record))
@@ -816,13 +869,27 @@ class CodemodeSandbox:
         cancel: CancelToken | None = None,
         timeout_ms: float = _UNSET,
         store: Mapping[str, Any] | None = None,
+        pending_namespaces: Sequence[str] = (),
+        execute_pending: CodemodeExecutePending | None = None,
     ) -> CodemodeResult:
         """`code` runs as a script: top-level `await` works, and a last line
         that is an expression is the script's value (`result.value`). Never
         raises for script failures; those come back as `ok=False`. The script
         uses `store(key, value)` and `load(key)` on `store`. `timeout_ms`
         (default: the sandbox's) is a deadline for the whole script, tool time
-        included; `math.inf` disables it."""
+        included; `math.inf` disables it.
+
+        `pending_namespaces` are namespaces whose tools may arrive while the
+        script runs, such as those of an MCP server that is still connecting.
+        A call to a name under one that the sandbox's tools lack
+        (`call_tool('mcp__docs__search')`, `call_tool('MCP__Docs__Search')`,
+        or `tools.mcp__docs__search(...)` when scripts are not type-checked,
+        for `mcp__docs`; the namespace's `__`-separated segments compared as
+        `comparable_name`s) calls `execute_pending` with the namespace's name
+        and the rest as written (`mcp__docs__search`, `mcp__docs__Search`)
+        instead of raising that it does not exist. Under nested pending
+        namespaces the longest wins (`pending_namespace_of`). Without
+        `execute_pending`, such calls fail as unknown tools."""
         rendered = tuple(self.render_tools())
         stubs = render_stubs(rendered, self._globals, preamble=self._stubs_preamble) if self._type_check else None
         setup = _ExecutionSetup(
@@ -834,6 +901,8 @@ class CodemodeSandbox:
             timeout_ms=self._timeout_ms if timeout_ms is _UNSET else timeout_ms,
             cancel=cancel,
             store=store,
+            pending_namespaces=pending_namespaces,
+            execute_pending=execute_pending,
         )
         with self._guard:
             if self._closed:
