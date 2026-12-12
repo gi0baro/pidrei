@@ -6,6 +6,94 @@ so `0.82.0.1` would be a PiDrei fix on top of the same Pi 0.82.0.
 
 ## [Unreleased]
 
+## [1.10.0.0] - 2026-12-12
+
+Tracks [Pi 1.10.0](https://github.com/earendil-works/pi/releases/tag/v1.10.0).
+
+### Added
+
+- GPT-6.3 Astra (`gpt-6.3-astra`) on the `openai` and `openai-codex`
+  providers. It rejects reasoning effort `none` and `minimal`, so thinking
+  level `off` is unavailable.
+- Extensions can declare a tool namespace whose tools are still coming:
+  `pi.register_pending_namespace(namespace, ready, failure)` and
+  `pi.get_pending_namespaces()`. `ready` is a `tonio.Event` and `failure` a
+  `tonio.Result`, both the extension's: it stores `None`, or why the tools
+  will not come, then sets the Event. The `codemode` section lists the
+  namespace as connecting while none of its tools are there, and a codemode
+  script may call its tools before they are registered. See
+  [Extensions](docs/extensions.md).
+- `pidrei_ai`: the `claude_code_tool_names` option
+  (`anthropic_provider(AnthropicMessagesSettings(claude_code_tool_names=False))`,
+  `anthropic_messages_api(settings)`, or per request on `AnthropicOptions`)
+  sends tools under their own names with an Anthropic OAuth token instead
+  of Claude Code's (`read` instead of `Read`). Default: renamed, as before.
+- `pidrei_codemode`: `CodemodeSandbox.execute()` takes `pending_namespaces`
+  and `execute_pending`: a call to a name under a pending namespace that the
+  sandbox's tools lack goes to `execute_pending` by the namespace's name and
+  the rest as written, instead of failing as a missing tool.
+  `comparable_name()`, `find_tool_named()` and `pending_namespace_of()`
+  match such names to tools; `DiscoveryNamespace.pending` lists a namespace
+  without tools as connecting, and `named_namespaces()` says which
+  namespaces a lookup names.
+
+### Changed
+
+- **Breaking:** the `codemode` tool's `reaches_tools` returns no tools, so
+  an extension that registers tools late from its `tool_call` handler no
+  longer learns which tools a script names. Declare the tools' namespace
+  with `pi.register_pending_namespace()` instead.
+- Codemode scripts are no longer held back for MCP servers they might
+  reach. A server with `codemode` or `deferred` tools is a pending namespace
+  while it connects without tools registered (its first connection, and a
+  reconnect or sign-in after a failure): the `codemode` section lists it as
+  connecting instead of the `mcp_servers` section, and only what names it
+  waits for it, a minute at most. A type-checked script (the default) that
+  names the server waits before it is checked, so
+  `tools.mcp__<server>__<tool>(...)` is checked against the tool once it is
+  there; `call_tool("…")` and the lookups (`api()` and the others) wait
+  where they are called, and a search across namespaces answers right away
+  and lists the namespaces still connecting. A call to a server that failed
+  to connect says why. A script that only looks tools up or calls them by a
+  computed name is no longer held for every server.
+- Regular-mode rendering of long transcripts is faster: rows above the
+  screen whose line did not change reuse the previous frame's result. A
+  frame of a 50,000-line transcript takes about 11 ms instead of 50 ms.
+- Wrapping, truncation and overlay compositing of non-ASCII text are
+  faster: characters that always stand alone, now including Greek and
+  Cyrillic, skip grapheme segmentation.
+- `pidrei_codemode.identifier` is now `pidrei_codemode.names`.
+- Model catalog regenerated from models.dev.
+
+### Fixed
+
+- The system prompt's `model` section named the previous model after a
+  model switch for extensions: `before_agent_start` and
+  `ctx.get_system_prompt_options()` showed the model of the last reload,
+  and an extension returning a system prompt built from it sent that model
+  to the new one.
+- The cache miss notice blamed a model switch after cache warming on
+  providers whose returned model id differs from the configured one (for
+  example GitHub Copilot `claude-opus-5.5` served as `claude-opus-5-5`).
+- The same `AGENTS.md` was added to the system prompt twice when the agent
+  directory and an ancestor directory reached it through a symlink.
+  Extension discovery also loads a symlinked extension file once.
+- Qwen Token Plan models with a thinking toggle (qwen3.8, DeepSeek V4, Kimi
+  K3.1) turned thinking level `off` into `low`; thinking on the toggle-only
+  qwen3.6 and qwen3.7 models is now capped with `thinking_budget`.
+
+### Not ported
+
+- Pi's llama.cpp thinking levels from the chat template: pidrei has no
+  llama.cpp extension.
+- Pi's switch that turns its Pi to Radius intro off: pidrei has no such
+  intro.
+- Pi's Windows fixes for paths that differ only in casing (the agent
+  directory, the queue of file edits): pidrei does not run on Windows.
+- A pending namespace's tools written as members
+  (`tools.MCP.Docs.Search(...)`): as for every namespace, scripts call
+  `tools.mcp__docs__search(...)` or `call_tool("mcp__docs__search", ...)`.
+
 ## [1.9.1.0] - 2026-12-11
 
 Tracks [Pi 1.9.1](https://github.com/earendil-works/pi/releases/tag/v1.9.1).

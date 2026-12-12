@@ -358,7 +358,8 @@ Each has entries in the classifier's dropped tables, with the reason.
   `postJsonRequest`, which the classifiers use); what only the adapters call
   (`parsePiUsage`) does not. Also the one-time Pi to Radius intro of
   Pi 1.9.1 (`easter-egg-radius.ts`, `/radius`, the `radiusIntroShown`
-  setting and its accessors): hunks to them and to their wiring in
+  setting and its accessors; switched off by `RADIUS_INTRO_ENABLED` since
+  Pi 1.10.0): hunks to them and to their wiring in
   `interactive-mode.ts`, `settings-manager.ts` and `settings-schema.ts` are
   skipped.
 - **The llama.cpp extension**, and its consumers (llama.cpp classify).
@@ -533,6 +534,11 @@ assign. PiDrei publishes it as a **tuple that is only ever rebound**.
   `(tools, hidden_declarations)` as one frozen `_ToolLoadoutEpoch` under
   `_tool_loadout_guard` (an RLock held in sync code only, also around the
   tool registry rebind); readers pin one epoch.
+- **The base prompt options** (`_baseSystemPromptOptions`) are a published
+  value too. Where Pi sets a field on the live object for its readers
+  (1.10.0: the model, in `_currentBaseSystemPromptOptions()`), the readers
+  take a copy with that field (`_current_base_system_prompt_options(base)`);
+  a check-out keeps the value it read as its `source`.
 - Mirrored tests that push onto `agent.state.messages` get the one-line
   rebind translation plus a comment naming this recipe.
 
@@ -808,6 +814,14 @@ untouched: component diffs port 1:1. What diverges:
     only). Pi's `doRender` body splits across the two: reads of live state go
     in the compose half, the diff against the previous frame in the write
     half.
+  - The main screen's row reuse (Pi 1.10.0): `prepareFrame()` is the compose
+    half's and `commitFrame()` the write half's. The compose half reads the
+    previous frame's rows, which are render-private: both halves run under
+    the render lock. A setting Pi invalidates the reuse for from a setter
+    (`setShowHardwareCursor()` zeroing `previousPureRows`) is not written
+    from the setter, which holds the state lock only: the frame carries the
+    setting it was composed with, the commit keeps it, and the compose half
+    reuses no row when the current setting differs.
   - Diffs to *when* a frame is scheduled land in
     `request_render`/`_render_loop`.
   - A frame's file I/O is queued with `_defer_frame_io` and runs after the
@@ -1276,9 +1290,14 @@ machinery and the text that shows JavaScript do not.
     that show stub declarations (`describe_tool()`, `search_tools()`, the
     section) fill it from one `render_tools` pass; `tool_search` builds its
     catalog without one, so it renders no stubs under the loadout guard.
-  - The discovery catalog is built once before the script starts
+  - The discovery catalog is built before the script starts
     (`execute_codemode`), not on the first discovery call as in Pi: the
-    discovery calls of one script run in parallel here.
+    discovery calls of one script run in parallel here. It is built again,
+    whole, after a pending namespace stopped being pending (1.10.0). The
+    catalog and the settled count read before its build are one value
+    (`_BuiltCatalog`), replaced whole; a rebuild renders the script's start
+    tools first, then the arrived ones, in one pass, so the start tools
+    keep the stubs' type names.
   - Not ported: `offeredToolsLine()` (its only caller is durable) and the
     error for a script whose own `const`/`let` hides a global (it rewords a
     QuickJS error Python does not have).
@@ -1296,6 +1315,32 @@ machinery and the text that shows JavaScript do not.
   of the script before the check, no namespace classes in the stubs. A Pi
   test of a loose member runs through `call_tool` and with the check off;
   one of a namespace member is not mirrored.
+- **Pending namespaces** (1.10.0, ruled): tools that arrive after a script
+  started (recipe `pending-namespace-result` for the declaration).
+  - The type check and the stubs are never loosened for them. With the
+    check on, `execute_codemode` waits, before it renders the stubs, for
+    each pending namespace whose name a word of the script contains
+    (`named_pending_namespaces`), a minute at most and within the script's
+    `timeout_ms`, which the wait counts toward. A tool that arrived is then
+    checked like any other; one that did not, or a mistyped name, is
+    rejected by the check. With the check off nothing waits before the
+    script. This up-front wait is PiDrei's own.
+  - `call_tool("…")`, `tools.<name>(...)` with the check off, and the
+    lookups that name a pending namespace wait where they are called, as in
+    Pi. Pi resolves a late call in its prelude and worker protocol; here it
+    is `_Execution._call_tool` (`runtime/host.py`): the exact name, the one
+    loose match, then a pending namespace matched segment by segment
+    (`_pending_call_name`), handed to `execute_pending(name, args)`.
+  - The pending namespaces are read before the callable tools, at a
+    script's start and for the section: a namespace can stop being pending
+    between the two reads.
+  - A waiting call is cancelled with the execution's scope; Pi's race
+    against the abort signal has no counterpart, and `finish()` marks the
+    row cancelled. A late tool's arguments are treated as a listed tool's
+    (`drop_none_optionals` on the tool rendered once it is resolved).
+  - The `codemode` tool's `reaches_tools` returns `[]`, as in Pi. A hunk to
+    Pi's per-call waits ports into `_ScriptPending`; one to how scripts
+    spell pending tools as members is not ported (Loose names, above).
 - **The description** (1.9.0, ruled): `codemode_description(type_check=...)`
   is Pi's shrunk text in Python plus PiDrei's five own lines, which stay on
   every port: the Python subset, keyword arguments only, the type-check
@@ -1552,6 +1597,16 @@ awaits. Here those run on parallel coroutines.
   connected or failed. Background connects run detached (pi's `void`); the
   first-prompt wait bounds each `ready` by one deadline; a tool call's wait
   is `Waiter.any(ready, ctx.signal.event)`.
+- **Pending namespaces** (1.10.0, recipe `pending-namespace-result`): the
+  attempt's `ready` Event is the one declared, with a `tonio.Result` beside
+  it. Whoever sets `ready` stores `_pending_failure(server)` first (the
+  failed connection's first error line, the sign-in hint, or `None`), in a
+  synchronous `finally`. Pi's `declarePendingReconnect` call sites without
+  an Event of their own (the sign-in picked up at turn start, `/mcp login`)
+  get an Event and a Result around their `reconnect()`. No extension lock
+  is held at a `register_pending_namespace` call. The `mcp_servers` section
+  tells what the `codemode` section listed from that section's lines, the
+  connecting form (`- <namespace> (<PENDING_NOTE>)`) included.
 - **A connection** publishes one frozen snapshot (state, error, tools,
   resources, instructions) under its lock; a reader of more than one field
   takes it once (`view`). Pi's shared `opening` promise is a detached open
@@ -2019,3 +2074,26 @@ OAuth client separately, and Pi's is Pi's alone.
 - **Upstream diffs**: a change to the flow, the adapter or the provider
   ports normally; a change to Pi's client values is skipped. A new provider
   of this kind needs a client from the maintainer before its unit starts.
+
+### `pending-namespace-result` (`coding-agent/src/core/extensions/loader.ts`, `types.ts`, `extensions/codemode/execute.ts`, `extensions/mcp/index.ts`)
+
+Pi's `pi.registerPendingNamespace(namespace, ready)` takes a promise that
+resolves once the namespace's tools are registered or rejects with why they
+will not come. Several readers wait on it and read its outcome afterwards.
+Ruled for 1.10.0: here it is a `tonio.Event` and a `tonio.Result` that the
+provider owns and passes in, `register_pending_namespace(namespace, ready,
+failure)`.
+
+- **The provider** stores the failure (`None`, or a `str` reason), then
+  sets the Event, in that order.
+- **Readers** `await ready.wait(timeout)`; not set means still pending,
+  and only once it is set do they read `failure.fetch()`. Pi's `outcomes`
+  map filled by promise callbacks has no counterpart.
+- **The registry** (`ExtensionRuntime`) is a dict by name under a thread
+  lock. A namespace is pending while its Event is not set:
+  `get_pending_namespaces()` returns those and drops the others. Declaring
+  a name again replaces the entry. Nothing runs on the registry's side:
+  Pi's `ready.then(end, end)` removal is the drop on read.
+- A new upstream promise that a provider hands to several readers gets the
+  same pair; a hunk to how Pi's registry forgets a declaration lands in
+  the read.

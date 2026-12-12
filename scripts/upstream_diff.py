@@ -1403,7 +1403,9 @@ DIVERGED: dict[str, tuple[tuple[str, str], ...]] = {
             (
                 "doRender splits into _compose_frame (tree walk, under the "
                 "state lock) and _write_frame (diff and output, render lock "
-                "only)"
+                "only); prepareFrame is the compose half and commitFrame the write half's, "
+                "and the hardware cursor setting rides in the frame instead of the setter "
+                "zeroing previousPureRows"
             ),
         ),
     ),
@@ -1615,6 +1617,18 @@ DIVERGED: dict[str, tuple[tuple[str, str], ...]] = {
             "the Google AI Ultra OAuth client is PiDrei's own (1.9.0.0); a change to pi's client values is never copied",
         ),
     ),
+    # Pending namespaces (1.10.0.0): pi's `ready` promise is an Event and a Result
+    # the provider passes in (recipe `pending-namespace-result`).
+    "packages/coding-agent/src/core/extensions/loader.ts": (
+        (
+            "pending-namespace-result",
+            "register_pending_namespace(namespace, ready, failure); the registry is ExtensionRuntime's, "
+            "pending while the Event is not set, dropped on read",
+        ),
+    ),
+    "packages/coding-agent/src/core/extensions/types.ts": (
+        ("pending-namespace-result", "PendingNamespace holds namespace, ready (Event) and failure (Result)"),
+    ),
     # Configuration schemas (1.2.0.0): PiDrei's settings set, schema URLs and the
     # runtime key-id anchor (recipe `config-schemas`).
     "packages/coding-agent/src/core/settings-schema.ts": (
@@ -1677,7 +1691,8 @@ DIVERGED: dict[str, tuple[tuple[str, str], ...]] = {
             "codemode-python",
             (
                 "the worker host is a Monty driver (feed/resume snapshots on the blocking pool); "
-                "worker/wasm/interrupt changes are dropped, call/output/store/limit behaviour ports"
+                "worker/wasm/interrupt changes are dropped, call/output/store/limit behaviour ports; "
+                "a late call under a pending namespace is _call_tool's third arm (_pending_call_name)"
             ),
         ),
     ),
@@ -1739,8 +1754,14 @@ DIVERGED: dict[str, tuple[tuple[str, str], ...]] = {
             (
                 "script API globals are snake_case with keyword options; model-call hints show Python "
                 "dicts; nested rows, limiter, truncation, spill and store entries port 1:1; console items "
-                "are print() runs, split back into lines in the <console_output> block"
+                "are print() runs, split back into lines in the <console_output> block; with the type "
+                "check on, the script waits before the check for the pending namespaces it names "
+                "(pidrei's own); the discovery catalog is one value rebuilt when a namespace settled"
             ),
+        ),
+        (
+            "pending-namespace-result",
+            "a pending namespace's outcome is its Event and Result, read in _ScriptPending; no outcomes map",
         ),
     ),
     "packages/coding-agent/docs/codemode.md": (
@@ -1834,6 +1855,10 @@ DIVERGED: dict[str, tuple[tuple[str, str], ...]] = {
             "AbortController is a CancelToken and tracked work registers Events shutdown joins",
         ),
         ("update-active-tools", "the read-then-set of the active tools is one update_active_tools(update)"),
+        (
+            "pending-namespace-result",
+            "the attempt's ready Event is declared with a Result; _pending_failure is stored before ready.set()",
+        ),
     ),
     "packages/coding-agent/src/extensions/mcp/runtime.ts": (
         (
