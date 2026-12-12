@@ -806,15 +806,21 @@ async def execute_codemode(
     )
     # A type-checked script is checked against the tools there when it starts, so it waits first for the pending
     # namespaces it names: a tool that arrived is then checked like any other. The wait counts toward the
-    # script's deadline. Unchecked scripts wait in each call instead.
+    # script's deadline, and a wait that used the deadline up ends the script before it starts, as pi's wait
+    # for a worker does. Unchecked scripts wait in each call instead.
+    timed_out: CodemodeError | None = None
     if type_check:
         named = named_pending_namespaces(source.code, pending)
         if named:
             waited_from = clock.monotonic()
             await _wait_for_pending(named, min(_PENDING_WAIT_S, timeout_ms / 1000), cancel)
             if math.isfinite(timeout_ms):
-                # pi's `Math.max(1, Math.round(deadline - waitedMs))` for the wait for a worker.
-                timeout_ms = max(1, round(timeout_ms - (clock.monotonic() - waited_from) * 1000))
+                left = timeout_ms - (clock.monotonic() - waited_from) * 1000
+                if left <= 0:
+                    timed_out = CodemodeError(kind="timeout", message=f"Execution timed out after {timeout_ms} ms")
+                else:
+                    # pi's `Math.max(1, Math.round(deadline - waitedMs))` for the wait for a worker.
+                    timeout_ms = max(1, round(left))
 
     rows = _NestedRows(tool_call_id, ctx, state)
     script_pending = _ScriptPending(ctx, pending, rows, models=models)
@@ -829,7 +835,9 @@ async def execute_codemode(
     rendered = render_codemode_tools(declarations, models=models)
 
     pool = options.get_pool()
-    if pool is None:
+    if timed_out is not None:
+        result = CodemodeResult(ok=False, output=(), calls=(), error=timed_out)
+    elif pool is None:
         result = CodemodeResult(
             ok=False, output=(), calls=(), error=CodemodeError(kind="sandbox", message=_NO_POOL_MESSAGE)
         )

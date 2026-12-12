@@ -909,6 +909,9 @@ class _McpExtension:
 
         async def reconnect(connection: McpServerConnection) -> None:
             server = self._find_server(connection.entry.name)
+            if server is not None and server.connection is not connection:
+                # Replaced by a server of the same name while the tokens were read.
+                server = None
             ready, failure = tonio.Event(), tonio.Result()
             if server is not None:
                 self._declare_pending_reconnect(server, ready, failure)
@@ -1018,6 +1021,9 @@ class _McpExtension:
             server.ready = ready
             if on_attempt is not None:
                 on_attempt(attempt)
+            # One step with `server.ready` (pi sets and declares in one stretch): the
+            # declaration left standing is the latest attempt's.
+            self._declare_pending(server, ready, failure)
 
         def is_current_locked() -> bool:
             # By identity: a new session and a re-registration list new servers.
@@ -1046,7 +1052,6 @@ class _McpExtension:
                 failure.store(self._pending_failure(server))
                 ready.set()
 
-        self._declare_pending(server, ready, failure)
         tonio.spawn.without_tracking(connect())
         return ready
 
@@ -1168,7 +1173,9 @@ class _McpExtension:
         with self._lock:
             previous = server.ready
             server.ready = ready
-        self._declare_pending_reconnect(server, ready, failure)
+            # One step with `server.ready`, as in `_start_connection`.
+            if not self._server_tools.get(server.entry.name):
+                self._declare_pending(server, ready, failure)
         try:
             if previous is not None:
                 await previous.wait()

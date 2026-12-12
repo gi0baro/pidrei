@@ -452,8 +452,8 @@ async def test_a_type_checked_script_that_names_a_pending_namespace_waits_for_it
 
 @pytest.mark.tonio
 async def test_the_wait_for_a_pending_namespace_counts_toward_the_script_s_deadline(harnesses):
-    # pidrei-only: the namespace never opens; the wait before the check ends at the script's `timeout_ms`, and the
-    # sandbox gets what is left of it.
+    # pidrei-only: the namespace never opens; the wait before the check ends at the script's `timeout_ms`, and
+    # the script does not start.
     async def register(pi) -> None:
         pi.register_pending_namespace(LAB, tonio.Event(), tonio.Result())
 
@@ -461,9 +461,8 @@ async def test_the_wait_for_a_pending_namespace_counts_toward_the_script_s_deadl
     result = await run(harness, "# @options: {\"timeout_ms\": 200}\nawait call_tool('lab__echo', text='hi')")
 
     assert result.is_error is True
-    left = re.search(r"Script timed out: Execution timed out after (\d+) ms", result_text(result))
-    assert left is not None, result_text(result)
-    assert int(left[1]) < 200
+    assert "Script timed out: Execution timed out after 200 ms" in result_text(result)
+    assert call_rows(result) == []
 
 
 # #11501

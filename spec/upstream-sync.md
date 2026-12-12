@@ -1678,11 +1678,10 @@ awaits. Here those run on parallel coroutines.
 - **Imports are eager**: `runtime.lazy.ts`/`cli.lazy.ts` are dropped, and the
   "MCP failed to load" reports they fed are not ported.
 - **Script API names in text** (`searchTools()`, `describeNamespace()`)
-  follow recipe `codemode-python`. Since Pi 1.2.0 the discovery regex lives
-  in codemode's `reaches_tools` (`extensions/codemode/tool.py`), where it
-  also matches `call_tool` and `has_tool`; the extension only asks a tool's
+  follow recipe `codemode-python`. The extension only asks a tool's
   `reaches_tools` and matches its words against server names
-  (`_reaches_server`).
+  (`_reaches_server`); since Pi 1.10.0 codemode's returns `[]` (its scripts
+  wait through pending namespaces instead).
 - **Client ID Metadata Documents stay pi's**: `CLIENT_METADATA_BASE_URL` in
   `oauth.py` (the `base_url` of `PI_CLIENT_METADATA_DOCUMENTS`) is
   `https://pi.dev/oauth`, the one place where PiDrei presents

@@ -471,11 +471,15 @@ class _RunnerCommandContext(_RunnerContext):
         pi hands out the live object, so a command's mutations take effect as it
         makes them. The published options are read from other tasks here, so the
         command gets a copy (the same one on every call) and its mutations are
-        published when the handler returns (`publish_system_prompt_options`)."""
+        published when the handler returns (`publish_system_prompt_options`).
+        Every call names the current model on it, as pi's getter does."""
         self._runner._assert_active()
-        if self._system_prompt_options_checkout is None:
-            self._system_prompt_options_checkout = self._runner._check_out_system_prompt_options_fn()
-        return self._system_prompt_options_checkout[1]
+        checkout = self._system_prompt_options_checkout
+        if checkout is None:
+            checkout = self._system_prompt_options_checkout = self._runner._check_out_system_prompt_options_fn()
+        else:
+            checkout[1].model = self._runner._check_out_system_prompt_options_fn()[1].model
+        return checkout[1]
 
     def publish_system_prompt_options(self) -> None:
         """pidrei-only, called by whoever ran the handler once it returns: publish the

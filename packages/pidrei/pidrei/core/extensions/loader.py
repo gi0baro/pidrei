@@ -470,7 +470,8 @@ class ExtensionAPI:
         them, a minute at most. Declaring a name again replaces the earlier
         declaration."""
         self._assert_active()
-        self._runtime.register_pending_namespace(PendingNamespace(namespace=namespace, ready=ready, failure=failure))
+        entry = PendingNamespace(namespace=namespace, ready=ready, failure=failure)
+        self._apply_runtime_change(lambda: self._runtime.register_pending_namespace(entry))
 
     def get_pending_namespaces(self) -> list[PendingNamespace]:
         """The namespaces declared with `register_pending_namespace()` that are
