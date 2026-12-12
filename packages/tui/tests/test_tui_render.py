@@ -19,6 +19,8 @@ from pidrei_tui.components.input import Input
 from pidrei_tui.terminal_image import (
     delete_kitty_image,
     encode_kitty,
+    get_max_kitty_image_rows,
+    register_kitty_image_metadata,
     reset_capabilities_cache,
     set_capabilities,
     set_cell_dimensions,
@@ -1463,6 +1465,213 @@ async def test_does_not_write_osc_133_prompt_markers_to_the_terminal():
     assert "\x1b]133;" not in output, "regular mode must not emit OSC 133 markers"
     for text in ["prompt", "output", "reply", "done"]:
         assert text in output
+
+
+class CountingTuiMainScreen(TuiMainScreen):
+    """Counts the lines made ready for the terminal per frame."""
+
+    def __init__(self, terminal) -> None:
+        super().__init__(terminal)
+        self.prepared_lines = 0
+
+    def _prepare_text_line(self, line: str) -> str:
+        self.prepared_lines += 1
+        return super()._prepare_text_line(line)
+
+
+class _RegistersTallImage:
+    """Rendering it registers an image as tall as `rows`."""
+
+    def __init__(self, rows: int) -> None:
+        self._rows = rows
+
+    def render(self, width):
+        register_kitty_image_metadata({"imageId": 94, "columns": 2, "rows": self._rows, "widthPx": 20, "heightPx": 20})
+        return ["OVERLAY"]
+
+    def invalidate(self):
+        pass
+
+
+# TUI line reuse
+# #6665: a frame must not process every transcript line again.
+
+
+@pytest.mark.tonio
+async def test_prepares_only_changed_rows_and_the_bottom_screen():
+    terminal = LoggingVirtualTerminal(20, 5)
+    tui = CountingTuiMainScreen(terminal)
+    component = TestComponent()
+    tui.add_child(component)
+    component.lines = [f"Line {i}" for i in range(30)]
+    await tui.start()
+    await terminal.wait_for_render()
+
+    tui.prepared_lines = 0
+    component.lines = [*component.lines[:29], "Status"]
+    tui.request_render()
+    await terminal.wait_for_render()
+    assert tui.prepared_lines == 5
+    assert terminal.get_viewport() == ["Line 25", "Line 26", "Line 27", "Line 28", "Status"]
+
+    # A changed line above the screen is prepared again and redrawn.
+    tui.prepared_lines = 0
+    terminal.clear_writes()
+    component.lines = ["Changed 0", *component.lines[1:]]
+    tui.request_render()
+    await terminal.wait_for_render()
+    assert tui.prepared_lines == 6
+    assert "Changed 0" in terminal.get_writes()
+
+    await tui.stop()
+
+
+@pytest.mark.tonio
+async def test_clears_a_removed_trailing_empty_line_and_appends_after_it():
+    terminal = LoggingVirtualTerminal(20, 5)
+    tui = TuiMainScreen(terminal)
+    component = TestComponent()
+    tui.add_child(component)
+    component.lines = ["top", "a", ""]
+    await tui.start()
+    await terminal.wait_for_render()
+
+    # The removed row stores "" (lines are kept without their reset), so it must still count as changed.
+    terminal.clear_writes()
+    component.lines = ["top", "a"]
+    tui.request_render()
+    await terminal.wait_for_render()
+    assert "\x1b[2K" in terminal.get_writes(), "the removed row is cleared"
+    component.lines = ["top", "a", "b"]
+    tui.request_render()
+    await terminal.wait_for_render()
+    assert terminal.get_viewport() == ["top", "a", "b", "", ""]
+
+    await tui.stop()
+
+
+@pytest.mark.tonio
+async def test_resolves_fake_cursors_above_the_screen_again_when_the_hardware_cursor_setting_changes():
+    terminal = LoggingVirtualTerminal(20, 5)
+    tui = TuiMainScreen(terminal)
+    input_component = Input()
+    input_component.set_value("abc")
+    input_component.handle_input("\x01")  # Ctrl+A: the cursor on "a"
+    filler = TestComponent()
+    filler.lines = [f"Line {i}" for i in range(10)]
+    tui.add_child(input_component)
+    tui.add_child(filler)
+    tui.set_focus(input_component)
+    await tui.start()
+    await terminal.wait_for_render()
+    tui.request_render()
+    await terminal.wait_for_render()
+
+    terminal.clear_writes()
+    tui.set_show_hardware_cursor(True)
+    await terminal.wait_for_render()
+    assert "> abc" in terminal.get_writes(), "the input row is drawn again without its fake cursor"
+    assert "\x1b[7m" not in terminal.get_writes()
+
+    await tui.stop()
+
+
+@pytest.mark.tonio
+async def test_restores_the_rows_an_overlay_covered_once_it_closes():
+    terminal = VirtualTerminal(20, 5)
+    tui = TuiMainScreen(terminal)
+    component = TestComponent()
+    tui.add_child(component)
+    component.lines = [f"Line {i}" for i in range(30)]
+    await tui.start()
+    await terminal.wait_for_render()
+
+    overlay = TestComponent()
+    overlay.lines = ["OVERLAY"]
+    handle = tui.show_overlay(overlay, {"width": 10, "anchor": "top-left"})
+    await terminal.wait_for_render()
+    assert terminal.get_viewport()[0].startswith("OVERLAY")
+
+    handle.hide()
+    await terminal.wait_for_render()
+    assert terminal.get_viewport() == ["Line 25", "Line 26", "Line 27", "Line 28", "Line 29"]
+
+    await tui.stop()
+
+
+@pytest.mark.tonio
+async def test_draws_an_image_above_the_screen_again_after_an_overlay_that_registered_a_taller_image_hid_it():
+    terminal = LoggingVirtualTerminal(40, 5)
+    tui = TuiMainScreen(terminal)
+    component = TestComponent()
+    tui.add_child(component)
+    # The image starts above the screen and reaches its first row. Its rows are not registered yet, so the
+    # tallest registered image does not yet cover the distance from its line to the screen.
+    reach = get_max_kitty_image_rows() + 3
+    image = encode_kitty("AAAA", columns=2, rows=reach, image_id=93, move_cursor=False)
+    filler = [f"Line {i}" for i in range(30)]
+    image_row = len(filler) - 5 - (reach - 1)
+    component.lines = [*filler[:image_row], image, *filler[image_row + 1 :]]
+    await tui.start()
+    await terminal.wait_for_render()
+
+    # Rendering the overlay registers an image as tall as the reach, so the overlay hides the image.
+    handle = tui.show_overlay(_RegistersTallImage(reach), {"width": 10, "anchor": "top-left"})
+    await terminal.wait_for_render()
+
+    terminal.clear_writes()
+    handle.hide()
+    await terminal.wait_for_render()
+    assert image in terminal.get_writes(), "the image line is drawn again once the overlay closes"
+
+    await tui.stop()
+
+
+@pytest.mark.tonio
+async def test_redraws_former_image_rows_after_restoring_render_state_also_when_they_became_empty():
+    terminal = LoggingVirtualTerminal(40, 5)
+    first = TuiMainScreen(terminal)
+    component = TestComponent()
+    first.add_child(component)
+    component.lines = ["top", encode_kitty("AAAA", columns=2, rows=1, image_id=95, move_cursor=False)]
+    await first.start()
+    await terminal.wait_for_render()
+    state = first.capture_render_state()
+    await first.stop({"preserveScreen": True})
+
+    second = TuiMainScreen(terminal)
+    second.add_child(component)
+    second.restore_render_state(state)
+    component.lines = ["top", ""]
+    terminal.clear_writes()
+    await second.start()
+    await terminal.wait_for_render()
+    assert "\x1b[2K" in terminal.get_writes(), "the former image row is cleared"
+
+    await second.stop()
+
+
+@pytest.mark.tonio
+async def test_deletes_images_of_reused_rows_above_the_screen_during_full_redraws():
+    terminal = LoggingVirtualTerminal(40, 5)
+    tui = TuiMainScreen(terminal)
+    component = TestComponent()
+    tui.add_child(component)
+    image = encode_kitty("AAAA", columns=2, rows=1, image_id=91, move_cursor=False)
+    lines = [image, *[f"Line {i}" for i in range(10)]]
+    component.lines = lines
+    await tui.start()
+    await terminal.wait_for_render()
+    component.lines = [*lines[:10], "Status"]
+    tui.request_render()
+    await terminal.wait_for_render()
+
+    terminal.clear_writes()
+    terminal.resize(50, 5)
+    await terminal.wait_for_render()
+    assert delete_kitty_image(91) in terminal.get_writes()
+
+    await tui.stop()
 
 
 # TUI fake cursor

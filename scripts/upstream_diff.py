@@ -923,6 +923,11 @@ DROPPED_PREFIXES += (
     ("packages/mcp/test/fixtures/exiting-host.mjs", _MCP_HOST_EXIT_REASON),
     ("packages/mcp/test/fixtures/helper-server.mjs", _MCP_HOST_EXIT_REASON),
 )
+# 1.10.0 additions (1.10.0 delta port).
+DROPPED_PREFIXES += (
+    # `c4c99adb`: the row reuse it measures is ported.
+    ("packages/tui/test/main-screen-render-bench.ts", "manual render benchmark, not ported"),
+)
 #: The radius provider (pi's own gateway) is the documented provider drop;
 #: its files carry "radius" in the basename wherever they sit.
 DROPPED_BASENAME_RE = re.compile(r"radius")
@@ -1013,6 +1018,10 @@ RENAMES = {
     # 1.9.1 `11fa0516`: a launcher that leaves its pipes to a helper outside its process group.
     "packages/mcp/test/fixtures/escaping-launcher-server.mjs": (
         "packages/mcp/tests/fixtures/escaping_launcher_server.py"
+    ),
+    # 1.10.0 `ef78485a`: the mirror has always carried the `tools_` prefix of its module's directory.
+    "packages/coding-agent/test/file-mutation-queue.test.ts": (
+        "packages/pidrei/tests/test_tools_file_mutation_queue.py"
     ),
     # 1.1.0: resizing is Pillow on the blocking pool, in the one image module
     # (the worker-thread half is dropped below).
