@@ -437,6 +437,7 @@ async def _login(interaction: ProviderAuthInteraction, options: LoginOptions | N
                 AuthPromptOption(id=OPENAI_CODEX_BROWSER_LOGIN_METHOD, label="Browser login (default)"),
                 AuthPromptOption(id=OPENAI_CODEX_DEVICE_CODE_LOGIN_METHOD, label="Device code login (headless)"),
             ],
+            default=OPENAI_CODEX_BROWSER_LOGIN_METHOD,
         )
     )
 

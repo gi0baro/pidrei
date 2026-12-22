@@ -144,6 +144,9 @@ class AuthPrompt:
     placeholder: str | None = None
     options: list[AuthPromptOption] | None = None  # select only
     cancel: CancelToken | None = None
+    # select only: the option an app may pick without asking (one of `options`' ids), e.g. a browser login over a
+    # headless one; a CLI may preselect it. Apps that ignore it ask as before.
+    default: str | None = None
 
 
 @dataclass(slots=True)

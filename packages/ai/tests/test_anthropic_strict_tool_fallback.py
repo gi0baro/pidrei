@@ -25,6 +25,7 @@ from pidrei_ai.types import (
     Tool,
     UserMessage,
 )
+from pidrei_ai.utils.retry import is_retryable_assistant_error
 from pidrei_ai.utils.session_resources import cleanup_session_resources
 from pidrei_ai.utils.transcript import normalize_context
 from pidrei_http import http
@@ -79,13 +80,13 @@ def error_response(request, message=GRAMMAR_ERROR, status=400, type="invalid_req
     )
 
 
-def success_response(request) -> http.Response:
+def success_response(request, stop_reason="end_turn") -> http.Response:
     events = [
         {
             "type": "message_start",
             "message": {"id": "msg_test", "model": MODEL.id, "usage": {"input_tokens": 10, "output_tokens": 0}},
         },
-        {"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 1}},
+        {"type": "message_delta", "delta": {"stop_reason": stop_reason}, "usage": {"output_tokens": 1}},
         {"type": "message_stop"},
     ]
     body = "".join(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n" for event in events)
@@ -129,22 +130,36 @@ def _cleanup_session_resources():
 
 @pytest.mark.tonio
 @pytest.mark.parametrize(
-    "message",
+    ("message", "reason"),
     [
-        GRAMMAR_ERROR,
+        (GRAMMAR_ERROR, "strict_tool_limits_exceeded"),
         # Observed from the live API: 32 strict tools, then 20 tools with 24 optional fields each.
         (
-            "Too many strict tools (32). The maximum number of strict tools supported is 20. Try reducing the "
-            "number of tools marked as strict."
+            (
+                "Too many strict tools (32). The maximum number of strict tools supported is 20. Try reducing the "
+                "number of tools marked as strict."
+            ),
+            "strict_tool_limits_exceeded",
         ),
         (
-            "Schemas contains too many parameters with union types (480 parameters with type arrays or anyOf). "
-            "This causes exponential compilation cost. Reduce the number of nullable or union-typed parameters "
-            "(limit: 16 parameters with unions)."
+            (
+                "Schemas contains too many parameters with union types (480 parameters with type arrays or anyOf). "
+                "This causes exponential compilation cost. Reduce the number of nullable or union-typed parameters "
+                "(limit: 16 parameters with unions)."
+            ),
+            "strict_tool_limits_exceeded",
+        ),
+        # Observed from the live API on Claude Opus 5.6 and Sonnet 5.6, which reject keywords outside JSON Schema.
+        (
+            (
+                "tools.create_ticket.input_schema: property 'x-order' at '#/properties/title' is not supported, "
+                "because it is not a JSON Schema keyword. Remove it. Text for the model can go in 'description'."
+            ),
+            "strict_tool_schema_unsupported",
         ),
     ],
 )
-async def test_retries_with_original_non_strict_schemas_and_preserves_required_tools(message):
+async def test_retries_with_original_non_strict_schemas_and_preserves_required_tools(message, reason):
     preferred = tool("preferred", "prefer")
     required = tool("required", "require")
     ordinary = tool("ordinary")
@@ -203,7 +218,7 @@ async def test_retries_with_original_non_strict_schemas_and_preserves_required_t
     assert harness.payloads[1]["inference_geo"] == "us"
     assert transcript == original
     assert result.diagnostics[0].type == "anthropic_strict_tools_fallback"
-    assert result.diagnostics[0].details == {"reason": "strict_tool_limits_exceeded"}
+    assert result.diagnostics[0].details == {"reason": reason}
 
 
 # pidrei-only: pi's `config && ...` skips a tool whose constrained sampling is disabled (`false`).
@@ -422,3 +437,45 @@ async def test_surfaces_a_rejection_of_a_remembered_sessions_required_tools_with
     assert result.stop_reason == "error"
     assert GRAMMAR_ERROR in result.error_message
     assert len(harness.payloads) == 3
+
+
+# Claude 5.6 and later stop with `schema_enforcement_failed` when their output cannot match a strict schema.
+
+
+def _fails_schema_enforcement_once() -> Harness:
+    return Harness(
+        lambda request, attempt: success_response(request, "schema_enforcement_failed" if attempt == 1 else "end_turn")
+    )
+
+
+@pytest.mark.tonio
+async def test_schema_enforcement_failed_fails_retryably_and_sends_preferred_tools_non_strict_on_the_next_request():
+    harness = _fails_schema_enforcement_once()
+    transcript = context([tool("lookup", "prefer"), tool("required", "require")])
+    failed = await stream_anthropic(MODEL, transcript, harness.options(session_id="failed")).result()
+    retried = await stream_anthropic(MODEL, transcript, harness.options(session_id="failed")).result()
+
+    assert failed.stop_reason == "error"
+    assert failed.raw_stop_reason == "schema_enforcement_failed"
+    assert "schema_enforcement_failed" in failed.error_message
+    assert is_retryable_assistant_error(failed) is True
+    assert failed.diagnostics[0].type == "anthropic_strict_tools_fallback"
+    assert failed.diagnostics[0].details == {"reason": "schema_enforcement_failed"}
+    assert retried.stop_reason == "stop"
+    assert [[definition.get("strict") for definition in payload["tools"]] for payload in harness.payloads] == [
+        [True, True],
+        [None, True],
+    ]
+
+
+@pytest.mark.tonio
+async def test_schema_enforcement_failed_keeps_required_tools_strict_when_no_preferred_tool_can_be_downgraded():
+    harness = _fails_schema_enforcement_once()
+    transcript = context([tool("required", "require")])
+    failed = await stream_anthropic(MODEL, transcript, harness.options(session_id="required")).result()
+    await stream_anthropic(MODEL, transcript, harness.options(session_id="required")).result()
+
+    assert failed.stop_reason == "error"
+    assert is_retryable_assistant_error(failed) is True
+    assert failed.diagnostics is None
+    assert [payload["tools"][0].get("strict") for payload in harness.payloads] == [True, True]

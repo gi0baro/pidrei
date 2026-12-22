@@ -29,7 +29,9 @@ _ALLOWED_FALLBACK_MODELS: dict[str, list[str]] = {
 }
 
 _MODELS_WITH_1M_CONTEXT = frozenset({"claude-opus-4-6", "claude-sonnet-4-6"})
-_MODELS_55 = frozenset({"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"})
+_MODELS_55 = frozenset(
+    {"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-5-6", "claude-sonnet-5-6"}
+)
 
 # Released 2026-11-09; models.dev does not list it for Anthropic yet.
 # https://platform.claude.com/docs/en/models/fable-5-2/whats-new-fable-5-2
@@ -48,6 +50,23 @@ _CLAUDE_FABLE_5_2: ChatModel = {
     "thinkingLevelMap": {"off": None},
 }
 
+# Released 2026-12-21; models.dev does not list it for Anthropic yet.
+# https://platform.claude.com/docs/en/models/sonnet-5-6/overview
+_CLAUDE_SONNET_5_6: ChatModel = {
+    "id": "claude-sonnet-5-6",
+    "name": "Claude Sonnet 5.6",
+    "api": "anthropic-messages",
+    "baseUrl": "https://api.anthropic.com",
+    "provider": "anthropic",
+    "reasoning": True,
+    "input": ["text", "image"],
+    "cost": {"input": 2, "output": 10, "cacheRead": 0.1, "cacheWrite": 2.5},
+    "contextWindow": 1000000,
+    "maxTokens": 128000,
+    # Without a models.dev entry the shared rule cannot tell; Sonnet 5.6 rejects `thinking: {type: "disabled"}`.
+    "thinkingLevelMap": {**CLAUDE_55_THINKING_LEVELS, "off": None},
+}
+
 
 def _map(model: ChatModel, _source: ModelsDevModel) -> ChatModel:
     if model["id"] in _MODELS_55:
@@ -62,7 +81,7 @@ def _models(ctx: ProviderContext) -> list[ChatModel]:
         models_dev_models(
             ctx, "anthropic", api="anthropic-messages", base_url="https://api.anthropic.com", map_model=_map
         ),
-        [copy.deepcopy(_CLAUDE_FABLE_5_2)],
+        [copy.deepcopy(_CLAUDE_FABLE_5_2), copy.deepcopy(_CLAUDE_SONNET_5_6)],
     )
 
 

@@ -1322,7 +1322,7 @@ DIVERGED: dict[str, tuple[tuple[str, str], ...]] = {
             ),
         ),
     ),
-    "packages/ai/src/api/strict-tool-limits.ts": (
+    "packages/ai/src/api/strict-tool-rejections.ts": (
         (
             "session-keyed-state",
             "the session set is an insertion-ordered dict behind a module thread lock; add + evict-oldest is one hold",

@@ -4,7 +4,7 @@ import warnings
 
 import pytest
 
-from pidrei_ai.api import anthropic_messages, strict_tool_limits
+from pidrei_ai.api import anthropic_messages, strict_tool_rejections
 from pidrei_ai.auth import anthropic_federation, google_adc
 from pidrei_http import http
 
@@ -64,17 +64,17 @@ def _anthropic_thread_state_guard():
 
 
 @pytest.fixture(autouse=True)
-def _strict_tool_limit_sessions_guard():
-    """Fail-loud reset of the process-wide set of sessions over Claude's strict
-    tool limits (shared by the Anthropic and Bedrock adapters). A session left
+def _strict_tool_rejection_sessions_guard():
+    """Fail-loud reset of the process-wide set of sessions whose strict tools
+    Claude rejected (shared by the Anthropic and Bedrock adapters). A session left
     marked sends a later test's `strict: "prefer"` tools non-strict from the
     first request. The warning names the polluting test (it did not call
     `cleanup_session_resources`); the reset keeps the mark from leaking further.
     """
     yield
-    if strict_tool_limits.reset_sessions_over_strict_tool_limits():
+    if strict_tool_rejections.reset_sessions_with_rejected_strict_tools():
         warnings.warn(
-            "test left sessions marked over the strict tool limits (cleanup_session_resources was not called); reset",
+            "test left sessions marked with rejected strict tools (cleanup_session_resources was not called); reset",
             stacklevel=1,
         )
 

@@ -286,6 +286,7 @@ async def _login(interaction: ProviderAuthInteraction, options: LoginOptions | N
                 AuthPromptOption(id=ANTHROPIC_BROWSER_LOGIN_METHOD, label="Browser login (default)"),
                 AuthPromptOption(id=ANTHROPIC_COPY_CODE_LOGIN_METHOD, label="Copy code login (headless)"),
             ],
+            default=ANTHROPIC_BROWSER_LOGIN_METHOD,
         )
     )
 

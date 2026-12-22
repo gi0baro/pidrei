@@ -135,7 +135,7 @@ async def _start_callback_server(expected_state: str, result: OneShotValue) -> C
             # pi sends the page, then resolves: the login's cleanup drops this connection.
             return CallbackResponse(
                 200,
-                oauth_success_html("ChatGPT authentication completed. You can close this window."),
+                oauth_success_html("Signed in to ChatGPT. You may now close this page."),
                 after_sent=lambda: result.settle(("ok", authorization_result)),
             )
         except Exception:

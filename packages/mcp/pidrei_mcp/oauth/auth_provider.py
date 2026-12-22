@@ -74,6 +74,7 @@ def create_mcp_auth_provider(
     client_name: str,
     client_metadata_documents: McpClientMetadataDocuments | None = None,
     redirect_url: str | None = None,
+    fetch: McpFetch | None = None,
 ) -> McpAuthProvider:
     """Auth provider for MCP connections: sends the stored access token and
     refreshes it when it is about to expire or after a 401. Raises
@@ -89,6 +90,10 @@ def create_mcp_auth_provider(
     ID Metadata Document needs a redirect URI the documents list; a refresh
     never redirects, so any listed one works. Default: the loopback redirect
     URI of `settings`.
+
+    `fetch` is the fetch a refresh before the token expires goes through.
+    Default: `default_fetch`. A refresh after a 401 uses the transport's
+    fetch.
 
     Many servers rotate refresh tokens, so two refreshes with the same refresh
     token lose the grant. Requests in this process share one refresh, and
@@ -162,7 +167,7 @@ def create_mcp_auth_provider(
             return token
         # Failures fall through: the request goes out with the old token and a 401 decides what happens.
         try:
-            await join(start_refresh(token, default_fetch))
+            await join(start_refresh(token, fetch if fetch is not None else default_fetch))
         except Exception:
             pass
         return (((await store.load()) or {}).get("tokens") or {}).get("access_token")

@@ -24,6 +24,7 @@ import tonio.colored as tonio
 
 from pidrei_utils.cancel import CancelToken
 
+from ..fetch import McpFetch
 from ..url import parse_url
 from .auth_provider import refresh_stored_tokens
 from .callback import OAuthCallback
@@ -57,6 +58,12 @@ class McpSignInOptions(McpOAuthClientOptions):
     # also while `start_mcp_sign_in` waits for the store's refresh lock. A
     # refresh already sent still completes and saves its tokens.
     cancel: CancelToken | None = None
+    # The fetch every request of the sign-in goes through: discovery on the
+    # MCP server, the authorization server's metadata, client registration,
+    # the code exchange and a refresh. Default: `default_fetch`. An
+    # application whose requests must leave from another machine passes that
+    # machine's fetch.
+    fetch: McpFetch | None = None
 
 
 class McpSignInRedirect(TypedDict):
@@ -138,7 +145,7 @@ async def _refresh_before_sign_in(options: McpSignInOptions) -> OAuthFlowResult:
         if settings.client_registration == "cimd" and state.get("clientInformation") and not settings.client_id:
             return "REDIRECT"
         return await refresh_stored_tokens(
-            options, state, challenge=options.challenge, redirect_url=options.redirect_url
+            options, state, fetch=options.fetch, challenge=options.challenge, redirect_url=options.redirect_url
         )
 
     refresh = _LockedRefresh()
@@ -268,7 +275,7 @@ def _flow_options(options: McpSignInOptions) -> OAuthFlowOptions:
     """`authorize_mcp` options of a sign-in, without the scope."""
     return OAuthFlowOptions(
         server_url=options.server_url,
-        fetch=timed_fetch(),
+        fetch=timed_fetch(options.fetch),
         cancel=options.cancel,
         resource_metadata_url=(options.challenge or {}).get("resourceMetadataUrl"),
         authorization_server_metadata_url=options.settings.auth_server_metadata_url,

@@ -15,8 +15,9 @@ def _strip_prefix(model_id: str) -> str:
     return re.sub(r"^~?anthropic/", "", model_id.lower())
 
 
-_MID_CONVO_EFFORT_OPUS_RE = re.compile(r"^claude-opus-(?:5|5[.-]5)(?:-\d{8})?$")
-_MID_CONVO_EFFORT_SONNET_HAIKU_RE = re.compile(r"^claude-(?:sonnet|haiku)-5[.-]5(?:-\d{8})?$")
+_MID_CONVO_EFFORT_OPUS_RE = re.compile(r"^claude-opus-5(?:[.-][56])?(?:-\d{8})?$")
+_MID_CONVO_EFFORT_SONNET_RE = re.compile(r"^claude-sonnet-5[.-][56](?:-\d{8})?$")
+_MID_CONVO_EFFORT_HAIKU_RE = re.compile(r"^claude-haiku-5[.-]5(?:-\d{8})?$")
 _MID_CONVO_EFFORT_FABLE_RE = re.compile(r"^claude-(?:fable|mythos)-5[.-][12](?:-\d{8})?$")
 
 
@@ -25,13 +26,15 @@ def supports_claude_mid_convo_effort(model_id: str) -> bool:
     model_id = _strip_prefix(model_id)
     return bool(
         _MID_CONVO_EFFORT_OPUS_RE.search(model_id)
-        or _MID_CONVO_EFFORT_SONNET_HAIKU_RE.search(model_id)
+        or _MID_CONVO_EFFORT_SONNET_RE.search(model_id)
+        or _MID_CONVO_EFFORT_HAIKU_RE.search(model_id)
         or _MID_CONVO_EFFORT_FABLE_RE.search(model_id)
     )
 
 
-_MID_CONVO_SYSTEM_OPUS_RE = re.compile(r"^claude-opus-(?:4[.-]8|5(?:[.-]5)?)(?:-\d{8})?$")
-_MID_CONVO_SYSTEM_SONNET_HAIKU_RE = re.compile(r"^claude-(?:sonnet|haiku)-5[.-]5(?:-\d{8})?$")
+_MID_CONVO_SYSTEM_OPUS_RE = re.compile(r"^claude-opus-(?:4[.-]8|5(?:[.-][56])?)(?:-\d{8})?$")
+_MID_CONVO_SYSTEM_SONNET_RE = re.compile(r"^claude-sonnet-5[.-][56](?:-\d{8})?$")
+_MID_CONVO_SYSTEM_HAIKU_RE = re.compile(r"^claude-haiku-5[.-]5(?:-\d{8})?$")
 _MID_CONVO_SYSTEM_FABLE_RE = re.compile(r"^claude-(?:fable|mythos)-5(?:[.-][12])?(?:-\d{8})?$")
 
 
@@ -39,7 +42,8 @@ def supports_claude_mid_convo_changes(model_id: str) -> bool:
     """Models that accept system messages and tool changes after the conversation starts."""
     return bool(
         _MID_CONVO_SYSTEM_OPUS_RE.search(model_id)
-        or _MID_CONVO_SYSTEM_SONNET_HAIKU_RE.search(model_id)
+        or _MID_CONVO_SYSTEM_SONNET_RE.search(model_id)
+        or _MID_CONVO_SYSTEM_HAIKU_RE.search(model_id)
         or _MID_CONVO_SYSTEM_FABLE_RE.search(model_id)
     )
 
@@ -159,7 +163,7 @@ def _anthropic_model_id(model_id: str) -> str:
     return _DOTTED_VERSION_RE.sub(r"\1-\2", _BATCH_FAST_SUFFIX_RE.sub("", _strip_prefix(model_id)))
 
 
-# models.dev may list Opus 5.5, Sonnet 5.5, and Haiku 5.5 before their effort metadata is complete.
+# models.dev may list Opus 5.5/5.6, Sonnet 5.5/5.6, and Haiku 5.5 before their effort metadata is complete.
 CLAUDE_55_THINKING_LEVELS: dict[str, str | None] = {
     "minimal": None,
     "low": "low",
