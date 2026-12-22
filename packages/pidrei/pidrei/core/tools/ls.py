@@ -13,7 +13,7 @@ from pidrei_ai.types import TextContent
 from pidrei_ai.utils.tasks import gather
 
 from ..extensions.types import ToolDefinition
-from .path_utils import resolve_to_cwd
+from .path_utils import existing, find_existing, local_entry, lookup_failure, read_candidates
 from .renderers.ls import ls_renderers
 from .tool_definition_wrapper import WrappedDefinitionTool, wrap_tool_definition
 from .truncate import DEFAULT_MAX_BYTES, TruncationResult, format_size, truncate_head
@@ -66,13 +66,24 @@ def create_ls_tool_definition(cwd: str, *, operations: Any = None) -> ToolDefini
         if cancel is not None and cancel.cancelled:
             raise Exception("Operation aborted")
 
-        dir_path = resolve_to_cwd(path or ".", (ctx.cwd if ctx is not None else None) or cwd)
+        lookup = await find_existing(
+            read_candidates(path or ".", (ctx.cwd if ctx is not None else None) or cwd),
+            local_entry if operations is None else existing(ops.exists),
+            cancel,
+        )
+        if cancel is not None and cancel.cancelled:
+            raise Exception("Operation aborted")
+        if lookup.kind == "failed":
+            raise lookup_failure(lookup.candidate, lookup.error)
+        dir_path = lookup.candidate.absolute_path
         # A limit of 0 would list nothing and report "(empty directory)", so it means 1.
         effective_limit = max(1, math.floor(limit if limit is not None else DEFAULT_LIMIT))
 
-        # Check if path exists.
-        if not await ops.exists(dir_path):
+        # Check if path exists, unless the lookup's probe was that check.
+        if lookup.kind == "missing" or (lookup.answer != "exists" and not await ops.exists(dir_path)):
             raise Exception(f"Path not found: {dir_path}")
+        if cancel is not None and cancel.cancelled:
+            raise Exception("Operation aborted")
 
         # Check if path is a directory.
         if not await ops.is_directory(dir_path):

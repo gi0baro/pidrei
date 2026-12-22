@@ -73,6 +73,13 @@ class FnTool(AgentTool):
         return await self._execute(tool_call_id, params)
 
 
+class PlainFnTool(FnTool):
+    """A tool whose `execute` is a plain function returning an awaitable."""
+
+    def execute(self, tool_call_id, params, cancel, on_update):
+        return self._execute(tool_call_id, params)
+
+
 def create_model() -> Model:
     return Model(
         id="mock",
@@ -969,6 +976,55 @@ async def test_should_allow_parallel_execution_when_all_tools_have_parallel_mode
 
     # With execution_mode="parallel", second tool should start before first finishes.
     assert parallel_observed is True
+
+
+@pytest.mark.tonio
+async def test_a_parallel_batch_calls_execute_in_source_order_before_any_tool_goes_on():
+    """pidrei-only: in pi the order comes from `Promise.all` running each entry's synchronous prefix."""
+    called: list[str] = []
+    called_when_resumed: list[list[str]] = []
+
+    def execute(_tool_call_id, params):
+        called.append(params["value"])
+
+        async def rest():
+            called_when_resumed.append(list(called))
+            return AgentToolResult(content=[TextContent(text=params["value"])], details={})
+
+        return rest()
+
+    tool = PlainFnTool("echo", "Echo", "Echo tool", VALUE_SCHEMA, execute)
+    config = AgentLoopConfig(model=create_model(), convert_to_llm=identity_converter, tool_execution="parallel")
+
+    _events, messages = await run_tool_batch(tool, config, CancelToken())
+
+    assert called == ["first", "second", "third"]
+    assert called_when_resumed == [called] * 3
+    assert tool_result_texts(messages) == [("tool-1", "first"), ("tool-2", "second"), ("tool-3", "third")]
+
+
+@pytest.mark.tonio
+async def test_a_raise_from_the_execute_call_itself_is_an_error_result_and_the_other_calls_run():
+    """pidrei-only: a pi tool that is not an async function can throw from the call too."""
+
+    def execute(_tool_call_id, params):
+        if params["value"] == "first":
+            raise ValueError("bad value")
+
+        async def rest():
+            return AgentToolResult(content=[TextContent(text=params["value"])], details={})
+
+        return rest()
+
+    tool = PlainFnTool("echo", "Echo", "Echo tool", VALUE_SCHEMA, execute)
+    config = AgentLoopConfig(model=create_model(), convert_to_llm=identity_converter, tool_execution="parallel")
+
+    events, messages = await run_tool_batch(tool, config, CancelToken())
+
+    assert tool_result_texts(messages) == [("tool-1", "bad value"), ("tool-2", "second"), ("tool-3", "third")]
+    ends = {event.tool_call_id: event for event in events if event.type == "tool_execution_end"}
+    assert {id: end.is_error for id, end in ends.items()} == {"tool-1": True, "tool-2": False, "tool-3": False}
+    assert isinstance(ends["tool-1"].duration_ms, int)
 
 
 @pytest.mark.tonio

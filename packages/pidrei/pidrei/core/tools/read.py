@@ -19,7 +19,7 @@ from pidrei_ai.types import ImageContent, JsonSchemaConstrainedSampling, ModelIm
 from ...utils.image_process import process_image
 from ...utils.mime import detect_supported_image_mime_type_from_file_blocking
 from ..extensions.types import ToolDefinition
-from .path_utils import resolve_read_path_blocking
+from .path_utils import find_file, read_candidates
 from .renderers.read import read_renderers
 from .tool_definition_wrapper import WrappedDefinitionTool, wrap_tool_definition
 from .truncate import (
@@ -82,6 +82,11 @@ class LocalReadOperations:
         return await fs.Path(absolute_path).read_bytes()
 
     async def access(self, absolute_path: str) -> None:
+        """Check the file is readable (raise if not). Custom operations raise
+        `FileNotFoundError` for a path that names nothing: only then does the
+        tool try the path's other spellings (Unicode spaces, macOS screenshot
+        names)."""
+
         def check_blocking() -> None:
             with open(absolute_path, "rb"):
                 pass
@@ -308,13 +313,17 @@ def create_read_tool_definition(
         limit = params.get("limit")
         _throw_if_aborted(cancel)
 
-        absolute_path = await tonio.spawn_blocking(
-            resolve_read_path_blocking, path, (ctx.cwd if ctx is not None else None) or cwd
+        # Find the file and check it exists and is readable.
+        lookup = await find_file(
+            read_candidates(path, (ctx.cwd if ctx is not None else None) or cwd),
+            ops.access,
+            "local" if operations is None else "custom",
+            cancel,
         )
         _throw_if_aborted(cancel)
-        # Check if file exists and is readable.
-        await ops.access(absolute_path)
-        _throw_if_aborted(cancel)
+        if lookup.error is not None:
+            raise lookup.error
+        shown, absolute_path = lookup.candidate.spelling, lookup.candidate.absolute_path
         detect = getattr(ops, "detect_image_mime_type", None)
         mime_type = await detect(absolute_path) if detect is not None else None
         model = getattr(ctx, "model", None)
@@ -333,11 +342,12 @@ def create_read_tool_definition(
                     buffer, mime_type, auto_resize_images=auto_resize_images, resize_options=image_resize
                 )
             )
+            # Name the file: after several reads the model cannot otherwise tell which image is which.
             if not processed.ok:
-                text_note = f"Read image file [{mime_type}]\n{processed.message}"
+                text_note = f"Read image file {shown} [{mime_type}]\n{processed.message}"
                 content: list[TextContent | ImageContent] = [TextContent(text=text_note)]
             else:
-                text_note = f"Read image file [{processed.mime_type}]"
+                text_note = f"Read image file {shown} [{processed.mime_type}]"
                 if processed.hints:
                     text_note += "\n" + "\n".join(processed.hints)
                 content = [
@@ -383,7 +393,7 @@ def create_read_tool_definition(
                 first_line_size = format_size(selected.first_line_bytes)
                 output_text = (
                     f"[Line {start_line_display} is {first_line_size}, exceeds {format_size(DEFAULT_MAX_BYTES)} "
-                    f"limit. Use bash: sed -n '{start_line_display}p' {path} | head -c {DEFAULT_MAX_BYTES}]"
+                    f"limit. Use bash: sed -n '{start_line_display}p' {shown} | head -c {DEFAULT_MAX_BYTES}]"
                 )
                 details = ReadToolDetails(truncation=truncation)
             elif truncation.truncated:

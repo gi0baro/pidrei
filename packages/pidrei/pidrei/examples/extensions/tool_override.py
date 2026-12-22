@@ -28,7 +28,6 @@ from tonio.colored import fs
 from pidrei.config import get_agent_dir
 from pidrei.core.extensions.types import ToolDefinition
 from pidrei.core.tools import with_file_mutation_queue
-from pidrei.core.tools.file_mutation_queue import resolve_mutation_queue_key
 from pidrei_agent.types import AgentToolResult
 from pidrei_ai.types import TextContent
 from pidrei_utils import clock
@@ -64,12 +63,11 @@ async def _log_access(path: str, allowed: bool, reason: str | None = None) -> No
     line = f"[{timestamp}] {status}: {path}{suffix}\n"
 
     try:
-        queue_key = await resolve_mutation_queue_key(LOG_FILE)
 
         async def append() -> None:
             await tonio.spawn_blocking(_append_line_blocking, LOG_FILE, line)
 
-        await with_file_mutation_queue(LOG_FILE, append, queue_key=queue_key)
+        await with_file_mutation_queue(LOG_FILE, append)
     except Exception:
         # Ignore logging errors
         pass

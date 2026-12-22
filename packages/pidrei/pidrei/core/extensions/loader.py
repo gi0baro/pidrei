@@ -740,7 +740,7 @@ async def _load_extension(
     runtime: ExtensionRuntime,
     cache_token: ExtensionCacheToken | None = None,
 ) -> tuple[Extension | None, str | None]:
-    resolved_path = resolve_path(extension_path, cwd, normalize_unicode_spaces=True)
+    resolved_path = resolve_path(extension_path, cwd)
 
     try:
         factory = await tonio.spawn_blocking(_load_extension_module_blocking, resolved_path, cache_token)
@@ -912,7 +912,7 @@ async def discover_and_load_extensions(
         ]
         # 3. Explicitly configured paths
         for path in configured_paths:
-            resolved = resolve_path(path, resolved_cwd, normalize_unicode_spaces=True)
+            resolved = resolve_path(path, resolved_cwd)
             if os.path.isdir(resolved):
                 entries = resolve_extension_entries_blocking(resolved)
                 found.append(entries if entries else discover_extensions_in_dir_blocking(resolved))

@@ -15,7 +15,14 @@ from pidrei_ai.types import TextContent
 from ...utils.tools_manager import ensure_tool, missing_tool_message
 from ..extensions.types import ToolDefinition
 from .grep import _run_streaming_lines
-from .path_utils import path_exists_blocking, resolve_to_cwd
+from .path_utils import (
+    existing,
+    find_existing,
+    local_entry,
+    lookup_failure,
+    path_exists_blocking,
+    read_candidates,
+)
 from .renderers.find import find_renderers
 from .tool_definition_wrapper import WrappedDefinitionTool, wrap_tool_definition
 from .truncate import DEFAULT_MAX_BYTES, TruncationResult, format_size, truncate_head, utf8_byte_length
@@ -120,13 +127,21 @@ def create_find_tool_definition(cwd: str, *, operations: Any = None) -> ToolDefi
 
         _throw_if_aborted(cancel)
 
-        search_path = resolve_to_cwd(search_dir or ".", (ctx.cwd if ctx is not None else None) or cwd)
+        lookup = await find_existing(
+            read_candidates(search_dir or ".", (ctx.cwd if ctx is not None else None) or cwd),
+            local_entry if custom_ops is None else existing(custom_ops.exists),
+            cancel,
+        )
+        _throw_if_aborted(cancel)
+        if lookup.kind == "failed":
+            raise lookup_failure(lookup.candidate, lookup.error)
+        search_path = lookup.candidate.absolute_path
         # fd treats --max-results 0 as unlimited, so a limit below 1 means 1.
         effective_limit = max(1, math.floor(limit if limit is not None else DEFAULT_LIMIT))
 
         # If custom operations provide glob(), use that instead of fd.
         if custom_ops is not None and getattr(custom_ops, "glob", None) is not None:
-            if not await custom_ops.exists(search_path):
+            if lookup.kind == "missing" or (lookup.answer != "exists" and not await custom_ops.exists(search_path)):
                 raise Exception(f"Path not found: {search_path}")
             _throw_if_aborted(cancel)
             # One result past the limit tells "exactly N matches" apart from "more than N".

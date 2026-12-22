@@ -1030,7 +1030,7 @@ image(shot)""",
 
     assert result.is_error is False
     assert await check_saved_images(result_text(result)) == (
-        "==> text 1/2 <==\nhello\n==> text 2/2 <==\nRead image file [image/png]\n<saved>\n<image>"
+        "==> text 1/2 <==\nhello\n==> text 2/2 <==\nRead image file pixel.png [image/png]\n<saved>\n<image>"
     )
     assert result.content[-1] == ImageContent(data=TINY_PNG_BASE64, mime_type="image/png")
 

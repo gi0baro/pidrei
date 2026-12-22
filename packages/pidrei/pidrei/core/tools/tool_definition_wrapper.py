@@ -11,7 +11,7 @@ in the top-level record, and it never drains.
 """
 
 import copy
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from typing import Any
 
@@ -51,34 +51,62 @@ class WrappedDefinitionTool(AgentTool):
         bound._nested_scope = scope
         return bound
 
-    async def execute(self, tool_call_id, params, cancel=None, on_update=None, ctx=None):
+    def execute(self, tool_call_id, params, cancel=None, on_update=None, ctx=None) -> Awaitable[AgentToolResult]:
+        """A plain function: the definition's `execute` is called at call time,
+        so what a plain-function tool does before its first wait happens in the
+        order the agent loop makes the calls."""
         if ctx is not None or self._ctx_factory is None:
-            return await self.definition.execute(tool_call_id, params, cancel, on_update, ctx)
+            return self.definition.execute(tool_call_id, params, cancel, on_update, ctx)
         if self._nested_scope is not None:
             ctx = self._ctx_factory(tool_call_id, cancel, self._nested_scope)
-            return await self.definition.execute(tool_call_id, params, cancel, on_update, ctx)
+            return self.definition.execute(tool_call_id, params, cancel, on_update, ctx)
 
         feed = NestedCallFeed()
         ctx = self._ctx_factory(tool_call_id, cancel, NestedCallScope(parent_id=tool_call_id, feed=feed))
         try:
-            result = await self.definition.execute(tool_call_id, params, cancel, on_update, ctx)
+            running = self.definition.execute(tool_call_id, params, cancel, on_update, ctx)
         except Exception as error:
+            failed = _record_nested_calls_on_error(error, feed)
+            if failed is None:
+                raise
+
+            async def fail() -> AgentToolResult:
+                return failed
+
+            return fail()
+
+        async def finish() -> AgentToolResult:
+            try:
+                result = await running
+            except Exception as error:
+                failed = _record_nested_calls_on_error(error, feed)
+                if failed is None:
+                    raise
+                return failed
             summary = feed.drain()
             if summary.calls is None and summary.usage is None:
-                raise
-            # pi records the calls on the error result the loop makes of the
-            # raised error; that result is built here, so the record rides on it.
-            return AgentToolResult(
-                content=[TextContent(text=str(error))],
-                details={},
-                is_error=True,
-                nested_calls=summary.calls,
-                nested_usage=summary.usage,
-            )
-        summary = feed.drain()
-        if summary.calls is None and summary.usage is None:
-            return result
-        return replace(result, nested_calls=summary.calls, nested_usage=summary.usage)
+                return result
+            return replace(result, nested_calls=summary.calls, nested_usage=summary.usage)
+
+        return finish()
+
+
+def _record_nested_calls_on_error(error: Exception, feed: NestedCallFeed) -> AgentToolResult | None:
+    """The error result carrying the nested calls of a tool that raised, None when it made none.
+
+    pi records the calls on the error result the loop makes of the raised
+    error; that result is built here, so the record rides on it.
+    """
+    summary = feed.drain()
+    if summary.calls is None and summary.usage is None:
+        return None
+    return AgentToolResult(
+        content=[TextContent(text=str(error))],
+        details={},
+        is_error=True,
+        nested_calls=summary.calls,
+        nested_usage=summary.usage,
+    )
 
 
 def wrap_tool_definition(
@@ -102,8 +130,8 @@ def create_tool_definition_from_agent_tool(tool: AgentTool) -> ToolDefinition:
     caller provides plain AgentTool overrides without prompt metadata.
     """
 
-    async def execute(tool_call_id: str, params: Any, cancel: Any, on_update: Any, _ctx: Any):
-        return await tool.execute(tool_call_id, params, cancel, on_update)
+    def execute(tool_call_id: str, params: Any, cancel: Any, on_update: Any, _ctx: Any):
+        return tool.execute(tool_call_id, params, cancel, on_update)
 
     return ToolDefinition(
         name=tool.name,

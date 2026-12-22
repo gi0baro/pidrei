@@ -36,7 +36,6 @@ from pidrei.core.tools import (
     truncate_head,
     with_file_mutation_queue,
 )
-from pidrei.core.tools.file_mutation_queue import resolve_mutation_queue_key
 from pidrei_agent.types import AgentToolResult
 from pidrei_ai.types import TextContent
 from pidrei_tui import Text
@@ -126,12 +125,11 @@ async def extension(pi):
             # Save full output to a temp file so the LLM can access it if needed
             temp_dir = await tonio.spawn_blocking(tempfile.mkdtemp, prefix="pidrei-rg-")
             temp_file = os.path.join(temp_dir, "output.txt")
-            queue_key = await resolve_mutation_queue_key(temp_file)
 
             async def write_full_output() -> None:
                 await fs.Path(temp_file).write_text(output, encoding="utf-8")
 
-            await with_file_mutation_queue(temp_file, write_full_output, queue_key=queue_key)
+            await with_file_mutation_queue(temp_file, write_full_output)
 
             details.truncation = truncation
             details.full_output_path = temp_file

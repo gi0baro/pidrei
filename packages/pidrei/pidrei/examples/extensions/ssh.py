@@ -54,6 +54,8 @@ class RemoteReadOperations:
         return base64.b64decode(encoded)
 
     async def access(self, absolute_path: str) -> None:
+        # `test -r` fails alike for a missing and an unreadable file (no FileNotFoundError), so read and edit
+        # try no other spelling.
         await _ssh_exec(self._pi, self._remote, f"test -r {shlex.quote(self._to_remote(absolute_path))}")
 
     async def detect_image_mime_type(self, absolute_path: str) -> str | None:
@@ -206,9 +208,12 @@ async def extension(pi):
 
     def wrap(local_definition, create_definition, remote_operations_cls):
         """Same-named override of the built-in tool: at call time, route to a
-        remote-operations definition when SSH is on, the local one otherwise."""
+        remote-operations definition when SSH is on, the local one otherwise.
 
-        async def execute(tool_call_id, params, cancel=None, on_update=None, ctx=None):
+        A plain function, as the built-in `execute` it calls: `edit` and
+        `write` take their place in the file mutation queue at call time."""
+
+        def execute(tool_call_id, params, cancel=None, on_update=None, ctx=None):
             resolved = state["resolved"]
             if resolved is not None:
                 remote, remote_cwd = resolved
@@ -216,8 +221,8 @@ async def extension(pi):
                     local_cwd,
                     operations=remote_operations_cls(pi, remote, remote_cwd, local_cwd),
                 )
-                return await definition.execute(tool_call_id, params, cancel, on_update, ctx)
-            return await local_definition.execute(tool_call_id, params, cancel, on_update, ctx)
+                return definition.execute(tool_call_id, params, cancel, on_update, ctx)
+            return local_definition.execute(tool_call_id, params, cancel, on_update, ctx)
 
         return dataclasses.replace(local_definition, execute=execute)
 

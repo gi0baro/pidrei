@@ -145,7 +145,9 @@ class ToolDefinition:
     description: str
     # Parameter schema (JSON Schema; pi: TypeBox)
     parameters: dict[str, Any]
-    # Execute the tool: async (tool_call_id, params, cancel, on_update, ctx) -> AgentToolResult
+    # Execute the tool: (tool_call_id, params, cancel, on_update, ctx) -> AgentToolResult, as an `async def`
+    # or a plain function returning an awaitable. Only a plain function runs its start (what comes before the
+    # awaitable) in the model's order.
     execute: Any
     # Optional one-line snippet for the Available tools section in the default system prompt.
     prompt_snippet: str | None = None

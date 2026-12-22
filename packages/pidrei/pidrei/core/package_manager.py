@@ -160,6 +160,16 @@ def is_offline_mode_enabled() -> bool:
     return value == "1" or value.lower() in ("true", "yes")
 
 
+def _get_non_interactive_git_env() -> dict[str, str]:
+    """Variables for a git command that cannot answer a prompt. ssh opens the
+    terminal directly and would draw its passphrase prompt over the TUI (#8417)."""
+    return {
+        "GIT_TERMINAL_PROMPT": "0",
+        # A user-defined GIT_SSH_COMMAND is kept: it may be needed to reach the host at all.
+        "GIT_SSH_COMMAND": os.environ.get("GIT_SSH_COMMAND", "ssh -o BatchMode=yes"),
+    }
+
+
 def _format_git_head(head: str | None) -> str:
     """A commit in an update result: cut to 7 characters, `(none)` when the
     package was not installed before."""
@@ -1017,7 +1027,7 @@ class DefaultPackageManager:
                 ["ls-remote", "origin", upstream_ref],
                 cwd=target_dir,
                 timeout_ms=NETWORK_TIMEOUT_MS,
-                env={"GIT_TERMINAL_PROMPT": "0"},
+                env=_get_non_interactive_git_env(),
             )
             match = re.search(r"^([0-9a-f]{40})\s+", output, re.MULTILINE)
             if match:
@@ -1028,7 +1038,7 @@ class DefaultPackageManager:
             ["ls-remote", "origin", "HEAD"],
             cwd=target_dir,
             timeout_ms=NETWORK_TIMEOUT_MS,
-            env={"GIT_TERMINAL_PROMPT": "0"},
+            env=_get_non_interactive_git_env(),
         )
         match = re.search(r"^([0-9a-f]{40})\s+HEAD$", output, re.MULTILINE)
         if not match:

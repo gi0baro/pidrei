@@ -121,6 +121,11 @@ class AgentTool[TDetails]:
     lightweight instances) and implement `execute`, which raises on failure
     or returns a result with `is_error=True`; it does not only describe the
     failure in `content`.
+
+    `execute` is an `async def`, or a plain function returning an awaitable.
+    The loop calls the tools of one assistant message in the model's order,
+    but an `async def` runs nothing at the call: only a plain function runs
+    its start in that order.
     """
 
     name: str
