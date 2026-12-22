@@ -61,6 +61,9 @@ class ToolExecutionComponent(Container):
         self._cwd = cwd
 
         self._self_render_height = 0
+        # Self-rendered output as (content lines it was built from, lines), so an unchanged tool returns the
+        # same list.
+        self._self_lines: tuple[Sequence[str], Sequence[str]] | None = None
         self._call_renderer_component = None
         self._result_renderer_component = None
         self._renderer_state: dict = {}
@@ -219,13 +222,18 @@ class ToolExecutionComponent(Container):
         if self._args_pending:
             self._update_display()
         if self._hide_component:
+            self._self_lines = None
             return []
 
         if self._has_renderer_definition() and self._get_render_shell() == "self":
             content_lines = self._self_render_container.render(width)
             self._self_render_height = len(content_lines)
             if not content_lines and not self._image_components:
+                self._self_lines = None
                 return []
+            self_lines = self._self_lines
+            if not self._image_components and self_lines is not None and self_lines[0] is content_lines:
+                return self_lines[1]
 
             lines: list = []
             if content_lines:
@@ -234,6 +242,8 @@ class ToolExecutionComponent(Container):
             for spacer, image_component in zip(self._image_spacers, self._image_components, strict=False):
                 lines.extend(spacer.render(width))
                 lines.extend(image_component.render(width))
+            # Image lines depend on the image components, not on content_lines, so they are not kept.
+            self._self_lines = None if self._image_components else (content_lines, lines)
             return lines
 
         return super().render(width)

@@ -1347,6 +1347,20 @@ class InteractiveMode:
 
         # An external SIGTSTP (kill -TSTP) restores the terminal like Ctrl+Z (#12272).
         self.ui.set_suspend_signal_handler(self._suspend)
+
+        # Before extensions initialize: a session_start dialog may be open when the theme file changes, and
+        # cached output (such as Box backgrounds) only follows a theme change through invalidate(). Every
+        # theme change (the file reload, `set_theme`, an in-memory theme set through the extension API)
+        # arrives on the coroutine that changes it: the swap and the refresh are one hold, so a frame never
+        # mixes two themes (spec/ui-island.md, whole changes).
+        def handle_theme_change(apply_theme) -> None:
+            with self.ui.state_lock:
+                if apply_theme():
+                    self.ui.invalidate()
+                    self._update_editor_border_color()
+                    self.ui.request_render()
+
+        on_theme_change(handle_theme_change)
         # Start the UI before initializing extensions so session_start
         # handlers can use interactive dialogs
         await self.ui.start()
@@ -1474,19 +1488,6 @@ class InteractiveMode:
 
         # Render initial messages AFTER showing loaded resources
         self._render_initial_messages(await self._needs_project_trust_warning())
-
-        # Set up theme file watcher. Every theme change (the file reload's
-        # task, `set_theme`, an in-memory theme set through the extension
-        # API) arrives on the changing task: the swap and the refresh are one
-        # hold, so a frame never mixes two themes (§4.5c).
-        def handle_theme_change(apply_theme) -> None:
-            with self.ui.state_lock:
-                if apply_theme():
-                    self.ui.invalidate()
-                    self._update_editor_border_color()
-                    self.ui.request_render()
-
-        on_theme_change(handle_theme_change)
 
         # Set up git branch watcher (uses provider instead of footer)
         self._footer_data_provider.on_branch_change(lambda: self.ui.request_render())
@@ -2890,6 +2891,8 @@ class InteractiveMode:
     def _show_top_extension_dialog(self) -> None:
         with self.ui.state_lock:
             component, blocked = self._extension_dialogs[-1] if self._extension_dialogs else (self.editor, None)
+            # A covered dialog or the editor missed invalidations while unmounted, such as a theme change.
+            component.invalidate()
             self._editor_container.clear()
             self._editor_container.add_child(component)
             self.ui.set_focus(component)
@@ -5316,6 +5319,8 @@ class InteractiveMode:
                     return
                 self._active_selector_token = None
                 self._active_selector_dispose = None
+                # The editor missed invalidations while the selector replaced it, such as a theme change.
+                self.editor.invalidate()
                 self._editor_container.clear()
                 self._editor_container.add_child(self.editor)
                 self.ui.set_focus(self.editor)

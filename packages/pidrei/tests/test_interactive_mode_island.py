@@ -190,7 +190,7 @@ def _editor_slot_mode():
     """Fake `this` for the extension dialogs and the editor-slot helpers."""
     fake = SimpleNamespace(
         ui=SimpleNamespace(state_lock=threading.RLock(), set_focus=_noop, request_render=_noop),
-        editor=SimpleNamespace(name="editor"),
+        editor=SimpleNamespace(name="editor", invalidate=_noop),
         _editor_container=Container(),
         _extension_dialogs=[],
         _dispose_active_selector=_noop,

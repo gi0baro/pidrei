@@ -36,7 +36,8 @@ one guard, and independent loops work on it in parallel.
   change state from a timer or spawned work.
 
 Publication idioms that remain (``set_children``, atomic cache tuples) are
-hygiene and efficiency, not correctness.
+hygiene and efficiency, not correctness. A container's kept ``ChildLines`` has
+none: a frame replaces its entries in place, which only the lock makes safe.
 
 Port deviations (documented once here):
 
@@ -137,11 +138,20 @@ from .terminal_image import (
     set_cell_dimensions,
     strip_image_sequences,
 )
-from .utils import extract_segments, normalize_terminal_output, slice_by_column, slice_with_width, visible_width
+from .utils import (
+    extract_segments,
+    normalize_terminal_output,
+    slice_by_column,
+    slice_with_width,
+    strip_terminal_sequences,
+    visible_width,
+)
 
 
 _CELL_SIZE_RESPONSE_RE = re.compile(r"^\x1b\[6;(\d+);(\d+)t$")
 _PERCENT_RE = re.compile(r"^(\d+(?:\.\d+)?)%$")
+# Control characters and spaces, then box-drawing and block characters: see `_count_text`.
+_WIDTH_DEPENDENT_RE = re.compile("[\x00-\x20\xa0\u2500-\u259f]+")
 
 
 type TuiMouseEventType = Literal["press", "release", "move", "drag", "click", "wheel"]
@@ -409,54 +419,228 @@ class _PendingTerminalColorQuery:
         return {"foreground": self.foreground, "background": self.background, "palette": palette}
 
 
-@dataclass(slots=True, frozen=True)
 class ChildLines:
-    """Concatenated child output of a container, kept across frames."""
+    """Child output of a container, kept across frames.
 
-    width: int
-    children: tuple
-    parts: tuple[Sequence[str], ...]
-    lines: list[str]
+    The lines are joined only when asked for (`join_lines()`): a plain container nested in another is
+    read through its parent, so only the outermost one joins, once, instead of every level copying
+    all lines.
+
+    Mutable, and read and written under the UI state lock only (a frame's tree walk, input handling).
+    """
+
+    __slots__ = ("_joined", "children", "entries", "height", "width")
+
+    def __init__(self, width: int, children: tuple, entries: list[ChildEntry]) -> None:
+        self.width = width
+        self.children = children
+        # Each child's output. An unchanged child's entry takes the list it returned last, see
+        # `render_child_lines`.
+        self.entries = entries
+        # Number of lines.
+        self.height = sum(_entry_height(entry) for entry in entries)
+        self._joined: list[str] | None = None
+
+    def join_lines(self) -> Sequence[str]:
+        """The children's lines as one list. The first call copies every line, through nested
+        containers; later calls return the same list."""
+        if self._joined is None:
+            lines: list[str] = []
+            _append_entries(self.entries, lines)
+            self._joined = lines
+        return self._joined
+
+    def anchor_at(self, row: int) -> ChildLinesAnchor | None:
+        """The place `row` shows, kept in a form that finds it again in these children's lines at
+        another width."""
+        path: list[int] = []
+        current = self
+        offset = row
+        while True:
+            index = 0
+            for entry in current.entries:
+                height = _entry_height(entry)
+                if offset < height:
+                    break
+                offset -= height
+                index += 1
+            else:
+                return None
+            path.append(index)
+            if isinstance(entry, ChildLines):
+                current = entry
+                continue
+            text_before = sum(_count_text(line) for line in entry[:offset])
+            blank_rows_above: int | None = None
+            if _count_text(entry[offset]) == 0:
+                blank_rows_above = 0
+                while blank_rows_above < offset and _count_text(entry[offset - blank_rows_above - 1]) == 0:
+                    blank_rows_above += 1
+            return ChildLinesAnchor(tuple(path), current.children[index], text_before, blank_rows_above)
+
+    def row_of(self, anchor: ChildLinesAnchor) -> int | None:
+        """The row that shows `anchor` in these lines. None when another component is at the anchor's
+        path."""
+        found = _follow_path(self, anchor.path, anchor.component)
+        if found is None:
+            return None
+        row, lines = found
+        index = 0
+        count = 0
+        if anchor.blank_rows_above is None:
+            # The row holding the first character after the text above.
+            while index < len(lines):
+                count += _count_text(lines[index])
+                if count > anchor.text_before:
+                    break
+                index += 1
+        else:
+            # The first row after the text above, then as many blank rows on as were above the anchor.
+            while index < len(lines) and count < anchor.text_before:
+                count += _count_text(lines[index])
+                index += 1
+            for _ in range(anchor.blank_rows_above):
+                if index + 1 >= len(lines) or _count_text(lines[index + 1]) > 0:
+                    break
+                index += 1
+        # Text cut off at this width (code blocks, tool output) can leave less text than was above the anchor.
+        return row + min(index, max(0, len(lines) - 1))
 
 
-def _same_lines(a: Sequence[str], b: Sequence[str]) -> bool:
-    # List equality compares lengths, then items (identity first): pi's loop.
-    return a is b or a == b
+# One child's output in a container's `ChildLines`: the lines a component rendered, or the child lines
+# of a nested plain container, which are not joined on their own.
+type ChildEntry = Sequence[str] | ChildLines
+
+
+@dataclass(slots=True, frozen=True)
+class ChildLinesAnchor:
+    """A place in a container's output that survives rewrapping.
+
+    The leaf child is found by its index path, so repeated instances of one component stay apart.
+    Inside it the place is the visible text above it, which rewrapping does not change.
+    """
+
+    path: tuple[int, ...]
+    component: Any
+    # Visible characters of the leaf child above the place, see `_count_text`.
+    text_before: int
+    # None for a row with text, which is found as the row holding the next character. A row without
+    # text, such as a blank line between paragraphs, is found as the first row after the text above it,
+    # plus the blank rows that were above it.
+    blank_rows_above: int | None
+
+
+def _follow_path(child_lines: ChildLines, path: tuple[int, ...], component) -> tuple[int, Sequence[str]] | None:
+    """The first row and lines of the leaf child at `path`, when it is `component`."""
+    entry: ChildEntry = child_lines
+    leaf = None
+    row = 0
+    for index in path:
+        if not isinstance(entry, ChildLines) or index >= len(entry.entries):
+            return None
+        row += sum(_entry_height(previous) for previous in entry.entries[:index])
+        leaf = entry.children[index]
+        entry = entry.entries[index]
+    if isinstance(entry, ChildLines) or leaf is not component:
+        return None
+    return row, entry
+
+
+def _count_text(line: str) -> int:
+    """Number of visible characters in a rendered line that keep their count at any width: escape
+    sequences, spaces and box-drawing and block characters (rules, borders, quote bars, whose length or
+    number follows the width) are skipped."""
+    return len(_WIDTH_DEPENDENT_RE.sub("", strip_terminal_sequences(line)))
+
+
+def _entry_height(entry: ChildEntry) -> int:
+    return entry.height if isinstance(entry, ChildLines) else len(entry)
+
+
+def _append_entries(entries: list[ChildEntry], into: list[str]) -> None:
+    """Append the lines of `entries` to `into`, through nested containers."""
+    for entry in entries:
+        if isinstance(entry, ChildLines):
+            _append_entries(entry.entries, into)
+        else:
+            into.extend(entry)
+
+
+def get_rendered_child_lines(component) -> ChildLines | None:
+    """The child lines a container kept from its last render, None for any other component. They
+    describe what `render()` returned only when nothing changed its output; callers check that the
+    height matches what they laid out."""
+    return component._child_lines if isinstance(component, Container) else None
+
+
+def _render_container_unjoined(container: Container, width: int) -> ChildLines:
+    """Render a container's children and keep their output without joining it.
+
+    A parent container calls this instead of `render()` on a nested plain container, so the lines are
+    joined once, by the outermost container. A module function, so no subclass method can take its place.
+    """
+    child_lines = container._child_lines = render_child_lines(container.children, width, container._child_lines)
+    return child_lines
+
+
+def _render_entry(child, width: int) -> ChildEntry:
+    """Render one child into an entry.
+
+    A plain container is one whose `render()` is Container's own. Its output is exactly its children's
+    lines, so a parent can take them without joining them at this level. A subclass or instance with its
+    own `render()`, or a `render()` patched onto `Container` later (instrumentation), is read through
+    `render()`.
+    """
+    if isinstance(child, Container) and type(child).render is _container_render and "render" not in child.__dict__:
+        return _render_container_unjoined(child, width)
+    return child.render(width)
 
 
 def render_child_lines(children: Sequence, width: int, previous: ChildLines | None) -> ChildLines:
-    """Render children and concatenate their lines.
+    """Render children and keep their output.
 
     Returns `previous` unchanged when the children and their lines are unchanged. Unchanged subtrees
     then keep list identity, so every ancestor container skips its copy too. Without this, each
     frame of a long fullscreen transcript copied every rendered line once per nesting level.
     Callers must treat the returned lines as read-only, like any component's cached render output.
+
+    Every child is rendered once per call, in order. An unchanged container keeps no new objects: most
+    containers of a long transcript are unchanged in a frame. A child that returns a new list with the
+    same lines replaces its entry in `previous.entries`, so the next frame compares it by identity
+    instead of line by line. A nested plain container is kept as its own child lines, unchanged while
+    it returns the same ones.
     """
-    parts = tuple(child.render(width) for child in children)
-    if (
-        previous is not None
-        and previous.width == width
-        and len(previous.children) == len(children)
-        and all(
-            child is previous_child and _same_lines(part, previous_part)
-            for child, previous_child, part, previous_part in zip(
-                children, previous.children, parts, previous.parts, strict=True
-            )
-        )
-    ):
-        return previous
-    lines: list[str] = []
-    for part in parts:
-        lines.extend(part)
     # A copy of the children: `add_child` appends to the container's list in place.
-    return ChildLines(width, tuple(children), parts, lines)
+    if previous is None or previous.width != width or len(previous.children) != len(children):
+        return ChildLines(width, tuple(children), [_render_entry(child, width) for child in children])
+    # Collected from the first changed child on; before it, `previous.entries` holds this frame's output.
+    entries: list[ChildEntry] | None = None
+    for index, (child, previous_child) in enumerate(zip(children, previous.children, strict=True)):
+        entry = _render_entry(child, width)
+        if entries is not None:
+            entries.append(entry)
+            continue
+        if child is previous_child:
+            previous_entry = previous.entries[index]
+            if entry is previous_entry:
+                continue
+            # List equality compares lengths, then items (identity first). A `ChildLines` equals only
+            # itself, so a nested container with new child lines is a change.
+            if entry == previous_entry:
+                previous.entries[index] = entry
+                continue
+        entries = previous.entries[:index]
+        entries.append(entry)
+    if entries is None:
+        return previous
+    return ChildLines(width, tuple(children), entries)
 
 
 def dispatch_mouse_to_child_lines(layout: ChildLines, event: TuiMouseEvent) -> TuiMouseDispatchResult | None:
     """Dispatch a mouse event to the child of a vertical child layout that covers its row."""
     child_y = 0
-    for child, part in zip(layout.children, layout.parts, strict=True):
-        child_height = len(part)
+    for child, entry in zip(layout.children, layout.entries, strict=True):
+        child_height = _entry_height(entry)
         if child_y <= event.y < child_y + child_height:
             return dispatch_mouse_event(child, replace(event, y=event.y - child_y, height=child_height))
         child_y += child_height
@@ -515,8 +699,12 @@ class Container:
         return result
 
     def render(self, width: int) -> Sequence[str]:
-        self._child_lines = render_child_lines(self.children, width, self._child_lines)
-        return self._child_lines.lines
+        return _render_container_unjoined(self, width).join_lines()
+
+
+# The `render()` plain containers have; compared by identity, so a later patch of `Container.render`
+# counts as a `render()` of their own.
+_container_render = Container.render
 
 
 # Ends every text line written to the terminal, so styles and hyperlinks never carry into the next line.
