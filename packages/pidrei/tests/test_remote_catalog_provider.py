@@ -12,7 +12,9 @@ from email.utils import format_datetime
 
 import pytest
 
+import pidrei_http.http as http_module
 from pidrei.config import VERSION
+from pidrei.core.model_runtime import ModelRuntime
 from pidrei.core.model_wire import model_to_dict
 from pidrei.core.remote_catalog import (
     REMOTE_CATALOG_MODEL_TYPES,
@@ -297,6 +299,54 @@ async def test_treats_unimplemented_catalog_routes_as_an_unavailable_overlay():
     assert isinstance(stored.checked_at, int)
 
 
+class _HttpResponse:
+    def __init__(self, body: str, headers: dict[str, str]):
+        self.status_code = 200
+        self.headers = headers
+        self._body = body
+
+    async def read(self) -> bytes:
+        return self._body.encode()
+
+
+# A whole ModelRuntime builds its catalog providers with the default fetch, so this case swaps the
+# HTTP seam's shared client under it (as test_management_http.py does).
+@pytest.mark.tonio
+async def test_keeps_a_discovered_model_available_when_the_next_scoped_catalog_request_times_out(monkeypatch):
+    runtime = await ModelRuntime(
+        credentials=InMemoryCredentialStore(), models_store=InMemoryModelsStore(), models_path=None
+    )
+    await runtime.set_runtime_api_key("openai", "test-key")
+    discovered = make_model("openai", "remote-only")
+    options = ModelsRefreshOptions(providers=["openai"], allow_network=True, force=True)
+    controller = CancelToken()
+    requested: list[str] = []
+
+    class Client:
+        async def get(self, url, *, headers=None, timeout=None):
+            requested.append(url)
+            if len(requested) == 1:
+                return _HttpResponse(
+                    json.dumps([model_to_dict(discovered)]),
+                    {"last-modified": format_datetime(datetime(2100, 1, 1, tzinfo=UTC), usegmt=True)},
+                )
+            controller.cancel(TimeoutError("Catalog timeout"))
+            raise controller.reason
+
+    client = Client()
+    monkeypatch.setattr(http_module, "shared_client", lambda: client)
+
+    assert runtime.get_model("openai", discovered.id) is None
+    assert (await runtime.refresh(options)).errors == {}
+    assert discovered in runtime.get_available_snapshot()
+
+    result = await runtime.refresh(replace(options, cancel=controller))
+    assert result.aborted is True
+    assert len(requested) > 1
+    assert runtime.get_model("openai", discovered.id) == discovered
+    assert discovered in runtime.get_available_snapshot()
+
+
 async def _seed_stale_oauth_login(credentials: InMemoryCredentialStore, provider_id: str) -> None:
     async def seed(_current):
         return OAuthCredential(access="expired", refresh="revoked", expires=0)
@@ -450,6 +500,33 @@ async def _unused_personalize(_catalog, _context):
 
 async def _unused_fetch(_url, _headers, _cancel):
     raise AssertionError("not used offline")
+
+
+# pidrei-only: pi's wrappers spread the wrapped provider; these copy its members one by one, and a
+# list left out would send a models.json model to the generic implementation of its api.
+@pytest.mark.parametrize(
+    "wrap",
+    [
+        lambda provider: with_remote_catalog(provider, fetch=_unused_fetch),
+        lambda provider: with_personalized_catalog(provider, _unused_personalize, fetch=_unused_fetch),
+    ],
+    ids=["remote", "personalized"],
+)
+def test_passes_the_wrapped_providers_api_lists_through(wrap):
+    provider = create_provider(
+        id="test-provider",
+        auth=ProviderAuth(),
+        models=[],
+        api={"test-chat": UnusedStreams()},
+        images={"test-images": object()},
+        classifiers={"test-classifier": object()},
+    )
+    wrapped = wrap(provider)
+    assert (wrapped.chat_apis, wrapped.image_apis, wrapped.classifier_apis) == (
+        ("test-chat",),
+        ("test-images",),
+        ("test-classifier",),
+    )
 
 
 @pytest.mark.tonio

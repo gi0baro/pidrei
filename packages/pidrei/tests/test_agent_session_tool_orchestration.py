@@ -22,7 +22,7 @@ from pidrei_ai.providers.faux import faux_assistant_message, faux_tool_call
 from pidrei_ai.types import TextContent, Usage, UsageCost
 from pidrei_ai.utils.transcript import get_current_system_prompt, get_current_tools
 
-from .harness import create_harness
+from .harness import create_harness, get_tool_result
 
 
 EMPTY_SCHEMA = {"type": "object", "properties": {}}
@@ -150,6 +150,61 @@ async def test_supports_tools_that_call_other_tools_under_any_name_through_the_e
     ]
     # The record is persisted with the session.
     assert persisted_tool_result(harness).nested_calls == result.nested_calls
+
+
+@pytest.mark.tonio
+async def test_answers_the_models_direct_call_of_a_tool_it_does_not_have_with_an_active_tools_direct_call_error(
+    harnesses,
+):
+    def direct_call_error(name, loadout):
+        if name == "boom":
+            raise Exception("guide failed")
+        if name == "ghost":
+            return "ghost is elsewhere"
+        return f"Call {name} through run_tools" if any(tool.name == name for tool in loadout.callable) else None
+
+    async def guide(_id, _params, _cancel, _on_update, ctx):
+        nested = await ctx.execute_tool("ghost", {})
+        return AgentToolResult(content=nested.result.content, details={})
+
+    async def guide_extension(pi) -> None:
+        pi.register_tool(
+            ToolDefinition(
+                name="guide",
+                label="guide",
+                description="Says where tools are.",
+                parameters=EMPTY_SCHEMA,
+                exposure="model-only",
+                direct_call_error=direct_call_error,
+                execute=guide,
+            )
+        )
+
+    harness = await create_harness(
+        initial_active_tool_names=[], extension_factories=[orchestrator_extension, guide_extension]
+    )
+    harnesses.append(harness)
+    errors: list[str] = []
+    harness.session.extension_runner.on_error(lambda error: errors.append(f"{error.event}: {error.error}"))
+
+    async def call(name: str) -> str:
+        harness.set_responses(
+            [
+                faux_assistant_message([faux_tool_call(name, {})], stop_reason="toolUse"),
+                faux_assistant_message("done"),
+            ]
+        )
+        await harness.session.prompt("go")
+        return get_tool_result(harness, name).content[0].text
+
+    assert await call("helper") == "Call helper through run_tools"
+    assert await call("nope") == "Tool nope not found"
+    # A raise is reported, and the call gets the loop's text.
+    assert await call("boom") == "Tool boom not found"
+    assert errors == ["direct_call_error: guide failed"]
+    # Calls tools make keep the loop's text: the hook answers only the model.
+    assert await call("ghost") == "ghost is elsewhere"
+    assert await call("guide") == "Tool ghost not found"
 
 
 @pytest.mark.tonio

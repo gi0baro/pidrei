@@ -5,6 +5,7 @@ import json
 import math
 import os
 import re
+import stat
 import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -18,7 +19,7 @@ from pidrei_ai.types import TextContent
 
 from ...utils.tools_manager import ensure_tool, missing_tool_message
 from ..extensions.types import ToolDefinition
-from .path_utils import resolve_to_cwd
+from .path_utils import find_existing, local_entry, lookup_failure, read_candidates
 from .renderers.grep import grep_renderers
 from .tool_definition_wrapper import WrappedDefinitionTool, wrap_tool_definition
 from .truncate import (
@@ -89,9 +90,10 @@ class LocalGrepOperations:
     """
 
     async def is_directory(self, absolute_path: str) -> bool:
-        if not await fs.Path(absolute_path).exists():
-            raise Exception(f"Path not found: {absolute_path}")
-        return await fs.Path(absolute_path).is_dir()
+        """Check if path is a directory. Raises if path does not exist, with
+        `FileNotFoundError`: only then does the tool try the path's other
+        spellings (Unicode spaces, macOS screenshot names)."""
+        return stat.S_ISDIR((await fs.Path(absolute_path).stat()).st_mode)
 
 
 def _decode_rg_text(data: Any) -> str:
@@ -179,19 +181,42 @@ def create_grep_tool_definition(cwd: str, *, operations: Any = None) -> ToolDefi
         context = params.get("context")
         limit = params.get("limit")
 
-        if cancel is not None and cancel.cancelled:
-            raise Exception("Operation aborted")
+        # Before each step that asks the file system: an abort since the last one ends the search.
+        def throw_if_aborted() -> None:
+            if cancel is not None and cancel.cancelled:
+                raise Exception("Operation aborted")
+
+        throw_if_aborted()
 
         rg_path = await ensure_tool("rg")
         if not rg_path:
             raise Exception(missing_tool_message("rg"))
+        throw_if_aborted()
 
-        search_path = resolve_to_cwd(search_dir or ".", (ctx.cwd if ctx is not None else None) or cwd)
         ops = custom_ops if custom_ops is not None else LocalGrepOperations()
-        try:
-            is_directory = await ops.is_directory(search_path)
-        except Exception:
+        # Custom `is_directory` raises FileNotFoundError for a path that names nothing; the lookup keeps its
+        # answer, where False is one too. Locally the entry is found by lstat and then asked.
+        lookup = await find_existing(
+            read_candidates(search_dir or ".", (ctx.cwd if ctx is not None else None) or cwd),
+            local_entry if custom_ops is None else ops.is_directory,
+            cancel,
+        )
+        throw_if_aborted()
+        search_path = lookup.candidate.absolute_path
+        if lookup.kind == "missing":
             raise Exception(f"Path not found: {search_path}")
+        if lookup.kind == "failed":
+            raise lookup_failure(lookup.candidate, lookup.error)
+        if lookup.kind == "found" and lookup.answer != "entry":
+            is_directory = lookup.answer
+        else:
+            try:
+                is_directory = await ops.is_directory(search_path)
+            except FileNotFoundError:
+                raise Exception(f"Path not found: {search_path}")
+            except Exception as error:
+                raise lookup_failure(lookup.candidate, error)
+            throw_if_aborted()
 
         # pi clamps so String() never yields exponent notation, which rg rejects; the same bound here.
         context_value = int(min(context, _MAX_SAFE_INTEGER)) if context and context > 0 else 0
@@ -301,8 +326,7 @@ def create_grep_tool_definition(cwd: str, *, operations: Any = None) -> ToolDefi
             return False
 
         exit_code, stderr = await _run_streaming_lines(args, cancel, on_line, cwd=search_path if is_directory else None)
-        if cancel is not None and cancel.cancelled:
-            raise Exception("Operation aborted")
+        throw_if_aborted()
         if not killed_due_to_limit and exit_code not in (0, 1):
             raise Exception(stderr.strip() or f"ripgrep exited with code {exit_code}")
         if match_count == 0:

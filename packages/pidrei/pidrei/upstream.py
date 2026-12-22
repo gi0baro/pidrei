@@ -16,12 +16,12 @@ version number cannot be bumped independently.
 UPSTREAM_REPO = "https://github.com/earendil-works/pi"
 
 #: pi's released version at UPSTREAM_REF.
-UPSTREAM_VERSION = "1.10.0"
+UPSTREAM_VERSION = "1.11.0"
 
 #: The exact pi commit ported — by convention the commit immediately after the
 #: release tag ("Add [Unreleased] section for next cycle"). Bumped by
 #: `make upstream-bump` as each upstream delta lands.
-UPSTREAM_REF = "2a3fa0c606bc65047a14495f27244aede50101bd"
+UPSTREAM_REF = "f41a711ad8dd6557a47e2389a58b5990dd1ead6a"
 
 
 def short_ref() -> str:

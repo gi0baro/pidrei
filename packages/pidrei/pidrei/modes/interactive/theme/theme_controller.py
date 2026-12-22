@@ -175,10 +175,11 @@ class InteractiveThemeController:
                 theme_name = self._active_theme_name
             if not theme_name:
                 return
-            if (await set_theme(theme_name, True))["success"]:
-                with self._ui.state_lock:
-                    self._ui.invalidate()
-                    self._ui.request_render()
+            # A failed load installs the system theme, which changes colors too.
+            await set_theme(theme_name, True)
+            with self._ui.state_lock:
+                self._ui.invalidate()
+                self._ui.request_render()
 
     def disable_auto_sync(self) -> Awaitable[None]:
         return self._set_auto_sync(False)

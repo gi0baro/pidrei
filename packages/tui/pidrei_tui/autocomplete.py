@@ -3,8 +3,15 @@
 ``CombinedAutocompleteProvider`` handles slash commands, ``@`` fuzzy file
 search (via the external ``fd`` binary, spawned through tonio) and plain
 path-prefix completion. Records are camelCase dicts mirroring pi's shapes:
-items ``{"value", "label", "description"?}``, suggestions ``{"items",
-"prefix"}``, apply results ``{"lines", "cursorLine", "cursorCol"}``.
+items ``{"value", "label", "description"?, "trigger"?}``, suggestions
+``{"items", "prefix"}``, apply results ``{"lines", "cursorLine",
+"cursorCol"}``.
+
+An item's ``trigger`` is the leading characters of its ``value`` that only
+opened the completion (``@`` of a file search). The Editor removes them from
+the text when the item is applied, and puts them back in the lines it passes
+to the provider while the cursor stays in the inserted token, so completion
+continues there (inside an accepted directory).
 
 Providers are duck-typed (pi's ``AutocompleteProvider`` interface): an object
 with async ``get_suggestions(lines, cursor_line, cursor_col, options)`` and
@@ -126,14 +133,30 @@ def _parse_path_prefix(prefix: str) -> dict:
     return {"rawPrefix": prefix, "isAtPrefix": False, "isQuotedPrefix": False}
 
 
+# `@` only opens a file search, and models copy a leading `@` into tool paths (#12758): file items mark it as their
+# trigger, so the Editor keeps it out of the text.
+AT_TRIGGER = "@"
+
+# A file directly under `/` (`/export`): the only absolute path a slash command could take for its name.
+_SINGLE_SEGMENT_ABSOLUTE_PATH_RE = re.compile(r"/[^/]+")
+
+
 def _build_completion_value(path: str, *, is_directory: bool, is_at_prefix: bool, is_quoted_prefix: bool) -> str:
-    needs_quotes = is_quoted_prefix or autocomplete_separator_regex.search(path) is not None
     prefix = "@" if is_at_prefix else ""
+    # Without its `@` (the Editor removes the trigger), a path that starts a prompt must not read as a command: `!date`
+    # would run a shell command and `/export` a slash command. Written as `./!date` and `"/export"`, the text itself
+    # says it is a path, so nothing has to remember where it came from.
+    text = f"./{path}" if is_at_prefix and path.startswith("!") else path
+    needs_quotes = (
+        is_quoted_prefix
+        or autocomplete_separator_regex.search(text) is not None
+        or (is_at_prefix and _SINGLE_SEGMENT_ABSOLUTE_PATH_RE.fullmatch(text) is not None)
+    )
 
     if not needs_quotes:
-        return f"{prefix}{path}"
+        return f"{prefix}{text}"
 
-    return f'{prefix}"{path}"'
+    return f'{prefix}"{text}"'
 
 
 async def _walk_directory_with_fd(
@@ -584,7 +607,13 @@ class CombinedAutocompleteProvider:
                     is_quoted_prefix=is_quoted_prefix,
                 )
 
-                suggestions.append({"value": value, "label": name + ("/" if is_directory else "")})
+                suggestions.append(
+                    {
+                        "value": value,
+                        "label": name + ("/" if is_directory else ""),
+                        **({"trigger": AT_TRIGGER} if is_at_prefix else {}),
+                    }
+                )
 
             # Sort directories first, then alphabetically (approximates JS
             # localeCompare with a case-insensitive comparison).
@@ -685,7 +714,12 @@ class CombinedAutocompleteProvider:
                 )
 
                 suggestions.append(
-                    {"value": value, "label": entry_name + ("/" if is_directory else ""), "description": display_path}
+                    {
+                        "value": value,
+                        "label": entry_name + ("/" if is_directory else ""),
+                        "description": display_path,
+                        "trigger": AT_TRIGGER,
+                    }
                 )
 
             return suggestions

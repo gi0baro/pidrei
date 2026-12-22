@@ -24,7 +24,7 @@ from pidrei_utils import clock
 from pidrei_utils.timers import Timeout
 
 from ..layout_node import LAYOUT_NODE
-from ..tui import Container
+from ..tui import ChildLines, ChildLinesAnchor, Container, get_rendered_child_lines
 
 
 class ScrollView(Container):
@@ -52,6 +52,16 @@ class ScrollView(Container):
         self._current_scroll_top = 0
         self._content_height = 0
         self._current_viewport_height = 0
+        # The child's lines at the last layout, to map the top row onto rewrapped content: the child replaces
+        # its own when it renders at a new width, before this view's layout. Usually the same object the child
+        # holds. Kept only while it can be used: the child is a container whose lines match the laid-out rows,
+        # and the view is not following the end (which needs no anchor), so a following view holds no reference
+        # to old output. Like the anchor below, under the UI state lock (layout and input handling).
+        self._content_lines: ChildLines | None = None
+        # The anchor the last width change scrolled to. Used again on the next width change until a scroll or a
+        # content change, so resizing back and forth returns to the same row: anchoring afresh at each width
+        # would move to the start of the row holding the anchor, one row further up each time.
+        self._resize_anchor: ChildLinesAnchor | None = None
         self._request_render_callback = None
         # Until when (monotonic seconds) the auto scrollbar shows: `inf` while
         # the scrollbar is active, 0 once hidden.
@@ -166,6 +176,8 @@ class ScrollView(Container):
         ):
             return
         moved = nxt != self._current_scroll_top
+        if moved:
+            self._resize_anchor = None
         self._current_scroll_top = nxt
         self._following_end = next_following_end
         self._follow_suppressed_at_end = next_follow_suppressed_at_end
@@ -184,6 +196,8 @@ class ScrollView(Container):
         nxt = max(0, min(max_scroll_top, start + requested))
         moved = nxt - start
         was_following_end = self._following_end
+        if moved != 0:
+            self._resize_anchor = None
         self._current_scroll_top = nxt
         self._following_end = self._follow_end and nxt == max_scroll_top
         self._follow_suppressed_at_end = False
@@ -201,6 +215,7 @@ class ScrollView(Container):
         self._following_end = self._follow_end and self._content_height <= self._current_viewport_height
         self._follow_suppressed_at_end = False
         if changed:
+            self._resize_anchor = None
             self._mark_scrollbar_activity()
             if self._request_render_callback is not None:
                 self._request_render_callback()
@@ -212,6 +227,7 @@ class ScrollView(Container):
         self._following_end = self._follow_end
         self._follow_suppressed_at_end = False
         if changed:
+            self._resize_anchor = None
             self._mark_scrollbar_activity()
             if self._request_render_callback is not None:
                 self._request_render_callback()
@@ -220,15 +236,50 @@ class ScrollView(Container):
         self._content_height = max(0, math.floor(content_height))
         self._current_viewport_height = max(0, math.floor(viewport_height))
         self._request_render_callback = request_render
+        previous_content = self._content_lines
+        # Read from the child rather than passed in, so wrappers of update_layout() cannot drop it. The child
+        # lines describe the rows just laid out only when they have the same height: a wrapper around the
+        # child's render() that adds or removes rows makes them unusable, one that only restyles rows keeps them.
+        content = get_rendered_child_lines(self._child)
+        if content is not None and content.height != self._content_height:
+            content = None
         max_scroll_top = max(0, self._content_height - self._current_viewport_height)
+        anchor: ChildLinesAnchor | None = None
         if self._following_end:
             self._current_scroll_top = max_scroll_top
         else:
-            self._current_scroll_top = max(0, min(self._current_scroll_top, max_scroll_top))
+            scroll_top = self._current_scroll_top
+            # A new width rewraps the content, so the old row index points at other content (#13255): keep the
+            # text that was at the top in view instead.
+            if content is not None and previous_content is not None and content.width != previous_content.width:
+                anchor = self._resize_anchor
+                if anchor is None:
+                    anchor = previous_content.anchor_at(scroll_top)
+                row = content.row_of(anchor) if anchor is not None else None
+                if row is None:
+                    anchor = None
+                else:
+                    scroll_top = row
+            self._current_scroll_top = max(0, min(scroll_top, max_scroll_top))
+            # A resize that brings the end into view does not start following it: the reader is still at the
+            # anchor, and narrowing back returns there.
+            if anchor is not None and self._current_scroll_top == max_scroll_top:
+                self._follow_suppressed_at_end = True
         if self._current_scroll_top < max_scroll_top:
             self._follow_suppressed_at_end = False
         if self._follow_end and self._current_scroll_top == max_scroll_top and not self._follow_suppressed_at_end:
             self._following_end = True
+        # Old output is dropped once it cannot be used: when following the end, and when the content changed
+        # without a width change (the kept anchor's place may have moved).
+        if self._following_end:
+            self._content_lines = None
+            self._resize_anchor = None
+        else:
+            self._content_lines = content
+            if anchor is not None:
+                self._resize_anchor = anchor
+            elif content is not previous_content:
+                self._resize_anchor = None
         if self._content_height <= self._current_viewport_height:
             self._hide_transient_scrollbar()
 

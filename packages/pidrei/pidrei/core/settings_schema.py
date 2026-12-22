@@ -172,6 +172,7 @@ _MARKDOWN_SETTINGS_SCHEMA = {
     "type": "object",
     "properties": {
         "codeBlockIndent": {"type": "string", "default": SETTINGS_DEFAULTS["markdown"]["codeBlockIndent"]},
+        "showLinkUrls": {"type": "boolean", "default": SETTINGS_DEFAULTS["markdown"]["showLinkUrls"]},
     },
 }
 

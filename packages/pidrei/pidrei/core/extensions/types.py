@@ -107,7 +107,7 @@ class PendingNamespace:
 
 @dataclass(slots=True, frozen=True, kw_only=True)
 class ToolLoadout:
-    """The tools of a session as `ToolDefinition.prepare_loadout` sees them."""
+    """The tools of a session as `ToolDefinition.prepare_loadout` and `ToolDefinition.direct_call_error` see them."""
 
     # Tools declared to the model (the active tools), in order, with their original descriptions.
     declared: tuple[Any, ...]
@@ -145,7 +145,9 @@ class ToolDefinition:
     description: str
     # Parameter schema (JSON Schema; pi: TypeBox)
     parameters: dict[str, Any]
-    # Execute the tool: async (tool_call_id, params, cancel, on_update, ctx) -> AgentToolResult
+    # Execute the tool: (tool_call_id, params, cancel, on_update, ctx) -> AgentToolResult, as an `async def`
+    # or a plain function returning an awaitable. Only a plain function runs its start (what comes before the
+    # awaitable) in the model's order.
     execute: Any
     # Optional one-line snippet for the Available tools section in the default system prompt.
     prompt_snippet: str | None = None
@@ -191,6 +193,16 @@ class ToolDefinition:
     # whenever the active tools change. Tools that orchestrate other tools use
     # it, for example to list the callable tools in their own description.
     prepare_loadout: Callable[[ToolLoadout], ToolLoadoutChanges | None] | None = None
+    # `(tool_name, loadout) -> str | None`: the error text of the model's call
+    # of a tool the turn does not have, instead of `Tool <name> not found`,
+    # while this tool is active: where to reach a tool only other tools may
+    # call. None for a tool it knows nothing about; the first active tool with
+    # an answer wins. Called at the call, with the loadout as it is then: a tool
+    # activated during the turn (by `tool_search`, in a sequential batch) is
+    # active there and still missing from the turn, so answer None for a tool in
+    # `loadout.declared`. Synchronous and quick, like `prepare_loadout`: it runs
+    # under the loadout guard.
+    direct_call_error: Callable[[str, ToolLoadout], str | None] | None = None
     # Per-tool execution mode override ("sequential" | "parallel").
     execution_mode: str | None = None
     # Extra metadata slot mirroring pi's open object shape.

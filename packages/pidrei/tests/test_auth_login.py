@@ -92,6 +92,7 @@ class LoginTestProvider:
         self.base_url = None
         self.headers = None
         self.filter_models = None
+        self.chat_apis = self.image_apis = self.classifier_apis = None
         self.refresh_models_auth = None
         self._model = make_model(provider_id)
 

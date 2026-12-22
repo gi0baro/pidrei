@@ -9,7 +9,7 @@ from pidrei_agent.types import AgentToolResult
 from pidrei_ai.types import JsonSchemaConstrainedSampling, TextContent
 
 from ..extensions.types import ToolDefinition
-from .file_mutation_queue import resolve_mutation_queue_key, with_file_mutation_queue
+from .file_mutation_queue import with_file_mutation_queue
 from .path_utils import resolve_to_cwd
 from .renderers.write import write_renderers
 from .tool_definition_wrapper import WrappedDefinitionTool, wrap_tool_definition
@@ -41,7 +41,9 @@ class LocalWriteOperations:
 def create_write_tool_definition(cwd: str, *, operations: Any = None) -> ToolDefinition:
     ops = operations if operations is not None else LocalWriteOperations()
 
-    async def execute(_tool_call_id, params, cancel=None, _on_update=None, ctx=None):
+    # A plain function: the call itself takes the place in the mutation queue,
+    # so mutations of one file run in the order the model wrote them.
+    def execute(_tool_call_id, params, cancel=None, _on_update=None, ctx=None):
         path = params["path"]
         content = params["content"]
         absolute_path = resolve_to_cwd(path, (ctx.cwd if ctx is not None else None) or cwd)
@@ -68,8 +70,7 @@ def create_write_tool_definition(cwd: str, *, operations: Any = None) -> ToolDef
                 details=None,
             )
 
-        queue_key = await resolve_mutation_queue_key(absolute_path)
-        return await with_file_mutation_queue(absolute_path, run, queue_key=queue_key)
+        return with_file_mutation_queue(absolute_path, run)
 
     return ToolDefinition(
         name="write",

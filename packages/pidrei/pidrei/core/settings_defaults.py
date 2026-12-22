@@ -60,6 +60,7 @@ SETTINGS_DEFAULTS = _frozen(
         "autocompleteMaxVisible": 5,
         "markdown": {
             "codeBlockIndent": "  ",
+            "showLinkUrls": False,
         },
         "warnings": {
             "anthropicExtraUsage": True,

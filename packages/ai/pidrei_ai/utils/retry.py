@@ -131,6 +131,9 @@ _RETRYABLE_PROVIDER_ERROR_PATTERN = _build_provider_error_pattern(
         "timed? out",
         "timeout",
         "terminated",
+        # Claude 5.6 and later output that never matched a strict schema. The request is valid and a new
+        # attempt can succeed; Anthropic's adapter also sends the session's preferred strict tools non-strict.
+        "schema_enforcement_failed",
         # WebSocket transports can report close/error text instead of HTTP text.
         "websocket.?closed",
         "websocket.?error",

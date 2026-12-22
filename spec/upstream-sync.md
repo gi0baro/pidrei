@@ -218,6 +218,10 @@ In order:
    fix first; if there is none, follow models.dev with a `Deviation:`
    comment at the id, adapt the mirrored test with a note, and add a
    CHANGELOG line. The comment goes when Pi catches up.
+   A hunk that only works with regenerated data (a default model id not in
+   the committed catalog, a runtime check that reads a new catalog field) is
+   held back from its unit and ported here, after the regen, with its tests
+   and docs lines, so every unit is green.
 2. **Versions**: the published packages (`packages/{utils,http,ai,agent,tui,codemode,mcp,pidrei}/pyproject.toml`)
    move to `<pi version>.0`: their `version` *and* their exact cross-pins.
 3. **Upstream ref**: set `UPSTREAM_VERSION` in
@@ -361,7 +365,17 @@ Each has entries in the classifier's dropped tables, with the reason.
   setting and its accessors; switched off by `RADIUS_INTRO_ENABLED` since
   Pi 1.10.0): hunks to them and to their wiring in
   `interactive-mode.ts`, `settings-manager.ts` and `settings-schema.ts` are
-  skipped.
+  skipped. So is what Pi 1.11.0 added for it alone: the in-app catcher of an
+  OAuth redirect (`AuthInteraction.catchRedirect`), `ModelsStoreEntry.source`,
+  and the Radius half of `core/billing.ts` (the credit pool label and the
+  billing warning; `get_billing_label` keeps the subscription label).
+- **Provider-recommended default models** (Pi 1.11.0, `1b602e5b` and
+  `1fdd6b30`: `Provider.getDefaultModelId` and its forwards, and the startup
+  model selection rebuilt on it, with its scoped refresh and its warnings, the
+  deferred selection after `/login`, and `--help` and `--list-models` moved
+  into the runtime factory). Radius is the option's only built-in user.
+  `find_initial_model` keeps its shape. If a PiDrei provider or an extension
+  author needs it, the two commits port together.
 - **The llama.cpp extension**, and its consumers (llama.cpp classify).
 - **The 3D easter eggs** (`armin-3d`/`easter-egg-3d`: the 3D Armin of
   `/arminsayshi` and the 3D pi logo) and the animated header logo
@@ -387,7 +401,9 @@ Each has entries in the classifier's dropped tables, with the reason.
   announcement). Pi ran git with inherited stdio and drew its output over the
   TUI; PiDrei's `_run_command` captures every git command in every mode, so
   that cannot happen. Hunks to `runCommandCaptured`, to the option or to its
-  wiring in `resource-loader.ts` and `main.ts` are skipped.
+  wiring in `resource-loader.ts` and `main.ts` are skipped. The no-prompt git
+  environment (`GIT_TERMINAL_PROMPT`, and `GIT_SSH_COMMAND` since Pi 1.11.0)
+  lands on the update check's two `ls-remote` reads only.
 - **Pi's stdout flush before an exit** (Pi 1.6.0, `utils/flush-stdout.ts`):
   see the **Exit** bullet of `tui-island`.
 
@@ -533,7 +549,10 @@ assign. PiDrei publishes it as a **tuple that is only ever rebound**.
 - **The tool loadout** (`_applyToolLoadout`) publishes
   `(tools, hidden_declarations)` as one frozen `_ToolLoadoutEpoch` under
   `_tool_loadout_guard` (an RLock held in sync code only, also around the
-  tool registry rebind); readers pin one epoch.
+  tool registry rebind); readers pin one epoch. `_direct_call_error` (Pi
+  1.11.0, `_directCallError`) is not such a reader: it builds its loadout at
+  the call, as Pi does, in one hold of the guard over the active tools, the
+  registry and the callbacks.
 - **The base prompt options** (`_baseSystemPromptOptions`) are a published
   value too. Where Pi sets a field on the live object for its readers
   (1.10.0: the model, in `_currentBaseSystemPromptOptions()`), the readers
@@ -591,7 +610,7 @@ at publication, so each pushed event carries an independent snapshot.
 - **Never** reintroduce a mutable message type or `getattr` probing for
   builders in consumer code.
 
-### `config-epochs` (`settings-manager.ts`, `auth-storage.ts`, both `models-store.ts`, `runtime-credentials.ts`, `model-runtime.ts`, `ai/src/models.ts`)
+### `config-epochs` (`settings-manager.ts`, `auth-storage.ts`, both `models-store.ts`, `runtime-credentials.ts`, `model-runtime.ts`, `agent-session-runtime.ts`, `ai/src/models.ts`)
 
 Pi's config services are shared mutable objects, safe on one thread.
 PiDrei's publish **immutable snapshots swapped atomically**: readers pin one
@@ -627,6 +646,29 @@ under the service's writer lock. Public APIs are unchanged.
   `composition = self._composition`; request auth resolves provider, auth
   and headers from one pin. A new mutable composition input becomes an
   epoch field (inner dicts replaced, never mutated).
+- **A retired model runtime** (Pi 1.11.0, `ModelRuntime.dispose()`): Pi's
+  `lifetime` controller is one `CancelToken`. Every path that can refresh an
+  OAuth token (`get_auth`, `_get_model_auth`, `refresh`) combines the
+  caller's token with it and calls the combination's `cleanup()` in a
+  `finally`; a new such path does the same.
+  - `retire()`, which Pi does not have, is the synchronous half of
+    `dispose()`: cancel first, then pin the credential writes in progress,
+    one Event each. In that order a refresh that saw "not cancelled" is in
+    the pin, and any other sends no token request.
+  - `AgentSessionRuntime._apply()` cannot await, so it calls `retire()`. It
+    sets the session, retires the old runtime and records its writes, then
+    sets the services (Pi retires last): what the cancel aborts already finds
+    the new session current, and a `dispose()` on another thread that reads
+    the new services finds the old runtime's writes recorded. The writes are
+    one tuple rebound under a thread lock, those already set dropped.
+- **Scoped refresh** (Pi 1.11.0, `filteredCatalog`): `_filter_catalog` takes
+  the catalog as an argument. Every snapshot write reads `get_models()`
+  *before* it takes `_availability_guard`, because the read can run extension
+  code (`modify_models`, a native provider's `get_models`) and that guard is
+  a plain lock. The scoped publish in `refresh()` also bumps
+  `_availability_refresh_seq`: in Pi the publish and the bump of the checks
+  after it are one synchronous run, while here the checks start later and an
+  older full pass could put the old models back in between.
 - Multi-reads across awaits in consumers (agent-session compaction/retry
   reads, SDK header-transform timing) are **Pi's own shape** and port 1:1.
   Don't "fix" them into pinned reads; that would change observable
@@ -808,7 +850,9 @@ untouched: component diffs port 1:1. What diverges:
 - **Rendering** (`requestRender`/`doRender`, both renderers):
   - `request_render()` sends a request object on a one-slot channel; a
     render loop draws one frame per request (no throttle; `force` rides in
-    the request).
+    the request). Pi's cost-based spacing of content frames (1.11.0,
+    `daedfce4`) has no counterpart, as its 16 ms throttle has none: requests
+    collapse while a frame runs, so each frame draws the latest state.
   - A frame is `_compose_frame` (tree walk and what input reads back, under
     the state lock), then `_write_frame` (diff and output, render lock
     only). Pi's `doRender` body splits across the two: reads of live state go
@@ -850,6 +894,10 @@ untouched: component diffs port 1:1. What diverges:
   - Handlers Pi writes as `async` but that are reached from sync callbacks
     run their pre-await prefix synchronously and spawn the rest with
     `_spawn_flow`.
+  - **The external editor** (Pi 1.11.0, `stopForExternalEditor`):
+    `stop_for_external_editor` is async, since stopping the UI is. The stop
+    stays in the key's completion, before the edit is spawned; Pi has it
+    inside the edit's `try`. A stop that raises goes to the crash handler.
 - **Errors** that nothing up the stack can take go to `TuiBase.report_error`
   (the installed crash handler).
 - **Extensions**:
@@ -1084,7 +1132,9 @@ Pi's upper-case-first rule applies to any other name), User-Agent
 `pidrei/<version> (<platform>; python/<version>; <arch>)`, short form
 `pidrei`. The Codex originator and the xAI OAuth referrer are not
 attribution and stay `pidrei`. Upstream hunks to the mechanism port 1:1;
-hunks to Pi's own values do not.
+hunks to Pi's own values do not. The client token of Pi 1.11.0
+(`ClientIdentity.client`, a product name appended to the User-Agent) is not
+ported: it only goes to Pi's own services.
 
 ### `config-schemas` (`coding-agent/src/core/settings-schema.ts`, `settings-defaults.ts`, `key-id-schema.ts`, `mcp-config-schema.ts`, `mcp/src/config-schema.ts`, `scripts/generate-schemas.ts`, `scripts/generate-references.ts`, `schemas/*.schema.json`, `docs/models-configuration.md`)
 
@@ -1128,6 +1178,11 @@ and renders the five artifacts into `packages/pidrei/pidrei/schemas/` with
   matches before a final newline, so `keybindings.json` is validated against
   the `\Z` variant (`RUNTIME_KEYBINDING_VALUE_SCHEMA`). A new pattern that
   can reject a newline gets the same pair.
+- **Compat keys need a field too**: Pi derives its compat types from the
+  schema; the compat classes in `pidrei_ai/types.py` (`GoogleCompat` and the
+  others) are hand-written dataclasses. A key added to Pi's schema (1.11.0:
+  `thinkingConfig`, `requiresToolCallId`) gets its field there as well, or
+  the catalog loader drops it without an error.
 
 ### `anthropic-federation` (`ai/src/api/anthropic-messages.ts`)
 
@@ -1155,11 +1210,11 @@ that module and `_PunkreqAnthropicClient`, read against the SDK source at
 the version pi pins. The resolver half (`providers/anthropic.ts`,
 `get_anthropic_federation`, the env constants) ports 1:1.
 
-### `session-keyed-state` (`ai/src/api/anthropic-messages.ts`, `ai/src/api/strict-tool-limits.ts`)
+### `session-keyed-state` (`ai/src/api/anthropic-messages.ts`, `ai/src/api/strict-tool-rejections.ts`)
 
 Pi keeps per-session adapter state in module-level `Map`s and `Set`s keyed by
-session id (Anthropic message threads; the sessions over Claude's strict tool
-limits, shared with Bedrock) and reads, compares and updates an entry in one
+session id (Anthropic message threads; the sessions whose strict tools Claude
+rejected, shared with Bedrock) and reads, compares and updates an entry in one
 synchronous step. Here any worker running a `stream()` touches the same
 state, so it follows the Codex adapter's session maps
 (`openai_codex_responses.py`):
@@ -2096,3 +2151,99 @@ failure)`.
 - A new upstream promise that a provider hands to several readers gets the
   same pair; a hunk to how Pi's registry forgets a declaration lands in
   the read.
+
+### `markdown-link-targets` (`coding-agent/src/utils/paths.ts`, `modes/interactive/interactive-mode.ts`)
+
+Since Pi 1.11.0 (`119d5c9e`) a Markdown link is styled and clickable only
+when the terminal can open its target; any other link is plain text followed
+by its target. The Markdown theme's `resolveLink` maps an href to such a URL,
+and Pi's interactive mode passes `resolveLinkUrl`, which checks with
+`existsSync` that a linked file exists, inside `render()`. Here `render()`
+runs under the UI lock and does no filesystem I/O (ruled for 1.11.0):
+
+- **Ported**: the renderer, `resolveLink` with Pi's default resolver (`http`,
+  `https`, `mailto` and `file` URLs pass, anything else resolves to nothing),
+  `showLinkUrls`, and the `markdown.showLinkUrls` setting with its
+  `/settings` item.
+- **Not ported**: `resolveLinkUrl` and its `paths.test.ts` cases.
+  `_get_markdown_theme_with_settings` supplies no resolver.
+- **Divergence to keep**: a link to a file path always renders as
+  `name (path:line)`, where Pi opens an existing file on a click.
+- **Upstream diffs**: a hunk to the renderer or to the default resolver ports
+  1:1; a hunk to `resolveLinkUrl` or its wiring is skipped. A new resolver
+  must answer from memory.
+
+### `mutation-queue-levels` (`coding-agent/src/core/tools/file-mutation-queue.ts`, `edit.ts`, `write.ts`, `tool-definition-wrapper.ts`, `agent/src/agent-loop.ts`)
+
+Pi keys its file mutation queue by real path and orders the calls through one
+global registration chain, where each `realpath` waits for the one before.
+The chain is in the model's order because the loop starts the tools of a
+message one after the other and each runs up to its first `await`. Here a
+lookup is pool work and tool bodies run in parallel, so the order is taken at
+the call (ruled for 1.11.0):
+
+- **The queue** (`core/tools/file_mutation_queue.py`) has two levels of
+  Event-tail lines (`spec/concurrency.md`). The first is keyed by the paths
+  as written, made absolute without disk access, and joined synchronously at
+  call time. Inside that turn one pool job resolves the real paths, and the
+  call joins the second level, keyed by real path, where the mutation runs.
+- **It cannot deadlock**: a first-level holder waits only on the second
+  level, a second-level holder waits on nothing, and within a level a call
+  joins all its keys in one hold of `_guard`. Every call goes through both.
+- **The loop** calls each prepared tool's `execute` in source order on its own
+  coroutine, then spawns what the calls returned. A raise from the call
+  itself becomes the same error result as one from the awaitable.
+- **Plain functions**: the `execute` of `edit` and `write`,
+  `WrappedDefinitionTool.execute` and the one built by
+  `create_tool_definition_from_agent_tool` do their synchronous start and
+  return the awaitable. An `async def` anywhere on that path runs nothing at
+  the call and loses the order. Calls from a codemode script or
+  `ctx.execute_tool()` wait before `execute`: serialized, not ordered.
+- **Divergence to keep**: two different names of one file (a symlink) in one
+  message never overlap but are not ordered; Pi orders them.
+- **Upstream diffs**: a hunk to which paths a mutation is queued on ports 1:1;
+  one to the registration chain is weighed against the two levels. The helper
+  has Pi's signature: no PiDrei-only key argument.
+- **Tests**: `test_tools_file_mutation_queue.py`, with a PiDrei-only case
+  through the agent loop and the wrapper, and the source-order case in
+  `test_agent_loop.py`.
+
+### `path-lookup-absence` (`coding-agent/src/core/tools/path-utils.ts`)
+
+Since Pi 1.11.0 the file tools try a path as written first, then its other
+spellings, and only a place that names nothing leads to the next one.
+`core/tools/path_utils.py` ports the spellings, their order and the lookup's
+outcomes 1:1. What differs is how a probe answers:
+
+- **Absence is an exception class**: Pi's `isAbsence` (`code === "ENOENT"`)
+  is `FileNotFoundError`, for local probes and custom operations alike. Any
+  other error, `NotADirectoryError` included, ends the lookup.
+- **Probes are async-only** and return `None` for "names nothing", where Pi
+  returns `undefined`. Any other value is an answer, `False` too (grep's
+  `is_directory`), so test `is not None`, never truthiness.
+- **Every local probe is pool work**: `local_entry` dispatches `lstat`;
+  `resolve_read_path_blocking` serves callers already on the pool.
+- **Error texts are Python's**, with the errno name where Pi prints the code
+  (`Error code: ENOENT`). Mirrors match the errno or PiDrei's text.
+- **Upstream diffs**: a hunk to the spellings, the order or a tool's use of
+  the lookup ports 1:1; a new check of an error code becomes an exception
+  class.
+
+### `builtin-chat-apis` (`coding-agent/src/core/provider-composer.ts`)
+
+A `models.json` or extension provider without an implementation of its own
+runs on a built-in API, which Pi looks up in three registries. The chat one
+lives in `pi-ai`'s `compat.ts`, which is not ported.
+
+- **Chat**: PiDrei's stand-in is `_BUILTIN_CHAT_APIS` in
+  `core/provider_composer.py`, a constant table of the lazy adapter wrappers.
+  `compat.ts` is `DROPPED`, so a change to its `BUILTIN_APIS` (a new chat
+  adapter) must be ported there by hand: a missing entry fails every request
+  of such a provider with `No API provider registered for api: …`.
+- **Image and classifier**: `images_api_registry.py` and
+  `classifier_api_registry.py`, with their `register_builtins` modules, are
+  Pi's registries 1:1 (less the Radius and llama.cpp entries). They are
+  module-level state, so each has a fail-loud guard in the conftests of
+  `packages/ai` and `packages/pidrei`.
+- **Tests**: a PiDrei-only case in `test_provider_composer_routing.py` runs a
+  custom provider through each chat API; a new one gets a row there.

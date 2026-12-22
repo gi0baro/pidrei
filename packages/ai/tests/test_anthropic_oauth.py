@@ -5,6 +5,7 @@ preferred port (or a free one when it is taken) — pi's suite does the same —
 and the browser-callback cases fetch it.
 """
 
+import re
 from dataclasses import dataclass
 from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 
@@ -39,12 +40,15 @@ def auth_url_params(interaction: RecordingInteraction) -> dict[str, str]:
 
 @pytest.mark.tonio
 async def test_keeps_the_localhost_redirect_uri_for_manual_callback_login():
+    # The callback port is 53692 unless something else holds it (it is in Linux's ephemeral range). Compare against
+    # the redirect_uri the auth URL announced.
     def handler(request: OAuthRequest):
         assert request.url == TOKEN_URL
         assert request.method == "POST"
         assert request.json_body["grant_type"] == "authorization_code"
         assert request.json_body["code"] == "manual-code"
-        assert request.json_body["redirect_uri"] == "http://localhost:53692/callback"
+        assert request.json_body["redirect_uri"] == auth_url_params(interaction)["redirect_uri"]
+        assert re.fullmatch(r"http://localhost:\d+/callback", request.json_body["redirect_uri"])
         return json_response({"access_token": "access-token", "refresh_token": "refresh-token", "expires_in": 3600})
 
     interaction = RecordingInteraction()
@@ -70,7 +74,7 @@ async def test_keeps_the_localhost_redirect_uri_for_manual_callback_login():
 
 
 @pytest.mark.tonio
-async def test_offers_browser_login_first_and_uses_the_selected_anthropic_copy_code_flow():
+async def test_offers_browser_login_first_as_the_default_and_an_app_ignoring_it_uses_the_selected_copy_code_flow():
     interaction = RecordingInteraction()
 
     def handler(request: OAuthRequest):
@@ -109,6 +113,7 @@ async def test_offers_browser_login_first_and_uses_the_selected_anthropic_copy_c
                 AuthPromptOption(id="browser", label="Browser login (default)"),
                 AuthPromptOption(id="copy_code", label="Copy code login (headless)"),
             ],
+            default="browser",
         )
     ]
 

@@ -6,7 +6,8 @@ describe PiDrei's settings (see `pidrei/core/settings_schema.py`), so the
 theme title and the schema URLs follow the app-name rename.
 
 pi's compile-time key-parity guard of the `mcp.json` schema against its
-runtime config types is TypeScript-only: not mirrored.
+runtime config types is TypeScript-only: not mirrored. Neither is its check
+that the models schema carries no TypeBox-internal keywords.
 """
 
 import importlib.util
@@ -301,6 +302,37 @@ def test_rejects_non_positive_model_token_limits():
             }
         }
     )
+
+
+@pytest.mark.tonio
+async def test_reports_models_errors_against_the_schema_of_the_entrys_type_next_to_other_errors(tmp_path):
+    path = tmp_path / "models.json"
+    path.write_text(
+        json.dumps(
+            {
+                "providers": {
+                    "local": {
+                        "models": [
+                            {"type": "classifier", "id": "jev", "api": "typesafe-system-one"},
+                            {"type": "video", "id": "clip"},
+                            {"type": None, "id": "nothing"},
+                        ],
+                        "classifierModelOverrides": {"jev-latest": {"contextWindow": 0}},
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    error = (await ModelConfig.load(str(path))).get_error() or ""
+    assert "  - providers.local.models.0.contextWindow: " in error
+    assert '  - providers.local.models.1.type: must be "chat", "image" or "classifier"' in error
+    assert '  - providers.local.models.2.type: must be "chat", "image" or "classifier"' in error
+    assert "  - providers.local.classifierModelOverrides.jev-latest.contextWindow: " in error
+    # Errors of the other types' schemas would only confuse (pi: no "anyOf", no "constant").
+    assert "any of the given schemas" not in error
+    assert "was expected" not in error
 
 
 def test_validates_keybinding_syntax():

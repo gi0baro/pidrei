@@ -182,11 +182,12 @@ from .components import (
     load_earendil_image_base64,
     raw_key_hint,
 )
+from .components.compacted_history_notice import CompactedHistoryNoticeComponent
 from .components.markdown_transform import create_markdown_transform
 from .components.pi_logo import pi_logo_lines, pi_wordmark, supports_pi_logo
 from .components.themed_text import ThemedText
 from .extension_tui import ExtensionTui, guard_overlay_handle
-from .external_editor import edit_in_external_editor
+from .external_editor import edit_in_external_editor, stop_for_external_editor
 from .model_catalog_refresh import refresh_model_catalogs
 from .model_search import get_model_search_penalty, get_model_search_text
 from .program_resume_reporter import ProgramResumeReporter
@@ -1347,6 +1348,20 @@ class InteractiveMode:
 
         # An external SIGTSTP (kill -TSTP) restores the terminal like Ctrl+Z (#12272).
         self.ui.set_suspend_signal_handler(self._suspend)
+
+        # Before extensions initialize: a session_start dialog may be open when the theme file changes, and
+        # cached output (such as Box backgrounds) only follows a theme change through invalidate(). Every
+        # theme change (the file reload, `set_theme`, an in-memory theme set through the extension API)
+        # arrives on the coroutine that changes it: the swap and the refresh are one hold, so a frame never
+        # mixes two themes (spec/ui-island.md, whole changes).
+        def handle_theme_change(apply_theme) -> None:
+            with self.ui.state_lock:
+                if apply_theme():
+                    self.ui.invalidate()
+                    self._update_editor_border_color()
+                    self.ui.request_render()
+
+        on_theme_change(handle_theme_change)
         # Start the UI before initializing extensions so session_start
         # handlers can use interactive dialogs
         await self.ui.start()
@@ -1474,19 +1489,6 @@ class InteractiveMode:
 
         # Render initial messages AFTER showing loaded resources
         self._render_initial_messages(await self._needs_project_trust_warning())
-
-        # Set up theme file watcher. Every theme change (the file reload's
-        # task, `set_theme`, an in-memory theme set through the extension
-        # API) arrives on the changing task: the swap and the refresh are one
-        # hold, so a frame never mixes two themes (§4.5c).
-        def handle_theme_change(apply_theme) -> None:
-            with self.ui.state_lock:
-                if apply_theme():
-                    self.ui.invalidate()
-                    self._update_editor_border_color()
-                    self.ui.request_render()
-
-        on_theme_change(handle_theme_change)
 
         # Set up git branch watcher (uses provider instead of footer)
         self._footer_data_provider.on_branch_change(lambda: self.ui.request_render())
@@ -1679,9 +1681,12 @@ class InteractiveMode:
         return None
 
     def _get_markdown_theme_with_settings(self) -> dict:
+        # No `resolveLink`: pi's checks that a linked file exists, which is filesystem I/O inside `render()`.
+        # A link to a file path renders as plain text with its target.
         return {
             **get_markdown_theme(),
             "codeBlockIndent": self.settings_manager.get_code_block_indent(),
+            "showLinkUrls": self.settings_manager.get_show_link_urls(),
         }
 
     # =========================================================================
@@ -2887,6 +2892,8 @@ class InteractiveMode:
     def _show_top_extension_dialog(self) -> None:
         with self.ui.state_lock:
             component, blocked = self._extension_dialogs[-1] if self._extension_dialogs else (self.editor, None)
+            # A covered dialog or the editor missed invalidations while unmounted, such as a theme change.
+            component.invalidate()
             self._editor_container.clear()
             self._editor_container.add_child(component)
             self.ui.set_focus(component)
@@ -3952,7 +3959,7 @@ class InteractiveMode:
                     raise Exception("Completed compaction is missing from the session context")
                 self._chat_container.clear()
                 # The latest compaction is prepended for model context; append it below at its chronological position.
-                self._render_session_entries(entries[1:])
+                self._render_kept_entries_below_notice(entries[1:], event.result.tokens_before)
                 self._add_message_to_chat(
                     create_compaction_summary_message(
                         event.result.summary,
@@ -4229,6 +4236,21 @@ class InteractiveMode:
             # separately
             pass
 
+    def _render_kept_entries_below_notice(self, entries: list, tokens_before: int) -> None:
+        """Render the entries a live compaction kept, under a notice that earlier messages are gone.
+        The caller draws the summary below them, so without the notice the top of the chat would
+        not say history is missing. A full render needs no notice: the summary itself comes first."""
+        spacer = Spacer(1)
+        notice = CompactedHistoryNoticeComponent(tokens_before, self._output_pad)
+        self._chat_container.add_child(spacer)
+        self._chat_container.add_child(notice)
+        self._render_session_entries(entries)
+        # Kept entries can render nothing (none kept, or only context edits): the summary then
+        # comes right after, and the notice would only repeat it.
+        if self._chat_container.children[-1] is notice:
+            self._chat_container.remove_child(spacer)
+            self._chat_container.remove_child(notice)
+
     def _render_session_items(
         self, items: list, message_meta: dict[int, dict] | None = None, options: dict | None = None
     ) -> None:
@@ -4343,8 +4365,9 @@ class InteractiveMode:
         compaction_index = next((i for i, candidate in enumerate(branch) if candidate["id"] == entry["id"]), -1)
         entries_after_compaction = {candidate["id"] for candidate in branch[compaction_index + 1 :]}
         retained_entries = entries[1:]
-        self._render_session_entries(
-            [candidate for candidate in retained_entries if candidate["id"] not in entries_after_compaction]
+        self._render_kept_entries_below_notice(
+            [candidate for candidate in retained_entries if candidate["id"] not in entries_after_compaction],
+            entry["tokensBefore"],
         )
         self._add_message_to_chat(
             create_compaction_summary_message(entry.get("summary"), entry.get("tokensBefore"), entry.get("timestamp"))
@@ -4972,7 +4995,11 @@ class InteractiveMode:
         editor_cmd = self.settings_manager.get_external_editor_command()
         get_expanded = getattr(self.editor, "get_expanded_text", None)
         content = get_expanded() if get_expanded is not None else self.editor.get_text()
-        await self.ui.stop()
+        # The fullscreen transcript dump replaces the main screen saved when switching modes.
+        with self.ui.state_lock:
+            if self.ui.mode == "fullscreen":
+                self._main_screen_render_state = None
+        await stop_for_external_editor(self.ui)
         # The editor owns the terminal until the restart.
         self.ui.terminal.hand_off()
         self._spawn_flow(self._edit_in_external_editor(editor_cmd, content))
@@ -5313,6 +5340,8 @@ class InteractiveMode:
                     return
                 self._active_selector_token = None
                 self._active_selector_dispose = None
+                # The editor missed invalidations while the selector replaced it, such as a theme change.
+                self.editor.invalidate()
                 self._editor_container.clear()
                 self._editor_container.add_child(self.editor)
                 self.ui.set_focus(self.editor)
@@ -5407,6 +5436,11 @@ class InteractiveMode:
                 self.settings_manager.set_hide_thinking_block(hidden)
                 self._update_thinking_block_visibility()
 
+            def on_show_link_urls_change(show: bool) -> None:
+                self.settings_manager.set_show_link_urls(show)
+                # Rendered messages hold the Markdown theme they were created with.
+                self._rebuild_chat_from_messages()
+
             def on_show_hardware_cursor_change(enabled: bool) -> None:
                 self.settings_manager.set_show_hardware_cursor(enabled)
                 self.ui.set_show_hardware_cursor(enabled)
@@ -5488,6 +5522,7 @@ class InteractiveMode:
                     "terminalTheme": self._theme_controller.get_terminal_theme(),
                     "availableThemes": available_themes,
                     "hideThinkingBlock": self._hide_thinking_block,
+                    "showLinkUrls": self.settings_manager.get_show_link_urls(),
                     "collapseChangelog": self.settings_manager.get_collapse_changelog(),
                     "doubleEscapeAction": self.settings_manager.get_double_escape_action(),
                     "treeFilterMode": self.settings_manager.get_tree_filter_mode(),
@@ -5526,6 +5561,7 @@ class InteractiveMode:
                         self._theme_controller.preview(theme_name)
                     ),
                     "onHideThinkingBlockChange": on_hide_thinking_block_change,
+                    "onShowLinkUrlsChange": on_show_link_urls_change,
                     "onCollapseChangelogChange": lambda collapsed: self.settings_manager.set_collapse_changelog(
                         collapsed
                     ),
@@ -6610,11 +6646,13 @@ class InteractiveMode:
         )
 
         async def finish_authentication(then: Callable[[], None] | None = None) -> None:
+            # Pi reads `this.session` here, in the stretch that checked it is still `session`. A swap can
+            # land in between on another thread, so the login's own session is used, never the new one.
             selected_model = None
             selection_status: str | None = None
             selection_error: str | None = None
             if _is_unknown_model(previous_model):
-                available_models = self.session.model_runtime.get_available_snapshot()
+                available_models = session.model_runtime.get_available_snapshot()
                 provider_models = [model for model in available_models if model.provider == provider_id]
                 if is_llama_cpp:
                     selection_status, selection_error = _llama_cpp_post_login_guidance(
@@ -6642,7 +6680,7 @@ class InteractiveMode:
                         with self.ui.state_lock:
                             apply_pending_steps()  # the stretch ends at this await
                         try:
-                            await self.session.set_model(selected_model, persist=True)
+                            await session.set_model(selected_model, persist=True)
                         except Exception as error:
                             selected_model = None
                             selection_error = (
@@ -6683,33 +6721,43 @@ class InteractiveMode:
 
         timeout = _TimeoutCancel(15_000)
 
+        def warn_unless_replaced(warning: str) -> None:
+            # A session replacement retires the runtime and aborts its refresh; that is not a timeout.
+            # One hold: the replacement swaps the session under the same lock.
+            with self.ui.state_lock:
+                if self.session is session:
+                    self.show_warning(warning)
+
         async def refresh_provider_catalog() -> None:
             try:
                 result = await session.model_runtime.refresh(
                     ModelsRefreshOptions(providers=[provider_id], cancel=timeout.token)
                 )
             except Exception as error:
-                self.show_warning(f"{action_label}, but its model catalog could not be refreshed: {error}")
+                warn_unless_replaced(f"{action_label}, but its model catalog could not be refreshed: {error}")
                 return
             if result.aborted:
                 warning = f"{action_label}, but its model catalog refresh timed out; using cached models."
-                pending_steps.append(lambda: self.show_warning(warning))
+                pending_steps.append(lambda: warn_unless_replaced(warning))
             elif result.errors:
                 warning = f"{action_label}, but its model catalog could not be refreshed; using cached models."
-                pending_steps.append(lambda: self.show_warning(warning))
+                pending_steps.append(lambda: warn_unless_replaced(warning))
 
             def refreshed() -> None:
                 self._update_available_provider_count()
                 self._footer.invalidate()
                 self.ui.request_render()
 
-            # Do not replace a model or session selected while the refresh was running.
-            if defer_selection and self.session is session and session.model is previous_model:
-                await finish_authentication(then=refreshed)
-                return
             with self.ui.state_lock:
-                apply_pending_steps()
-                refreshed()
+                if self.session is not session:
+                    return
+                # Do not replace a model selected while the refresh was running.
+                select_model = defer_selection and session.model is previous_model
+                if not select_model:
+                    apply_pending_steps()
+                    refreshed()
+            if select_model:
+                await finish_authentication(then=refreshed)
 
         self._spawn_flow(refresh_provider_catalog())
 

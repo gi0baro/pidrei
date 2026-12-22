@@ -29,15 +29,6 @@ def test_uses_api_equivalent_reference_costs_for_coding_plan_models():
         cost = get_builtin_model(provider, model_id).cost
         return (cost.input, cost.output, cost.cache_read, cost.cache_write)
 
-    assert cost_of("zai", "glm-5.2") == (1.4, 4.4, 0.26, 0)
     for provider in ("zai", "zai-coding-cn"):
         for model_id in ("glm-5.3", "glm-5.4"):
             assert cost_of(provider, model_id) == (1.4, 4.4, 0.26, 0)
-
-
-def test_keeps_zero_costs_for_coding_plan_models_without_a_matching_api_price():
-    def cost_of(provider: str, model_id: str) -> tuple:
-        cost = get_builtin_model(provider, model_id).cost
-        return (cost.input, cost.output, cost.cache_read, cost.cache_write)
-
-    assert cost_of("zai", "glm-5.2-highspeed") == (0, 0, 0, 0)

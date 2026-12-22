@@ -1045,6 +1045,9 @@ class SessionManager:
         # Bumped on every change to `_file_entries`; lets per-frame readers
         # (the footer's usage totals) key a cache without copying the list.
         self._entries_revision = 0
+        # The last get_session_name() answer and what it covers: (entries list, length, name).
+        # Under `_lock`, see get_session_name().
+        self._session_name_cache: tuple[list[dict[str, Any]], int, str | None] | None = None
         self._by_id: dict[str, dict[str, Any]] = {}
         self._labels_by_id: dict[str, str] = {}
         self._label_timestamps_by_id: dict[str, str] = {}
@@ -1329,6 +1332,9 @@ class SessionManager:
                 if self._file_entries and self._file_entries[-1] is entry and self._by_id.get(entry["id"]) is entry:
                     self._file_entries.pop()
                     self._entries_revision += 1
+                    # A later append at the same length would otherwise look covered by the cached session
+                    # name, which a reader may have computed over this entry while it was being written.
+                    self._session_name_cache = None
                     del self._by_id[entry["id"]]
                     if self._leaf_id == entry["id"]:
                         self._leaf_id = previous_leaf_id
@@ -1461,14 +1467,24 @@ class SessionManager:
     def get_session_name(self) -> str | None:
         """Get the current session name from the latest session_info entry, if any."""
         with self._lock:
-            # Walk entries in reverse to find the latest session_info entry.
-            # Empty names explicitly clear the session title. Reads _file_entries directly: the
-            # footer calls this on every frame, and get_entries() copies the whole session.
-            for entry in reversed(self._file_entries):
+            # The footer calls this on every frame, and a session without a name has no session_info entry to
+            # stop at, so a full walk ran over every entry. Entries change only by append, by pop after a failed
+            # write, or by replacing the list, so the answer is kept with the list and length it covers and only
+            # entries appended since are walked.
+            entries = self._file_entries
+            cached = self._session_name_cache
+            start, name = 0, None
+            if cached is not None and cached[0] is entries and cached[1] <= len(entries):
+                _, start, name = cached
+            # Walk in reverse: the latest session_info entry wins. Empty names explicitly clear the session title.
+            for i in range(len(entries) - 1, start - 1, -1):
+                entry = entries[i]
                 if entry.get("type") == "session_info":
                     raw_name = entry.get("name")
-                    return (raw_name.strip() if isinstance(raw_name, str) else "") or None
-            return None
+                    name = (raw_name.strip() if isinstance(raw_name, str) else "") or None
+                    break
+            self._session_name_cache = (entries, len(entries), name)
+            return name
 
     @_completes_when_cancelled
     async def append_custom_message_entry(

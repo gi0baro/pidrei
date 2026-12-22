@@ -24,10 +24,11 @@ from pidrei_ai.api.constrained_sampling import (
 )
 from pidrei_ai.api.github_copilot_headers import build_copilot_dynamic_headers, has_copilot_vision_input
 from pidrei_ai.api.simple_options import adjust_max_tokens_for_thinking, build_base_options, clamp_max_tokens_to_context
-from pidrei_ai.api.strict_tool_limits import (
-    has_exceeded_strict_tool_limits,
-    is_strict_tool_limit_error_message,
-    mark_strict_tool_limits_exceeded,
+from pidrei_ai.api.strict_tool_rejections import (
+    StrictToolRejectionReason,
+    have_strict_tools_been_rejected,
+    mark_strict_tools_rejected,
+    strict_tool_rejection_reason,
 )
 from pidrei_ai.api.transform_messages import split_error_tool_result_images, transform_messages
 from pidrei_ai.auth.anthropic_federation import (
@@ -932,6 +933,13 @@ def _append_input_transformations_diagnostic(output: AssistantMessageBuilder, tr
     )
 
 
+# Stop reason of Claude 5.6 and later when its output cannot match a strict tool schema or output format. The reply
+# holds only thinking, text before the failure, or nothing; Anthropic advises discarding it and sending the request
+# again.
+# https://platform.claude.com/docs/en/build-with-claude/structured-outputs/output-that-never-matches
+_SCHEMA_ENFORCEMENT_FAILED = "schema_enforcement_failed"
+
+
 def _map_stop_reason(reason: str, stop_details: dict | None) -> tuple[StopReason, str | None]:
     if reason == "end_turn":
         return "stop", None
@@ -948,6 +956,11 @@ def _map_stop_reason(reason: str, stop_details: dict | None) -> tuple[StopReason
         return "stop", None
     if reason == "sensitive":  # Content flagged by safety filters
         return "error", "Provider stopped with: sensitive"
+    if reason == _SCHEMA_ENFORCEMENT_FAILED:
+        return "error", (
+            f"Claude's output did not match a strict schema ({_SCHEMA_ENFORCEMENT_FAILED}); "
+            "the request can be sent again"
+        )
     # Handle unknown stop reasons loudly (the API may add new values).
     raise RuntimeError(f"Unhandled stop reason: {reason}")
 
@@ -1038,7 +1051,7 @@ def stream(
                     on_error_response=lambda error_response: maybe_call(opts.on_response, error_response, model),
                 )
 
-            disable_preferred_strict_tools = has_exceeded_strict_tool_limits(opts.session_id)
+            disable_preferred_strict_tools = have_strict_tools_been_rejected(opts.session_id)
             # The thread request that produced the response; None when no `thread` was sent.
             thread: _PreparedThreadRequest | None = None
             while True:
@@ -1070,22 +1083,23 @@ def stream(
                     break
                 except AnthropicApiError as error:
                     # Only downgrade a rejected request, never an already-started stream.
+                    reason = _strict_tool_error_reason(error)
                     if (
                         (opts.cancel is not None and opts.cancel.cancelled)
                         or disable_preferred_strict_tools
                         or not has_preferred_strict_tools
-                        or not _is_strict_tool_limit_error(error)
+                        or reason is None
                     ):
                         raise
                     disable_preferred_strict_tools = True
-                    mark_strict_tool_limits_exceeded(opts.session_id)
+                    mark_strict_tools_rejected(opts.session_id)
                     append_assistant_message_diagnostic(
                         output,
                         AssistantMessageDiagnostic(
                             type="anthropic_strict_tools_fallback",
                             timestamp=clock.now_ms(),
                             error=DiagnosticErrorInfo(message=str(error)),
-                            details={"reason": "strict_tool_limits_exceeded"},
+                            details={"reason": reason},
                         ),
                     )
 
@@ -1264,6 +1278,18 @@ def stream(
 
             if output.stop_reason == "pending":
                 raise RuntimeError("Anthropic stream ended without a stop reason")
+            if output.raw_stop_reason == _SCHEMA_ENFORCEMENT_FAILED and has_preferred_strict_tools:
+                # The reply is unusable and must be sent again (the error is retryable). Its preferred strict tools go
+                # non-strict from now on, so the next attempt cannot fail the same way.
+                mark_strict_tools_rejected(opts.session_id)
+                append_assistant_message_diagnostic(
+                    output,
+                    AssistantMessageDiagnostic(
+                        type="anthropic_strict_tools_fallback",
+                        timestamp=clock.now_ms(),
+                        details={"reason": "schema_enforcement_failed"},
+                    ),
+                )
             if output.stop_reason in ("aborted", "error"):
                 raise RuntimeError(output.error_message or "An unknown error occurred")
             if thread is not None:
@@ -1740,13 +1766,13 @@ def _convert_tools(
     return converted
 
 
-def _is_strict_tool_limit_error(error: AnthropicApiError) -> bool:
-    """A 400 `invalid_request_error` rejecting the strict tool set for its size or unions."""
+def _strict_tool_error_reason(error: AnthropicApiError) -> StrictToolRejectionReason | None:
+    """Why a 400 `invalid_request_error` rejects the request's strict tools, or None for any other error."""
     body_error = (error.error or {}).get("error")
     error_type = body_error.get("type") if isinstance(body_error, dict) else None
-    return (
-        error.status == 400 and error_type == "invalid_request_error" and is_strict_tool_limit_error_message(str(error))
-    )
+    if error.status != 400 or error_type != "invalid_request_error":
+        return None
+    return strict_tool_rejection_reason(str(error))
 
 
 def _find_fallback_cost(model: Model, served_model: str) -> ModelCost | None:

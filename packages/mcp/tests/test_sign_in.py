@@ -24,6 +24,7 @@ from mcp_authorization_server import (
 )
 from mcp_helpers import loopback_servers
 
+from pidrei_mcp import default_fetch
 from pidrei_mcp.oauth import (
     McpAuthorizationResponse,
     McpClientMetadataDocuments,
@@ -159,6 +160,27 @@ async def test_refreshes_the_stored_tokens_instead_of_redirecting(monkeypatch):
         assert len(server.authorizations) == 1
         assert server.token_requests[1]["grant_type"] == "refresh_token"
         assert (await options.store.load())["tokens"]["access_token"] == "access-2"
+
+
+@pytest.mark.tonio
+async def test_sends_every_request_through_the_given_fetch(monkeypatch):
+    async with loopback_servers(monkeypatch) as servers:
+        server = await start_authorization_server(servers)
+        requested: list[str] = []
+
+        def fetch(url: str, *, method: str = "GET", **init):
+            requested.append(f"{method} {parse_url(url).pathname}")
+            return default_fetch(url, method=method, **init)
+
+        options = _options(server, fetch=fetch)
+        await _sign_in(options)
+        assert await start_mcp_sign_in(options) == {"kind": "authorized"}
+
+        # Discovery, registration, the code exchange and the refresh: none went around it.
+        posts = [line for line in requested if line.startswith("POST ")]
+        assert len(posts) == len(server.registrations) + len(server.token_requests)
+        assert any("/.well-known/" in line for line in requested)
+        assert _grant_types(server) == ["authorization_code", "refresh_token"]
 
 
 @pytest.mark.tonio

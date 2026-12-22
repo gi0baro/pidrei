@@ -29,6 +29,9 @@ class EditCallRenderComponent(Box):
         self.preview_args_key: str | None = None
         self.preview_pending = False
         self.settled_error = False
+        # (args key, preview), left by the spawned computation. The fields above are written only under
+        # the UI state lock: `_render_call` copies it in.
+        self.computed_preview: tuple[str | None, EditDiffResult | EditDiffError] | None = None
 
 
 def _get_edit_call_render_component(state: dict, last_component) -> EditCallRenderComponent:
@@ -169,6 +172,11 @@ def _render_call(args, theme, context):
         component.preview_pending = False
         component.settled_error = False
 
+    # A preview that finishes after the result is dropped: the result has cleared `preview_pending`.
+    computed = component.computed_preview
+    if computed is not None and computed[0] == args_key and component.preview_pending:
+        _set_edit_preview(component, computed[1], args_key)
+
     if context["argsComplete"] and preview_input and component.preview is None and not component.preview_pending:
         component.preview_pending = True
         request_key = args_key
@@ -176,9 +184,8 @@ def _render_call(args, theme, context):
 
         async def compute_preview() -> None:
             preview = await compute_edits_diff(preview_input["path"], edits, context["cwd"])
-            if component.preview_args_key == request_key:
-                _set_edit_preview(component, preview, request_key)
-                context["invalidate"]()
+            component.computed_preview = (request_key, preview)
+            context["invalidate"]()
 
         tonio.spawn.without_tracking(compute_preview())
 

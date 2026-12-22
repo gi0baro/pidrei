@@ -157,6 +157,26 @@ def _cancelled(options: ProviderRequestOptions | None) -> bool:
     return options is not None and options.cancel is not None and options.cancel.cancelled
 
 
+def _filter_catalog(all_models: list[Model], approved: list[Model]) -> list[Model]:
+    """The models of the catalog ``all_models`` whose provider and id are in
+    ``approved`` (pi: `filteredCatalog`).
+
+    Both models.json and a provider refresh can change the catalog before an
+    availability check runs. Cancellation does not roll those changes back.
+    Keep eligibility by provider and id, not by model object: a removed id
+    disappears, a retained id uses its current definition, and a new id waits
+    for approval. Unlike `_update_model_snapshot()`, this never infers
+    eligibility from configured auth.
+
+    The caller reads the catalog before it takes `_availability_guard`, as
+    every snapshot write does: reading it can run extension code
+    (`modify_models`, a native provider's `get_models`), which must not run
+    under that lock.
+    """
+    ids = {(model.provider, model.id) for model in approved}
+    return [model for model in all_models if (model.provider, model.id) in ids]
+
+
 def _unwrap_spawn_error(error: Exception) -> Exception:
     """tonio surfaces child failures as ExceptionGroup('SpawnExceptionGroup');
     pi's contract exposes the underlying error — unwrap single-child groups."""
@@ -339,6 +359,8 @@ class ModelRuntime:
         # it — so no run happens after an awaited refresh unless state
         # actually changed since that refresh began.
         self._refresh_requested = False
+        # Cancelled by dispose(), so a replaced runtime starts no new OAuth refresh.
+        self._lifetime = CancelToken()
         # Published composition epoch; see _CompositionEpoch. Seeded here so
         # readers never observe a missing epoch, republished by every
         # composition mutation.
@@ -534,13 +556,13 @@ class ModelRuntime:
             auth = dict(checks)
             configured_providers = {provider_id for provider_id, check in checks if check is not None}
             stored_providers = {entry.provider_id for entry in credentials}
-            available_models = list(available)
             inflight = frozenset(self._provider_availability_inflight)
             if inflight:
                 # These providers belong to a credential-driven pass that has
                 # not published yet; carry their current state through
                 # untouched rather than overwrite it with this pass's reading
-                # (see the note on `_provider_availability_inflight`).
+                # (see the note on `_provider_availability_inflight`). Their
+                # models are carried by id, with the current definitions.
                 previous = self._snapshot
                 for provider_id in inflight:
                     auth.pop(provider_id, None)
@@ -552,18 +574,15 @@ class ModelRuntime:
                         configured_providers.add(provider_id)
                     if provider_id in previous.stored_providers:
                         stored_providers.add(provider_id)
-                available_by_id = {
-                    (model.provider, model.id): model
-                    for model in [
-                        *[model for model in available_models if model.provider not in inflight],
+                available_models = _filter_catalog(
+                    all_models,
+                    [
+                        *[model for model in available if model.provider not in inflight],
                         *[model for model in previous.available if model.provider in inflight],
-                    ]
-                }
-                available_models = [
-                    available_by_id[(model.provider, model.id)]
-                    for model in all_models
-                    if (model.provider, model.id) in available_by_id
-                ]
+                    ],
+                )
+            else:
+                available_models = list(available)
             self._snapshot = _Snapshot(
                 all=all_models,
                 available=available_models,
@@ -597,7 +616,8 @@ class ModelRuntime:
             raise unwrapped from error
 
     async def _refresh_provider_availability(self, provider_id: str, cancel: CancelToken) -> None:
-        """One credential-driven availability pass for ``provider_id``.
+        """One credential-driven availability pass for ``provider_id``. It can
+        change eligibility only for that provider.
 
         pi drops the older of two overlapping passes by provider seq. That is
         safe on one loop: the pass that bumps last is always the one that
@@ -649,20 +669,10 @@ class ModelRuntime:
                     stored_providers.add(provider_id)
                 else:
                     stored_providers.discard(provider_id)
-                available_by_id = {
-                    (model.provider, model.id): model
-                    for model in [
-                        *[model for model in self._snapshot.available if model.provider != provider_id],
-                        *available,
-                    ]
-                }
+                others = [model for model in self._snapshot.available if model.provider != provider_id]
                 self._snapshot = _Snapshot(
                     all=all_models,
-                    available=[
-                        available_by_id[(model.provider, model.id)]
-                        for model in all_models
-                        if (model.provider, model.id) in available_by_id
-                    ],
+                    available=_filter_catalog(all_models, [*others, *available]),
                     configured_providers=configured_providers,
                     stored_providers=stored_providers,
                     auth=auth_by_provider,
@@ -812,15 +822,20 @@ class ModelRuntime:
     ) -> AuthResult | None:
         overrides = overrides if overrides is not None else ModelRuntimeAuthOverrides()
         if isinstance(provider_or_model, str):
-            return await self._models.get_auth(
-                provider_or_model,
-                AuthResolutionOverrides(
-                    api_key=overrides.api_key,
-                    env=overrides.env,
-                    min_oauth_validity_ms=overrides.min_oauth_validity_ms,
-                    cancel=overrides.cancel,
-                ),
-            )
+            # Auth resolution refreshes an expiring OAuth token, so it stops with the runtime.
+            combined = combine_cancel_tokens(overrides.cancel, self._lifetime)
+            try:
+                return await self._models.get_auth(
+                    provider_or_model,
+                    AuthResolutionOverrides(
+                        api_key=overrides.api_key,
+                        env=overrides.env,
+                        min_oauth_validity_ms=overrides.min_oauth_validity_ms,
+                        cancel=combined.token,
+                    ),
+                )
+            finally:
+                combined.cleanup()
         provider = self._models.get_provider(provider_or_model.provider)
         if provider is None:
             return None
@@ -837,16 +852,21 @@ class ModelRuntime:
         the provider the caller will stream with cannot come from different
         composition passes."""
         composition = self._composition
-        resolution = await self._models.get_auth_for_provider(
-            provider,
-            model,
-            AuthResolutionOverrides(
-                api_key=overrides.api_key,
-                env=overrides.env,
-                min_oauth_validity_ms=overrides.min_oauth_validity_ms,
-                cancel=overrides.cancel,
-            ),
-        )
+        # Stops with the runtime, as `get_auth`'s string path does; requests come here directly.
+        combined = combine_cancel_tokens(overrides.cancel, self._lifetime)
+        try:
+            resolution = await self._models.get_auth_for_provider(
+                provider,
+                model,
+                AuthResolutionOverrides(
+                    api_key=overrides.api_key,
+                    env=overrides.env,
+                    min_oauth_validity_ms=overrides.min_oauth_validity_ms,
+                    cancel=combined.token,
+                ),
+            )
+        finally:
+            combined.cleanup()
         if resolution is None:
             return None
         configured_headers = await resolve_configured_model_headers(
@@ -924,7 +944,6 @@ class ModelRuntime:
             refresh_error = result.errors.get(provider_id)
             if refresh_error is not None:
                 raise refresh_error
-            self._update_model_snapshot()
             await self._refresh_provider_availability(provider_id, cancel)
         except Exception as cause:
             raise CredentialSynchronizationError(provider_id, operation, credential, cause=cause)
@@ -958,6 +977,28 @@ class ModelRuntime:
         """Wait until credential writes already in progress finish, such as an OAuth refresh started by a
         background catalog refresh. Call before the process exits so a rotated token is not lost."""
         return self._credentials.settled()
+
+    def dispose(self) -> Awaitable[None]:
+        """Retire this runtime when a session replaces it: its catalog refreshes and auth resolution stop,
+        so it starts no new OAuth refresh. The awaitable resolves when credential writes in progress have
+        finished. pi-ai finishes and saves an OAuth refresh whose token request has started even when it is
+        aborted, so exiting after this does not lose a rotated refresh token (#11692)."""
+        writes = self.retire()
+
+        async def settled() -> None:
+            for write in writes:
+                await write.wait()
+
+        return settled()
+
+    def retire(self) -> tuple[tonio.Event, ...]:
+        """`dispose()`'s synchronous half, for a caller that cannot await: stop the runtime and return the
+        credential writes in progress, one Event each, set when it ends."""
+        # Cancel first, then read the writes. A refresh registers its write before it checks the token
+        # under the store's lock, so one that saw "not cancelled" is in what is read here, and any other
+        # sends no token request.
+        self._lifetime.cancel()
+        return self._credentials.pending_modifications()
 
     def list_credentials(self, options: AuthOperationOptions | None = None) -> Awaitable[list[CredentialInfo]]:
         return self._credentials.list(options)
@@ -1187,7 +1228,18 @@ class ModelRuntime:
             # pi: `options.allowNetwork ?? this.modelNetworkEnabled`, also when the caller passes
             # other options: an offline runtime does not fetch for a provider-scoped refresh.
             options = replace(options, allow_network=self._model_network_enabled)
-        cancel = options.cancel
+        if self._lifetime.cancelled:
+            return ModelsRefreshResult(aborted=True, errors={})
+        # A catalog refresh resolves (and so refreshes) expired OAuth credentials; it stops with the runtime.
+        combined = combine_cancel_tokens(options.cancel, self._lifetime)
+        try:
+            return await self._run_refresh(replace(options, cancel=combined.token), combined.token, _requested_only)
+        finally:
+            combined.cleanup()
+
+    async def _run_refresh(
+        self, options: ModelsRefreshOptions, cancel: CancelToken, requested_only: bool
+    ) -> ModelsRefreshResult:
         if options.providers is not None:
             # Provider-scoped refreshes must interleave freely (pi runs each
             # login/logout synchronization concurrently); cross-refresh
@@ -1198,11 +1250,23 @@ class ModelRuntime:
                 self._publish_composition()
                 for provider_id in dict.fromkeys(options.providers):
                     self._recompose_provider(provider_id)
-                self._update_model_snapshot()
             result = await self._models.refresh(options)
             errors = dict(result.errors)
+            # The catalog is read under the composition guard, as the snapshot
+            # update this replaces was, and before the availability guard.
             with self._composition_guard:
-                self._update_model_snapshot()
+                all_models = list(self._models.get_models())
+                with self._availability_guard:
+                    if options.providers:
+                        # pi's checks below supersede an older full pass in the same
+                        # synchronous run as this publish. Here they start later, and
+                        # that pass could put the old models back in between.
+                        self._availability_refresh_seq += 1
+                    self._snapshot = replace(
+                        self._snapshot,
+                        all=all_models,
+                        available=_filter_catalog(all_models, self._snapshot.available),
+                    )
         else:
             # One full refresh at a time: rebuild, registry refresh and snapshot
             # must see one provider generation (see `_refresh_serial` in __init__).
@@ -1214,7 +1278,7 @@ class ModelRuntime:
                 # full run re-checks here: its request is already satisfied,
                 # and rebuilding again would supersede (cancel) provider
                 # refreshes that started after that run returned.
-                if _requested_only and not self._refresh_requested:
+                if requested_only and not self._refresh_requested:
                     return ModelsRefreshResult(aborted=False, errors={})
                 self._refresh_requested = False
                 config = await ModelConfig.load(self._models_path)
@@ -1229,9 +1293,9 @@ class ModelRuntime:
 
             async def refresh_one_availability(provider_id: str) -> None:
                 try:
-                    await self._refresh_provider_availability(provider_id, operation_cancel(cancel))
+                    await self._refresh_provider_availability(provider_id, cancel)
                 except Exception as error:
-                    if cancel is None or not cancel.cancelled:
+                    if not cancel.cancelled:
                         errors[provider_id] = error
 
             unique_providers = list(dict.fromkeys(options.providers))
@@ -1242,9 +1306,7 @@ class ModelRuntime:
                 await self._queue_availability_refresh(cancel)
             except Exception:
                 pass  # Availability errors are recorded by the latest pass; refreshed models remain usable.
-        return ModelsRefreshResult(
-            aborted=result.aborted or (cancel.cancelled if cancel is not None else False), errors=errors
-        )
+        return ModelsRefreshResult(aborted=result.aborted or cancel.cancelled, errors=errors)
 
     def register_native_provider(self, provider: Provider) -> None:
         if not provider.id.strip():

@@ -7,10 +7,6 @@ from catalog.reasoning import get_effort_thinking_level_map
 from catalog.sources.models_dev import ModelsDevModel, models_dev_cost, models_dev_models_of_type
 
 
-# Tool-call streaming (`tool_stream`) is rejected by the GLM-4.5 generation.
-_TOOL_STREAM_UNSUPPORTED_MODEL_IDS = frozenset({"glm-4.5", "glm-4.5-air", "glm-4.5-flash", "glm-4.5v"})
-
-
 def zai_coding_plan_models(ctx: ProviderContext, source: str, base_url: str) -> list[ChatModel]:
     """The Z.AI coding plans. The international and China plans list the same models."""
     # Coding-plan entries carry plan prices; show the pay-as-you-go API rates.
@@ -18,8 +14,6 @@ def zai_coding_plan_models(ctx: ProviderContext, source: str, base_url: str) -> 
 
     def map_model(model: ChatModel, source: ModelsDevModel) -> ChatModel:
         thinking_level_map = get_effort_thinking_level_map(source.reasoning_options or [])
-        if thinking_level_map is not None and model["id"] in ("glm-5.2", "glm-5.2-highspeed"):
-            thinking_level_map["off"] = "none"
         api_model = api_models.get(model["id"])
         return {
             **model,
@@ -30,7 +24,7 @@ def zai_coding_plan_models(ctx: ProviderContext, source: str, base_url: str) -> 
             "compat": {
                 "thinkingFormat": "zai",
                 **({"supportsReasoningEffort": True} if thinking_level_map is not None else {}),
-                **({"zaiToolStream": True} if model["id"] not in _TOOL_STREAM_UNSUPPORTED_MODEL_IDS else {}),
+                "zaiToolStream": True,
             },
         }
 

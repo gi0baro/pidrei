@@ -11,8 +11,9 @@ from collections.abc import Iterable
 __all__ = ["fuzzy_filter", "fuzzy_match"]
 
 _WORD_BOUNDARY_RE = re.compile(r"[\s\-_./:]")
-_ALPHA_NUMERIC_RE = re.compile(r"^(?P<letters>[a-z]+)(?P<digits>[0-9]+)$")
-_NUMERIC_ALPHA_RE = re.compile(r"^(?P<digits>[0-9]+)(?P<letters>[a-z]+)$")
+_ANCHOR_RE = re.compile(r"[a-z]{2,}|[0-9]{2,}")
+_ALPHA_NUMERIC_RE = re.compile(r"^([a-z]+)([0-9]+)$")
+_NUMERIC_ALPHA_RE = re.compile(r"^([0-9]+)([a-z]+)$")
 _TOKEN_SPLIT_RE = re.compile(r"[\s/]+")
 
 
@@ -44,6 +45,19 @@ def _score_positions(text_lower: str, positions: Iterable[int]) -> float:
     return score
 
 
+def _align_from(normalized_query: str, text_lower: str, start: int) -> list[int] | None:
+    """Greedy alignment from `start`: each query character at its first occurrence after the
+    previous one. None when a character is missing."""
+    positions: list[int] = []
+    for char in normalized_query:
+        i = text_lower.find(char, start)
+        if i == -1:
+            return None
+        positions.append(i)
+        start = i + 1
+    return positions
+
+
 def _match_query(normalized_query: str, text_lower: str) -> dict:
     if len(normalized_query) == 0:
         return {"matches": True, "score": 0}
@@ -51,25 +65,27 @@ def _match_query(normalized_query: str, text_lower: str) -> dict:
     if len(normalized_query) > len(text_lower):
         return {"matches": False, "score": 0}
 
-    # Greedy alignment: each query character at its first occurrence after the previous one.
-    positions: list[int] = []
-    last_match_index = -1
-    for char in normalized_query:
-        i = text_lower.find(char, last_match_index + 1)
-        if i == -1:
-            return {"matches": False, "score": 0}
-        positions.append(i)
-        last_match_index = i
+    positions = _align_from(normalized_query, text_lower, 0)
+    if positions is None:
+        return {"matches": False, "score": 0}
 
     score = _score_positions(text_lower, positions)
 
-    # The greedy alignment can scatter the query over an earlier, unrelated part of the text,
-    # e.g. "opus" in "openrouter openrouter/anthropic/claude-opus" takes o, p, u from "openrouter".
-    # Also score every contiguous occurrence and keep the best alignment.
-    start = text_lower.find(normalized_query)
+    # The greedy alignment can scatter the query over an earlier, unrelated part of the text:
+    # "opus" in "openrouter openrouter/anthropic/claude-opus" takes o, p, u from "openrouter", and
+    # "opus55" in "anthropic anthropic/claude-opus-5-5" takes o, p from "anthropic" and u from "claude".
+    # Also align from every occurrence of an anchor and keep the best score. The anchor is the query's
+    # leading run of at least two letters or digits ("opus" for "opus55"), else the whole query.
+    # Every contiguous occurrence of the query starts with the anchor, so it is among these alignments.
+    anchor_match = _ANCHOR_RE.match(normalized_query)
+    anchor = anchor_match.group() if anchor_match is not None else normalized_query
+    start = text_lower.find(anchor, positions[0] + 1)
     while start != -1:
-        score = min(score, _score_positions(text_lower, range(start, start + len(normalized_query))))
-        start = text_lower.find(normalized_query, start + 1)
+        positions = _align_from(normalized_query, text_lower, start)
+        if positions is None:
+            break
+        score = min(score, _score_positions(text_lower, positions))
+        start = text_lower.find(anchor, start + 1)
 
     if normalized_query == text_lower:
         score -= 100
@@ -83,26 +99,21 @@ def fuzzy_match(query: str, text: str) -> dict:
     text_lower = text.lower()
 
     primary_match = _match_query(query_lower, text_lower)
-    if primary_match["matches"]:
+
+    # Also try the swapped query when the query matches: in a long text it nearly always matches
+    # somewhere, e.g. "55opus" takes 5, 5 from "sonnet-5-5" and o, p, u, s from the words after it.
+    parts = _ALPHA_NUMERIC_RE.match(query_lower) or _NUMERIC_ALPHA_RE.match(query_lower)
+    if parts is None:
         return primary_match
 
-    alpha_numeric_match = _ALPHA_NUMERIC_RE.match(query_lower)
-    numeric_alpha_match = _NUMERIC_ALPHA_RE.match(query_lower)
-    if alpha_numeric_match is not None:
-        swapped_query = f"{alpha_numeric_match.group('digits')}{alpha_numeric_match.group('letters')}"
-    elif numeric_alpha_match is not None:
-        swapped_query = f"{numeric_alpha_match.group('letters')}{numeric_alpha_match.group('digits')}"
-    else:
-        swapped_query = ""
-
-    if not swapped_query:
-        return primary_match
-
-    swapped_match = _match_query(swapped_query, text_lower)
+    swapped_match = _match_query(f"{parts[2]}{parts[1]}", text_lower)
     if not swapped_match["matches"]:
         return primary_match
 
-    return {"matches": True, "score": swapped_match["score"] + 5}
+    swapped_score = swapped_match["score"] + 5
+    if primary_match["matches"] and primary_match["score"] <= swapped_score:
+        return primary_match
+    return {"matches": True, "score": swapped_score}
 
 
 def fuzzy_filter(items: list, query: str, get_text, get_penalty=None) -> list:

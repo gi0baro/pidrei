@@ -529,6 +529,10 @@
         "codeBlockIndent": {
           "type": "string",
           "default": "  "
+        },
+        "showLinkUrls": {
+          "type": "boolean",
+          "default": false
         }
       }
     },

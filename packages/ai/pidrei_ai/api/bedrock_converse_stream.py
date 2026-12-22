@@ -57,10 +57,10 @@ from pidrei_ai.api.simple_options import (
     clamp_max_tokens_to_context,
     clamp_reasoning,
 )
-from pidrei_ai.api.strict_tool_limits import (
-    has_exceeded_strict_tool_limits,
-    is_strict_tool_limit_error_message,
-    mark_strict_tool_limits_exceeded,
+from pidrei_ai.api.strict_tool_rejections import (
+    have_strict_tools_been_rejected,
+    mark_strict_tools_rejected,
+    strict_tool_rejection_reason,
 )
 from pidrei_ai.api.transform_messages import split_error_tool_result_images, transform_messages
 from pidrei_ai.builders import (
@@ -299,7 +299,7 @@ def stream(
             initial_system_prompt = (
                 get_system_message_text(initial_system_message) if initial_system_message is not None else None
             )
-            disable_preferred_strict_tools = has_exceeded_strict_tool_limits(opts.session_id)
+            disable_preferred_strict_tools = have_strict_tools_been_rejected(opts.session_id)
             while True:
                 tool_config, has_preferred_strict_tools = convert_tool_config(
                     get_current_tools(normalized_context.messages),
@@ -328,23 +328,24 @@ def stream(
                 except BedrockRuntimeServiceException as error:
                     # Bedrock checks the tool schemas before it starts the stream, so a retry never repeats
                     # streamed output.
+                    reason = strict_tool_rejection_reason(str(error))
                     if (
                         (opts.cancel is not None and opts.cancel.cancelled)
                         or disable_preferred_strict_tools
                         or not has_preferred_strict_tools
                         or error.name != "ValidationException"
-                        or not is_strict_tool_limit_error_message(str(error))
+                        or reason is None
                     ):
                         raise
                     disable_preferred_strict_tools = True
-                    mark_strict_tool_limits_exceeded(opts.session_id)
+                    mark_strict_tools_rejected(opts.session_id)
                     append_assistant_message_diagnostic(
                         output,
                         AssistantMessageDiagnostic(
                             type="bedrock_strict_tools_fallback",
                             timestamp=clock.now_ms(),
                             error=DiagnosticErrorInfo(message=str(error)),
-                            details={"reason": "strict_tool_limits_exceeded"},
+                            details={"reason": reason},
                         ),
                     )
             response_request_id = _normalize_diagnostic_value(response.metadata.request_id)

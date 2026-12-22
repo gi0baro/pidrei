@@ -1,6 +1,5 @@
 """Mirror of pi coding-agent src/core/tools/edit.ts."""
 
-import errno
 import json
 from dataclasses import dataclass
 from typing import Any
@@ -15,13 +14,14 @@ from ...utils.text import split_bom
 from ..extensions.types import ToolDefinition
 from .edit_diff import (
     Edit,
+    access_error_text,
     apply_edits_to_normalized_content,
     apply_replacements_to_original,
     generate_edit_diff,
     normalize_to_lf,
 )
-from .file_mutation_queue import resolve_mutation_queue_key, with_file_mutation_queue
-from .path_utils import resolve_to_cwd
+from .file_mutation_queue import with_file_mutation_queues
+from .path_utils import find_file, read_candidates
 from .renderers.edit import edit_renderers
 from .tool_definition_wrapper import WrappedDefinitionTool, wrap_tool_definition
 
@@ -86,7 +86,10 @@ class LocalEditOperations:
         await fs.Path(absolute_path).write_text(content, encoding="utf-8", newline="")
 
     async def access(self, absolute_path: str) -> None:
-        """Check the file is readable and writable (raise if not)."""
+        """Check the file is readable and writable (raise if not). Custom
+        operations raise `FileNotFoundError` for a path that names nothing:
+        only then does the tool try the path's other spellings (Unicode
+        spaces, macOS screenshot names)."""
 
         def check_blocking() -> None:
             with open(absolute_path, "rb"):
@@ -143,23 +146,14 @@ def _validate_edit_input(params: dict) -> tuple[str, list[Edit]]:
     return params["path"], [Edit(old_text=edit["oldText"], new_text=edit["newText"]) for edit in edits]
 
 
-def _errno_code(error: Exception) -> str | None:
-    if isinstance(error, OSError) and error.errno is not None:
-        return errno.errorcode.get(error.errno)
-    return None
-
-
-def edit_access_error_message(error: Exception) -> str:
-    code = _errno_code(error)
-    return f"Error code: {code}" if code else f"{type(error).__name__}: {error}"
-
-
 def create_edit_tool_definition(cwd: str, *, operations: Any = None) -> ToolDefinition:
     ops = operations if operations is not None else LocalEditOperations()
 
-    async def execute(_tool_call_id, params, cancel=None, _on_update=None, ctx=None):
+    # A plain function: the call itself takes the place in the mutation queue,
+    # so mutations of one file run in the order the model wrote them.
+    def execute(_tool_call_id, params, cancel=None, _on_update=None, ctx=None):
         path, edits = _validate_edit_input(params)
-        absolute_path = resolve_to_cwd(path, (ctx.cwd if ctx is not None else None) or cwd)
+        candidates = read_candidates(path, (ctx.cwd if ctx is not None else None) or cwd)
 
         async def run():
             # Do not release the mutation queue while an in-flight filesystem
@@ -170,13 +164,12 @@ def create_edit_tool_definition(cwd: str, *, operations: Any = None) -> ToolDefi
 
             throw_if_aborted()
 
-            # Check if file exists.
-            try:
-                await ops.access(absolute_path)
-            except Exception as error:
-                throw_if_aborted()
-                raise Exception(f"Could not edit file: {path}. {edit_access_error_message(error)}.")
+            # Find the file and check it exists and is writable. Messages and the patch name the spelling found.
+            lookup = await find_file(candidates, ops.access, "local" if operations is None else "custom", cancel)
             throw_if_aborted()
+            shown, absolute_path = lookup.candidate.spelling, lookup.candidate.absolute_path
+            if lookup.error is not None:
+                raise Exception(f"Could not edit file: {shown}. {access_error_text(lookup.error)}.")
 
             # Read the file.
             buffer = await ops.read_file(absolute_path)
@@ -186,9 +179,9 @@ def create_edit_tool_definition(cwd: str, *, operations: Any = None) -> ToolDefi
             # Strip BOM before matching. The model will not include an invisible BOM in oldText.
             bom, content = split_bom(raw_content)
             normalized_content = normalize_to_lf(content)
-            applied = apply_edits_to_normalized_content(normalized_content, edits, path)
+            applied = apply_edits_to_normalized_content(normalized_content, edits, shown)
             # Diff before writing, so diff computation cannot fail after the write.
-            edit_diff = generate_edit_diff(path, applied.base_content, applied.new_content, applied.replacements)
+            edit_diff = generate_edit_diff(shown, applied.base_content, applied.new_content, applied.replacements)
             throw_if_aborted()
 
             # Splice into the original text, so untouched lines keep their line endings. Without any CR
@@ -202,14 +195,15 @@ def create_edit_tool_definition(cwd: str, *, operations: Any = None) -> ToolDefi
             throw_if_aborted()
 
             return AgentToolResult(
-                content=[TextContent(text=f"Successfully replaced {len(edits)} block(s) in {path}.")],
+                content=[TextContent(text=f"Successfully replaced {len(edits)} block(s) in {shown}.")],
                 details=EditToolDetails(
                     diff=edit_diff.diff, patch=edit_diff.patch, first_changed_line=edit_diff.first_changed_line
                 ),
             )
 
-        queue_key = await resolve_mutation_queue_key(absolute_path)
-        return await with_file_mutation_queue(absolute_path, run, queue_key=queue_key)
+        # Queued on every place the path may name: the lookup runs inside, so an edit and a later write of
+        # one file never swap, and other files' mutations don't wait for it.
+        return with_file_mutation_queues([candidate.absolute_path for candidate in candidates], run)
 
     return ToolDefinition(
         name="edit",

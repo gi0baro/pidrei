@@ -1652,6 +1652,34 @@ def test_should_use_osc8_for_mailto_links_when_terminal_supports_hyperlinks(capa
     assert "\x1b]8;;\x1b\\" in joined, "Should contain OSC 8 close sequence"
 
 
+def test_should_render_links_without_an_openable_target_as_plain_text_with_the_target(capabilities_reset):
+    set_capabilities({"images": None, "trueColor": False, "hyperlinks": True})
+    theme = {**default_markdown_theme, "link": lambda text: f"<{text}>"}
+    output = "".join(Markdown("[notes](_trash/notes.md) and [\u2026](\u2026)", 0, 0, theme).render(80))
+
+    assert "\x1b]8;;" not in output, "Should not emit a hyperlink"
+    assert "<" not in output, "Should not style as link"
+    assert strip_ansi(output).rstrip() == "notes (_trash/notes.md) and \u2026"
+
+
+def test_should_hyperlink_the_url_returned_by_resolve_link(capabilities_reset):
+    set_capabilities({"images": None, "trueColor": False, "hyperlinks": True})
+    theme = {**default_markdown_theme, "resolveLink": lambda href: f"file:///repo/{href}"}
+    output = "".join(Markdown("[notes](notes.md)", 0, 0, theme).render(80))
+
+    assert "\x1b]8;;file:///repo/notes.md\x1b\\" in output
+    assert strip_ansi(_OSC8_RE.sub("", output)).rstrip() == "notes"
+
+
+def test_should_print_link_targets_next_to_clickable_links_when_show_link_urls_is_set(capabilities_reset):
+    set_capabilities({"images": None, "trueColor": False, "hyperlinks": True})
+    theme = {**default_markdown_theme, "showLinkUrls": True}
+    output = "".join(Markdown("[Pi](https://pi.dev/) https://example.com", 0, 0, theme).render(80))
+
+    assert "\x1b]8;;https://pi.dev/\x1b\\" in output
+    assert strip_ansi(_OSC8_RE.sub("", output)).rstrip() == "Pi (https://pi.dev/) https://example.com"
+
+
 def test_should_use_osc8_for_bare_urls_when_terminal_supports_hyperlinks(capabilities_reset):
     set_capabilities({"images": None, "trueColor": False, "hyperlinks": True})
     markdown = Markdown("Visit https://example.com for more", 0, 0, default_markdown_theme)

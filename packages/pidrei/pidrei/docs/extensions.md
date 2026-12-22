@@ -3203,10 +3203,6 @@ section with no tool name prefix or grouping. Each guideline must name the
 tool it refers to — avoid "Use this tool when..." because the model cannot
 tell which tool "this" means. Write "Use my_tool when..." instead.
 
-Some models include the `@` prefix in tool path arguments. Built-in tools
-strip a leading `@` before resolving paths. If your custom tool accepts a
-path, normalize a leading `@` as well.
-
 Tool calls run in parallel by default. If your custom tool mutates files, wrap
 the mutation in `with_file_mutation_queue()` (from `pidrei.core.tools`) so it
 joins the same per-file queue as the built-in `edit` and `write`. Without the
@@ -3218,13 +3214,11 @@ separate changes, and one of those changes is lost.
 
 Queue the real target file, not the raw user argument: resolve it to an
 absolute path first, relative to `ctx.cwd` or your tool's working directory.
-The queue key comes from `await resolve_mutation_queue_key(path)` (in
-`pidrei.core.tools.file_mutation_queue`), which resolves the path off the
-runtime. For existing files the key goes through `realpath()`, so symlink
-aliases of the same file share one queue; for new files it is the absolute
-path, since there is nothing to resolve yet. Queue the entire mutation window
-on that path, including any read-modify-write logic, not just the final
-write:
+The helper takes that path and the function that mutates the file. It resolves
+the path itself, off the runtime: symlink aliases of an existing file never
+run at the same time, and a new file is queued by its absolute path, since
+there is nothing to resolve yet. Queue the entire mutation window on that
+path, including any read-modify-write logic, not just the final write:
 
 ```python
 import os
@@ -3232,12 +3226,10 @@ import os
 from tonio.colored import fs
 
 from pidrei.core.tools import with_file_mutation_queue
-from pidrei.core.tools.file_mutation_queue import resolve_mutation_queue_key
 
 
-async def execute(_tool_call_id, params, _cancel, _on_update, ctx):
+def execute(_tool_call_id, params, _cancel, _on_update, ctx):
     absolute_path = os.path.join(ctx.cwd, params["path"])
-    queue_key = await resolve_mutation_queue_key(absolute_path)
 
     async def mutate():
         path = fs.Path(absolute_path)
@@ -3247,11 +3239,21 @@ async def execute(_tool_call_id, params, _cancel, _on_update, ctx):
         await path.write_text(updated, encoding="utf-8")
         return AgentToolResult(content=[TextContent(text=f"Updated {params['path']}")], details={})
 
-    return await with_file_mutation_queue(absolute_path, mutate, queue_key=queue_key)
+    return with_file_mutation_queue(absolute_path, mutate)
 ```
 
 `mutate` is an async function taking no arguments. Once queued it runs to the
 end even if the calling tool is cancelled, so a write is never torn.
+
+Note that `execute` above is a plain function (`def`, not `async def`) that
+returns the helper's awaitable. The helper takes the place in the queue when it
+is called, and PiDrei calls the tools of one assistant message in the model's
+order. So a tool's mutations of a file run in the model's order only when its
+`execute` is a plain function that calls the helper before any wait, as the
+built-in `edit` and `write` do. The same goes for an `execute` that overrides
+`edit` or `write` and calls the built-in one: return its awaitable from a plain
+function. An `async def` tool works too: its mutations never overlap another
+one of the same file, but their order is not guaranteed.
 
 ### Tool definition
 
@@ -3398,7 +3400,7 @@ synchronous code (see `examples/extensions/todo.py`).
 | Field | Purpose |
 |---|---|
 | `default_active` | Set `False` to register the tool inactive; `--tools`, the `defaultTools` setting, or `pi.set_active_tools()` activates it |
-| `exposure`, `namespace`, `annotations`, `reaches_tools`, `prepare_loadout` | Control how the model and other tools reach the tool; see [Tool exposure](#tool-exposure) |
+| `exposure`, `namespace`, `annotations`, `reaches_tools`, `prepare_loadout`, `direct_call_error` | Control how the model and other tools reach the tool; see [Tool exposure](#tool-exposure) |
 | `render_shell`, `render_call`, `render_result` | Custom rendering; see [Custom rendering](#custom-rendering) |
 | `constrained_sampling` | Optional provider-side constrained sampling request for the tool's arguments, such as `JsonSchemaConstrainedSampling(strict="prefer")` from `pidrei_ai.types` |
 
@@ -3616,6 +3618,18 @@ can be read with `offset`/`limit`; without it, `read` loads the whole file
 through `read_file`. The generator should stop when `cancel` fires; `read`
 also stops consuming it then, and closes it with `aclose()` whenever it stops
 before the end.
+
+The file tools take a path as written first. When it names nothing, `read`,
+`edit`, `ls`, `grep` and `find` try the spellings a model commonly gets wrong
+(a plain space for U+202F in macOS screenshot names, U+00A0 or U+3000 for a
+plain space, decomposed accents, a curly apostrophe); `write` never does. With
+custom operations they learn that a path names nothing from `exists` returning
+`False` (`ls`, `find`), or from `access` (`read`, `edit`) or `is_directory`
+(`grep`) raising `FileNotFoundError`; any other error (`NotADirectoryError`
+included) ends the lookup and is reported for the spelling it happened on.
+Without custom operations the tools look locally by `lstat`, so a folder or a
+dangling link named as written wins too. The `test -r` above fails alike for a
+missing and an unreadable file, so its read tries no other spelling.
 
 See `examples/extensions/ssh.py` for a complete SSH example with an `--ssh`
 flag.
@@ -4158,14 +4172,21 @@ tools, the callable tools, and every registered tool, with
 `get_exposure(name)`, `get_namespace(name)` and `get_prompt_guidelines(name)`.
 It returns a `ToolLoadoutChanges` (or `None`) with replacement `descriptions`
 for declared tools (including its own) and `hidden_declarations`: active tools
-whose declarations requests leave out while they stay active and callable. The
-default system prompt leaves hidden tools out of its tool list and rules, and
-names no tool in the skills hint when the file reader is hidden, so the
-orchestrating tool should present their guidelines itself. `codemode` uses
-only this hook, `exposure`, `reaches_tools` and `ctx.execute_tool()`, so
-another tool can implement the same behavior under a different name. The
-exposure types, `ToolNamespace`, `ToolAnnotations`, `ToolLoadout` and
-`ToolLoadoutChanges` come from `pidrei.core.extensions.types`.
+whose declarations requests leave out while they stay active and callable. While
+it is active, `direct_call_error(name, loadout)`, also a plain synchronous
+function, gives the error text of the model's call of a tool the turn does not
+have, instead of `Tool <name> not found`, such as where to call a tool only
+scripts reach (`None` for a tool it knows nothing about); it is called at the
+call, with the loadout as it is then. A tool activated during the turn (by
+`tool_search` in a sequential batch) is in `loadout.declared` but still missing
+from the turn, so answer `None` for declared tools. The default system prompt
+leaves hidden tools out of its tool list and rules, and names no tool in the
+skills hint when the file reader is hidden, so the orchestrating tool should
+present their guidelines itself. `codemode` uses only these hooks, `exposure`,
+`reaches_tools` and `ctx.execute_tool()`, so another tool can implement the same
+behavior under a different name. The exposure types, `ToolNamespace`,
+`ToolAnnotations`, `ToolLoadout` and `ToolLoadoutChanges` come from
+`pidrei.core.extensions.types`.
 
 A tool that reaches other tools declares which ones a call may reach with
 `async reaches_tools(input)`: `"all"`, or the words of the input that may name
@@ -4531,9 +4552,9 @@ A provider is any object with:
 
 - `async get_suggestions(lines, cursor_line, cursor_col, options)`: returns
   `{"items": [...], "prefix": ...}`, or `None` for no suggestions. Items are
-  dicts with `value`, `label` and an optional `description`.
-  `options["signal"]` is a `CancelToken`, cancelled when the request is
-  superseded.
+  dicts with `value`, `label` and an optional `description` and `trigger`
+  (below). `options["signal"]` is a `CancelToken`, cancelled when the request
+  is superseded.
 - `apply_completion(lines, cursor_line, cursor_col, item, prefix)`
   (synchronous): returns `{"lines", "cursorLine", "cursorCol"}`.
 - optionally `should_trigger_file_completion(lines, cursor_line, cursor_col)`
@@ -4544,6 +4565,19 @@ The usual pattern: inspect the text before the cursor, return your own
 suggestions when your extension's syntax matches, delegate to
 `current.get_suggestions(...)` otherwise, and delegate `apply_completion(...)`
 unless you need custom insertion.
+
+An item's optional `trigger` names leading characters of its `value` that only
+opened the completion. The editor removes them from the text when the item is
+applied, and puts them back in the `lines` it passes to `get_suggestions`,
+`apply_completion` and `should_trigger_file_completion` while the cursor stays
+in the inserted token, so your provider sees the text it completed and can
+continue there. `apply_completion` must replace only the `prefix` before the
+cursor and keep the rest of the line; the editor relies on that to map the
+result back to its text. The built-in `@` file items set `"trigger": "@"`: the
+prompt gets `src/main.py`, and after accepting a directory the search continues
+inside it. Items without `trigger` are inserted as they are. A wrapper that
+changes items should keep `trigger` (`{**item, "label": label}`); rebuilding
+items without it inserts the `@`.
 
 ```python
 import re

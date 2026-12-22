@@ -53,6 +53,7 @@ BASE_CONFIG = {
     "quietStartup": False,
     "showHardwareCursor": False,
     "showImages": True,
+    "showLinkUrls": False,
     "showTerminalProgress": False,
     "steeringMode": "interrupt",
     "terminalTheme": "dark",

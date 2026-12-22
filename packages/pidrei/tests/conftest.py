@@ -7,14 +7,19 @@ import pytest
 
 from pidrei.core import output_guard
 from pidrei.utils import fd_io
-from pidrei_ai.api import anthropic_messages, strict_tool_limits
+from pidrei_ai import classifier_api_registry, images_api_registry
+from pidrei_ai.api import anthropic_messages, strict_tool_rejections
 from pidrei_ai.auth import anthropic_federation, google_adc
+from pidrei_ai.providers.classifiers import register_builtins as _classifiers  # noqa: F401 - registers on import
+from pidrei_ai.providers.images import register_builtins as _images  # noqa: F401 - registers on import
 from pidrei_http import http
 from pidrei_mcp.transports import stdio
 from pidrei_tui import keybindings as tui_keybindings, terminal_image, utils as tui_utils
 
 
 _HTTP_SEAM_FUNCTIONS = {"client_for": http.client_for, "shared_client": http.shared_client}
+_CLASSIFIER_API_BUILTINS = classifier_api_registry.snapshot_classifier_api_registry()
+_IMAGES_API_BUILTINS = images_api_registry.snapshot_images_api_registry()
 
 
 @pytest.fixture(autouse=True)
@@ -185,15 +190,15 @@ def _anthropic_thread_state_guard():
 
 
 @pytest.fixture(autouse=True)
-def _strict_tool_limit_sessions_guard():
-    """Fail-loud reset of pidrei_ai's process-wide set of sessions over
-    Claude's strict tool limits: a session whose Anthropic or Bedrock strict
+def _strict_tool_rejection_sessions_guard():
+    """Fail-loud reset of pidrei_ai's process-wide set of sessions whose
+    strict tools Claude rejected: a session whose Anthropic or Bedrock strict
     tools were rejected is remembered, and one a test leaves marked would send
     a later test's `strict: "prefer"` tools non-strict from the first request."""
     yield
-    if strict_tool_limits.reset_sessions_over_strict_tool_limits():
+    if strict_tool_rejections.reset_sessions_with_rejected_strict_tools():
         warnings.warn(
-            "test left sessions marked over the strict tool limits (cleanup_session_resources was not called); reset",
+            "test left sessions marked with rejected strict tools (cleanup_session_resources was not called); reset",
             stacklevel=1,
         )
 
@@ -207,6 +212,31 @@ def _google_adc_token_cache_guard():
     if google_adc.reset_google_adc_token_cache():
         warnings.warn(
             "test left Google ADC access tokens cached (reset_google_adc_token_cache was not called); reset",
+            stacklevel=1,
+        )
+
+
+@pytest.fixture(autouse=True)
+def _classifier_api_registry_guard():
+    """Fail-loud reset of pidrei_ai's process-wide classifier API registry:
+    the composer falls back to it for every api a provider does not implement,
+    so an implementation a test registers and leaves would serve later tests."""
+    yield
+    if classifier_api_registry.reset_classifier_api_registry(_CLASSIFIER_API_BUILTINS):
+        warnings.warn(
+            "test left the classifier API registry changed (register_classifier_api_provider was not undone); reset",
+            stacklevel=1,
+        )
+
+
+@pytest.fixture(autouse=True)
+def _images_api_registry_guard():
+    """Fail-loud reset of pidrei_ai's process-wide images API registry, as
+    `_classifier_api_registry_guard`."""
+    yield
+    if images_api_registry.reset_images_api_registry(_IMAGES_API_BUILTINS):
+        warnings.warn(
+            "test left the images API registry changed (register_images_api_provider was not undone); reset",
             stacklevel=1,
         )
 

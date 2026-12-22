@@ -121,6 +121,11 @@ class AgentTool[TDetails]:
     lightweight instances) and implement `execute`, which raises on failure
     or returns a result with `is_error=True`; it does not only describe the
     failure in `content`.
+
+    `execute` is an `async def`, or a plain function returning an awaitable.
+    The loop calls the tools of one assistant message in the model's order,
+    but an `async def` runs nothing at the call: only a plain function runs
+    its start in that order.
     """
 
     name: str
@@ -380,6 +385,12 @@ class AgentLoopConfig(SimpleStreamOptions):
         ]
         | None
     ) = None
+
+    # The error text of a call naming a tool that is not in `context.tools`
+    # (`run_tool_call()`: its `tools`); unset or None: `Tool <name> not found`.
+    # Lets the app say where such a tool is, as for a tool only other tools may
+    # call. The hooks do not run for the call. Synchronous, as in pi.
+    missing_tool_error: Callable[[AgentToolCall], str | None] | None = None
 
 
 # --- events -------------------------------------------------------------------

@@ -281,6 +281,27 @@ class TestNestedToolCallRunner:
 
         assert order == ["start 1", "end 1", "start 3", "end 3"]
 
+    @pytest.mark.parametrize("raises", ["from the call", "from the awaitable"])
+    @pytest.mark.tonio
+    async def test_a_tool_that_raises_keeps_its_nested_calls_on_the_error_result(self, raises):
+        """pidrei-only: `execute` may be a plain function, so both raises pass the wrapper."""
+
+        def execute(_id, _params, _cancel, _on_update, scope):
+            scope.feed.send(started("call/1", {}))
+            if raises == "from the call":
+                raise Exception("failed")
+
+            async def rest():
+                raise Exception("failed")
+
+            return rest()
+
+        wrapped = wrap_tool_definition(tool("parent", execute), lambda _id, _cancel, scope: scope)
+        result = await wrapped.execute("call", {})
+
+        assert (result.is_error, result.content[0].text) == (True, "failed")
+        assert [call.id for call in result.nested_calls.calls] == ["call/1"]
+
 
 def started(call_id: str, arguments) -> NestedCallStarted:
     return NestedCallStarted(id=call_id, name="t", arguments=arguments)

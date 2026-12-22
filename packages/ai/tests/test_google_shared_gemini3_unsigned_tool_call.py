@@ -13,6 +13,7 @@ from pidrei_ai.api.google_shared import convert_messages, requires_tool_call_id
 from pidrei_ai.types import (
     AssistantMessage,
     Context,
+    GoogleCompat,
     Model,
     ModelCost,
     TextContent,
@@ -24,10 +25,10 @@ from pidrei_ai.types import (
 )
 
 
-def make_gemini3_model(api: str, provider: str, id: str = "gemini-3-pro-preview") -> Model:
+def make_google_model(api: str, provider: str, id: str = "gemini-3-pro-preview") -> Model:
     return Model(
         id=id,
-        name="Gemini 3 Pro Preview",
+        name=id,
         api=api,
         provider=provider,
         base_url="https://example.com",
@@ -82,9 +83,9 @@ def make_context(model: Model, thought_signature: str | None = None) -> Context:
 @pytest.mark.parametrize(
     "model",
     [
-        make_gemini3_model("google-generative-ai", "google"),
-        make_gemini3_model("google-generative-ai", "google", "gemini-3.6-flash"),
-        make_gemini3_model("google-vertex", "google-vertex"),
+        make_google_model("google-generative-ai", "google"),
+        make_google_model("google-generative-ai", "google", "gemini-3.6-flash"),
+        make_google_model("google-vertex", "google-vertex"),
     ],
     ids=lambda model: f"{model.id}-{model.api}",
 )
@@ -109,7 +110,7 @@ def test_preserves_tool_call_ids_via_history(model):
 
 
 def test_does_not_add_skip_thought_signature_validator_for_unsigned_google_gen_ai_tool_calls():
-    model = make_gemini3_model("google-generative-ai", "google")
+    model = make_google_model("google-generative-ai", "google")
     contents = convert_messages(model, make_context(replace(model, id="other-model")))
 
     model_turn = next((c for c in contents if c["role"] == "model"), None)
@@ -127,7 +128,7 @@ def test_does_not_add_skip_thought_signature_validator_for_unsigned_google_gen_a
 
 
 def test_does_not_add_skip_thought_signature_validator_for_unsigned_vertex_tool_calls():
-    model = make_gemini3_model("google-vertex", "google-vertex")
+    model = make_google_model("google-vertex", "google-vertex")
     contents = convert_messages(model, make_context(model))
     model_turn = next((c for c in contents if c["role"] == "model"), None)
     function_call_parts = [p for p in model_turn["parts"] if p.get("functionCall") is not None]
@@ -139,7 +140,7 @@ def test_does_not_add_skip_thought_signature_validator_for_unsigned_vertex_tool_
 
 
 def test_preserves_valid_thought_signature_when_present_for_the_same_provider_and_model():
-    model = make_gemini3_model("google-generative-ai", "google")
+    model = make_google_model("google-generative-ai", "google")
     valid_sig = "AAAAAAAAAAAAAAAAAAAAAA=="
     contents = convert_messages(model, make_context(model, valid_sig))
     model_turn = next((c for c in contents if c["role"] == "model"), None)
@@ -152,7 +153,7 @@ def test_preserves_valid_thought_signature_when_present_for_the_same_provider_an
 
 def test_preserves_url_safe_base64_thought_signature_for_the_same_provider_and_model():
     # #12637
-    model = make_gemini3_model("google-generative-ai", "google")
+    model = make_google_model("google-generative-ai", "google")
     url_safe_sig = "AY89a18tFAnVDb0ig_7rIyoV"
     contents = convert_messages(model, make_context(model, url_safe_sig))
     model_turn = next((c for c in contents if c["role"] == "model"), None)
@@ -162,7 +163,7 @@ def test_preserves_url_safe_base64_thought_signature_for_the_same_provider_and_m
 
 
 def test_does_not_add_a_thought_signature_for_non_gemini_3_models():
-    model = make_gemini3_model("google-generative-ai", "google", "gemini-2.5-flash")
+    model = make_google_model("google-generative-ai", "google", "gemini-2.5-flash")
     contents = convert_messages(model, make_context(replace(model, id="other-model")))
     model_turn = next((c for c in contents if c["role"] == "model"), None)
     function_call_parts = [p for p in model_turn["parts"] if p.get("functionCall") is not None]
@@ -186,10 +187,19 @@ def test_does_not_add_a_thought_signature_for_non_gemini_3_models():
         (False, "vendor-gemini-2.5-flash"),
         (True, "claude-sonnet-4-5"),
         (True, "gpt-oss-120b"),
+        (False, "gemini-helium"),
     ],
 )
-def test_requires_tool_call_id(expected, model_id):
-    assert requires_tool_call_id(model_id) is expected
+def test_requires_tool_call_id_falls_back_to_the_model_id_without_compat(expected, model_id):
+    assert requires_tool_call_id(make_google_model("google-generative-ai", "google", model_id)) is expected
+
+
+def test_follows_compat_requires_tool_call_id_over_the_model_id():
+    helium = make_google_model("google-generative-ai", "google", "gemini-helium")
+    argon = make_google_model("google-vertex", "google-vertex", "gemini-4-argon")
+
+    assert requires_tool_call_id(replace(helium, compat=GoogleCompat(requires_tool_call_id=True))) is True
+    assert requires_tool_call_id(replace(argon, compat=GoogleCompat(requires_tool_call_id=False))) is False
 
 
 # --- pidrei-only ---------------------------------------------------------------
@@ -223,7 +233,7 @@ def signatures_in(contents: list[dict]) -> list[str | None]:
 
 
 def test_a_valid_signature_survives_on_every_block_type_for_the_same_model():
-    model = make_gemini3_model("google-generative-ai", "google")
+    model = make_google_model("google-generative-ai", "google")
     valid = "AAAAAAAAAAAAAAAAAAAAAA=="
 
     contents = convert_messages(model, signed_context(model.id, model.api, valid))
@@ -235,7 +245,7 @@ def test_a_signature_with_non_base64_characters_is_dropped_even_for_the_same_mod
     # Google types thought signatures as TYPE_BYTES, so a non-base64 value would
     # be rejected by the API rather than ignored. Length is deliberately a
     # multiple of four here, so only the charset check can reject it.
-    model = make_gemini3_model("google-generative-ai", "google")
+    model = make_google_model("google-generative-ai", "google")
 
     contents = convert_messages(model, signed_context(model.id, model.api, "not-base64!!"))
 
@@ -243,7 +253,7 @@ def test_a_signature_with_non_base64_characters_is_dropped_even_for_the_same_mod
 
 
 def test_a_signature_whose_length_is_not_a_multiple_of_four_is_dropped():
-    model = make_gemini3_model("google-generative-ai", "google")
+    model = make_google_model("google-generative-ai", "google")
 
     contents = convert_messages(model, signed_context(model.id, model.api, "AAAAA"))
 
@@ -259,7 +269,7 @@ def test_cross_model_signatures_are_gone_before_conversion_even_sees_them():
     cleared), so that re-check is defence in depth and cannot be reached with a
     signature present.
     """
-    model = make_gemini3_model("google-generative-ai", "google")
+    model = make_google_model("google-generative-ai", "google")
     valid = "AAAAAAAAAAAAAAAAAAAAAA=="
 
     by_id = convert_messages(model, signed_context("other-model", model.api, valid))

@@ -8,6 +8,7 @@ does and reads the captured `config` directly.
 
 import contextlib
 import time
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -16,6 +17,7 @@ from pidrei_ai.api import google_generative_ai, google_vertex
 from pidrei_ai.api.google_shared import resolve_google_thinking_level
 from pidrei_ai.types import (
     Context,
+    GoogleCompat,
     Model,
     ModelCost,
     SimpleStreamOptions,
@@ -210,6 +212,37 @@ async def test_maps_google_generative_ai_extended_levels_to_a_supported_level(re
     )
 
     assert config["thinkingConfig"] == {"includeThoughts": True, "thinkingLevel": "HIGH"}
+
+
+@pytest.mark.tonio
+async def test_sends_thinking_levels_for_a_model_id_without_a_version_when_compat_thinking_config_is_level():
+    level = GoogleCompat(thinking_config="level")
+    google = await _capture_config(
+        google_generative_ai,
+        replace(google_model("gemini-helium", {"minimal": "minimal", "xhigh": "xhigh"}), compat=level),
+        "minimal",
+    )
+    vertex = await _capture_config(
+        google_vertex, replace(vertex_model("gemini-helium", {"xhigh": "xhigh"}), compat=level), "xhigh"
+    )
+
+    assert google["thinkingConfig"]["thinkingLevel"] == "MINIMAL"
+    assert vertex["thinkingConfig"]["thinkingLevel"] == "XHIGH"
+    assert "thinkingBudget" not in google["thinkingConfig"]
+    assert "thinkingBudget" not in vertex["thinkingConfig"]
+
+
+@pytest.mark.tonio
+async def test_sends_token_budgets_when_compat_thinking_config_is_budget_whatever_the_model_id():
+    config = await _capture_config(
+        google_generative_ai,
+        replace(google_model("gemini-4-argon", {}), compat=GoogleCompat(thinking_config="budget")),
+        "high",
+        ThinkingBudgets(high=1234),
+    )
+
+    assert config["thinkingConfig"]["thinkingBudget"] == 1234
+    assert "thinkingLevel" not in config["thinkingConfig"]
 
 
 @pytest.mark.tonio

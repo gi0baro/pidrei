@@ -239,6 +239,7 @@ class VirtualModelsProvider:
             self.auth = ProviderAuth(api_key=ApiKeyAuth(name="Virtual model", resolve=_resolve_virtual_auth))
             self.filter_models = None
             self.filter_all_models = None
+            self.chat_apis = self.image_apis = self.classifier_apis = None
             self.generate_images = None
             self.classify = None
             self.refresh_models_auth = None
@@ -247,7 +248,10 @@ class VirtualModelsProvider:
         self.base_url = provider.base_url
         self.headers = provider.headers
         self.auth = provider.auth
+        self.chat_apis = provider.chat_apis
+        self.image_apis = provider.image_apis
         self.generate_images = provider.generate_images
+        self.classifier_apis = provider.classifier_apis
         self.classify = provider.classify
         self.refresh_models_auth = provider.refresh_models_auth
         base_filter_models = provider.filter_models

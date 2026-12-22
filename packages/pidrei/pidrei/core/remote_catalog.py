@@ -159,7 +159,10 @@ class RemoteCatalogProvider:
         # pi spreads the wrapped provider, so its optional members pass through.
         self.filter_models = provider.filter_models
         self.filter_all_models = provider.filter_all_models
+        self.chat_apis = provider.chat_apis
+        self.image_apis = provider.image_apis
         self.generate_images = provider.generate_images
+        self.classifier_apis = provider.classifier_apis
         self.classify = provider.classify
         # pi.dev serves the catalog, so a stale provider login must not block or fail its refresh.
         self.refresh_models_auth: Literal["credential", "configured"] | None = "configured"

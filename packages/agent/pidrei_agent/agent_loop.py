@@ -10,13 +10,14 @@ Concurrency notes (vs pi's single JS thread):
   tool call owns an unbounded channel drained by one forwarder task: updates
   reach the sink live and in order, and the forwarder is joined before the
   call finalizes — pi's `Promise.resolve(emit(...))` + `Promise.all`.
-- Parallel tool execution is true parallelism: prepared calls run as tonio
-  tasks. `tool_execution_end` is emitted in completion order; tool-result
-  messages are persisted and emitted in assistant source order (pi's ordering
-  contract, enforced by construction).
+- Parallel tool execution is true parallelism: each prepared call's `execute`
+  is called in source order on the loop's coroutine, then what the calls
+  returned runs in concurrent coroutines. `tool_execution_end` is emitted in
+  completion order; tool-result messages are persisted and emitted in
+  assistant source order (pi's ordering contract, enforced by construction).
 """
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass, replace
 from typing import Any, Protocol
 
@@ -567,13 +568,14 @@ class _FinalizedToolCallOutcome:
     duration_ms: int | None = None
 
 
-# The `before_tool_call` and `after_tool_call` hooks of `AgentLoopConfig`
-# (pi: `Pick<AgentLoopConfig, "beforeToolCall" | "afterToolCall">`).
+# The `before_tool_call` and `after_tool_call` hooks of `AgentLoopConfig`, and its `missing_tool_error`
+# (pi: `Pick<AgentLoopConfig, "beforeToolCall" | "afterToolCall" | "missingToolError">`).
 class ToolCallHooks(Protocol):
     before_tool_call: (
         Callable[[BeforeToolCallContext, CancelToken | None], Awaitable[BeforeToolCallResult | None]] | None
     )
     after_tool_call: Callable[[AfterToolCallContext, CancelToken | None], Awaitable[AfterToolCallResult | None]] | None
+    missing_tool_error: Callable[[AgentToolCall], str | None] | None
 
 
 # Receives a tool's partial results. Async-only.
@@ -596,6 +598,7 @@ class RunToolCallOptions:
     after_tool_call: (
         Callable[[AfterToolCallContext, CancelToken | None], Awaitable[AfterToolCallResult | None]] | None
     ) = None
+    missing_tool_error: Callable[[AgentToolCall], str | None] | None = None
     cancel: CancelToken | None = None
     on_update: ToolUpdateSink | None = None
 
@@ -745,7 +748,7 @@ async def _execute_tool_calls_parallel(
     cancel: CancelToken | None,
     emit: AgentEventSink,
 ) -> _ExecutedToolCallBatch:
-    finalized_calls: list[_FinalizedToolCallOutcome | Callable[[], Awaitable[_FinalizedToolCallOutcome]]] = []
+    entries: list[_FinalizedToolCallOutcome | _PreparedToolCall] = []
 
     for tool_call in tool_calls:
         await emit(
@@ -758,42 +761,51 @@ async def _execute_tool_calls_parallel(
                 tool_call=tool_call, result=preparation.result, is_error=preparation.is_error
             )
             await _emit_tool_execution_end(finalized, emit)
-            finalized_calls.append(finalized)
+            entries.append(finalized)
             continue
 
-        def make_entry(prepared: _PreparedToolCall) -> Callable[[], Awaitable[_FinalizedToolCallOutcome]]:
-            async def run() -> _FinalizedToolCallOutcome:
-                if cancel is not None and cancel.cancelled:
-                    finalized = _FinalizedToolCallOutcome(
-                        tool_call=prepared.tool_call,
-                        result=_create_error_tool_result("Operation aborted"),
-                        is_error=True,
-                    )
-                    await _emit_tool_execution_end(finalized, emit)
-                    return finalized
-                executed = await _execute_prepared_tool_call(
-                    prepared, cancel, _emit_tool_execution_update(prepared.tool_call, emit)
-                )
-                finalized = await _finalize_executed_tool_call(
-                    current_context, assistant_message, prepared, executed, config, cancel
-                )
-                await _emit_tool_execution_end(finalized, emit)
-                return finalized
+        entries.append(preparation)
 
-            return run
+    async def already_finalized(finalized: _FinalizedToolCallOutcome) -> _FinalizedToolCallOutcome:
+        return finalized
 
-        finalized_calls.append(make_entry(preparation))
+    async def abort_call(prepared: _PreparedToolCall) -> _FinalizedToolCallOutcome:
+        finalized = _FinalizedToolCallOutcome(
+            tool_call=prepared.tool_call,
+            result=_create_error_tool_result("Operation aborted"),
+            is_error=True,
+        )
+        await _emit_tool_execution_end(finalized, emit)
+        return finalized
 
-    async def resolve_entry(
-        entry: _FinalizedToolCallOutcome | Callable[[], Awaitable[_FinalizedToolCallOutcome]],
+    async def finish_call(
+        prepared: _PreparedToolCall, execution: Awaitable[_ExecutedToolCallOutcome]
     ) -> _FinalizedToolCallOutcome:
-        if isinstance(entry, _FinalizedToolCallOutcome):
-            return entry
-        return await entry()
+        executed = await execution
+        finalized = await _finalize_executed_tool_call(
+            current_context, assistant_message, prepared, executed, config, cancel
+        )
+        await _emit_tool_execution_end(finalized, emit)
+        return finalized
 
-    # True parallelism: prepared calls execute concurrently as tonio tasks;
+    def start_entry(
+        entry: _FinalizedToolCallOutcome | _PreparedToolCall,
+    ) -> Coroutine[Any, Any, _FinalizedToolCallOutcome]:
+        if isinstance(entry, _FinalizedToolCallOutcome):
+            return already_finalized(entry)
+        if cancel is not None and cancel.cancelled:
+            return abort_call(entry)
+        return finish_call(
+            entry,
+            _execute_prepared_tool_call(entry, cancel, _emit_tool_execution_update(entry.tool_call, emit)),
+        )
+
+    # Every tool's `execute` is called here, in source order, before any body
+    # goes on (pi: the synchronous prefix of each entry inside `Promise.all`),
+    # so a plain-function tool can take a place in line at call time.
+    # The rest is true parallelism: the calls run as concurrent coroutines;
     # `tonio.spawn` returns results in submission (source) order.
-    coros = [resolve_entry(entry) for entry in finalized_calls]
+    coros = [start_entry(entry) for entry in entries]
     if not coros:
         ordered_finalized_calls: list[_FinalizedToolCallOutcome] = []
     elif len(coros) == 1:
@@ -838,8 +850,10 @@ async def _prepare_tool_call(
     candidates = tools if tools is not None else current_context.tools or []
     tool = next((entry for entry in candidates if entry.name == tool_call.name), None)
     if tool is None:
+        error = config.missing_tool_error(tool_call) if config.missing_tool_error is not None else None
         return _ImmediateToolCallOutcome(
-            result=_create_error_tool_result(f"Tool {tool_call.name} not found"), is_error=True
+            result=_create_error_tool_result(error if error is not None else f"Tool {tool_call.name} not found"),
+            is_error=True,
         )
 
     try:
@@ -867,11 +881,18 @@ async def _prepare_tool_call(
         return _ImmediateToolCallOutcome(result=_create_error_tool_result(str(error)), is_error=True)
 
 
-async def _execute_prepared_tool_call(
+def _execute_prepared_tool_call(
     prepared: _PreparedToolCall,
     cancel: CancelToken | None,
     on_update: ToolUpdateSink,
-) -> _ExecutedToolCallOutcome:
+) -> Awaitable[_ExecutedToolCallOutcome]:
+    """Call the tool's `execute` now, and return an awaitable for its outcome.
+
+    A plain function, so the parallel path can make the calls in source order
+    before any of them goes on. `execute` may be an `async def` or a plain
+    function returning an awaitable; a raise from the call itself becomes the
+    same error outcome as one from the awaitable.
+    """
     # The tool's `on_update` is sync (tool contract). pi's `updateEvents.push(
     # Promise.resolve(onUpdate(...)))` starts the sink synchronously, so updates
     # are delivered live; a Python coroutine only runs once awaited or spawned.
@@ -895,11 +916,12 @@ async def _execute_prepared_tool_call(
             return
         update_sender.send(partial_result)
 
-    async def settle_updates() -> None:
+    def settle_updates() -> Awaitable[Any]:
+        """Stop accepting updates; the awaitable is done once those sent are delivered."""
         nonlocal accepting_updates
         accepting_updates = False
         update_sender.send(None)
-        await forwarder
+        return forwarder
 
     started_at = clock.monotonic()
 
@@ -907,24 +929,40 @@ async def _execute_prepared_tool_call(
         # pi: Math.round(performance.now() - startedAt); half-up rounding.
         return int((clock.monotonic() - started_at) * 1000 + 0.5)
 
+    def fail(error: Exception) -> Awaitable[_ExecutedToolCallOutcome]:
+        executed = _ExecutedToolCallOutcome(
+            result=_create_error_tool_result(str(error)), is_error=True, duration_ms=elapsed()
+        )
+        settled = settle_updates() if accepting_updates else None
+
+        async def outcome() -> _ExecutedToolCallOutcome:
+            if settled is not None:
+                await settled
+            return executed
+
+        return outcome()
+
     try:
-        result = await prepared.tool.execute(prepared.tool_call.id, prepared.args, cancel, tool_on_update)
-        duration_ms = elapsed()
-        await settle_updates()
-        nested = _NO_NESTED_CALLS
-        if result.nested_calls is not None or result.nested_usage is not None:
-            nested = _NestedCallsRecord(calls=result.nested_calls, usage=result.nested_usage)
-            result = replace(result, nested_calls=None, nested_usage=None)
-        return _ExecutedToolCallOutcome(
-            result=result, is_error=result.is_error is True, duration_ms=duration_ms, nested=nested
-        )
+        running = prepared.tool.execute(prepared.tool_call.id, prepared.args, cancel, tool_on_update)
     except Exception as error:
-        duration_ms = elapsed()
-        if accepting_updates:
+        return fail(error)
+
+    async def finish() -> _ExecutedToolCallOutcome:
+        try:
+            result = await running
+            duration_ms = elapsed()
             await settle_updates()
-        return _ExecutedToolCallOutcome(
-            result=_create_error_tool_result(str(error)), is_error=True, duration_ms=duration_ms
-        )
+            nested = _NO_NESTED_CALLS
+            if result.nested_calls is not None or result.nested_usage is not None:
+                nested = _NestedCallsRecord(calls=result.nested_calls, usage=result.nested_usage)
+                result = replace(result, nested_calls=None, nested_usage=None)
+            return _ExecutedToolCallOutcome(
+                result=result, is_error=result.is_error is True, duration_ms=duration_ms, nested=nested
+            )
+        except Exception as error:
+            return await fail(error)
+
+    return finish()
 
 
 async def _finalize_executed_tool_call(

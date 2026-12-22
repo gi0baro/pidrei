@@ -33,6 +33,9 @@ class CreateAgentSessionRuntimeResult:
 # CreateAgentSessionRuntimeFactory: async (options: dict) -> CreateAgentSessionRuntimeResult
 # where options carries cwd, agent_dir, session_manager, session_start_event,
 # project_trust_context.
+#
+# When a replacement returns a different model runtime, the previous one is
+# disposed (`ModelRuntime.dispose()`) and must not be returned again.
 CreateAgentSessionRuntimeFactory = Callable[..., Any]
 
 
@@ -94,6 +97,11 @@ class AgentSessionRuntime:
         # call it from any coroutine while a mode's rebind callback calls it under `_replacement_lock`.
         self._diagnostics_guard = threading.Lock()
         self._reported_diagnostic_keys: set[tuple[str, str]] = set()
+        # Credential writes still in progress on model runtimes that a session replacement retired, one
+        # Event each. An immutable value rebound under the guard: `dispose()` can run while a replacement
+        # is in flight. An Event already set is dropped whenever the value is touched.
+        self._retired_writes_guard = threading.Lock()
+        self._retired_credential_writes: tuple[tonio.Event, ...] = ()
 
     @property
     def services(self) -> AgentSessionServices:
@@ -179,10 +187,25 @@ class AgentSessionRuntime:
         self.session.dispose()
 
     def _apply(self, result: CreateAgentSessionRuntimeResult) -> None:
+        previous_model_runtime = self._services.model_runtime
+        # The retire sits between these two on purpose. What it aborts must already find the new session
+        # current, and a `dispose()` on another thread that reads the new services must find the old
+        # runtime's writes recorded.
         self._session = result.session
+        # A factory may give every session the same model runtime; only a replaced one is retired.
+        if result.services.model_runtime is not previous_model_runtime:
+            self._record_retired_writes(previous_model_runtime.retire())
         self._services = result.services
         self._diagnostics = result.diagnostics
         self._model_fallback_message = result.model_fallback_message
+
+    def _record_retired_writes(self, writes: tuple[tonio.Event, ...] = ()) -> tuple[tonio.Event, ...]:
+        """Add `writes` and return the ones still in progress."""
+        with self._retired_writes_guard:
+            self._retired_credential_writes = tuple(
+                write for write in (*self._retired_credential_writes, *writes) if not write.is_set()
+            )
+            return self._retired_credential_writes
 
     async def _rebind(self, result: CreateAgentSessionRuntimeResult) -> None:
         """pi's `apply` + `rebindSession`: swap in the new runtime and rebind
@@ -467,9 +490,10 @@ class AgentSessionRuntime:
         return {"cancelled": False}
 
     async def dispose(self) -> None:
-        """Dispose the session for process exit. Also waits for credential writes in progress: an OAuth
-        refresh may already have spent the old single-use refresh token, so exiting before the new one
-        is saved would lose the login (#11692)."""
+        """Dispose the session for process exit. Also waits for credential writes in progress, including
+        those of model runtimes retired by earlier session replacements: an OAuth refresh may already
+        have spent the old single-use refresh token, so exiting before the new one is saved would lose
+        the login (#11692)."""
         # Settle the active response first, so the interrupted turn (tool results included) is
         # persisted before the session disconnects (#9124), as `_teardown_current` does.
         await self.session.abort()
@@ -478,6 +502,9 @@ class AgentSessionRuntime:
             self._before_session_invalidate()
         self.session.dispose()
         await self.services.model_runtime.settle_credential_writes()
+        # Read after the services above: a replacement in flight records before it swaps them (`_apply`).
+        for write in self._record_retired_writes():
+            await write.wait()
 
 
 async def create_agent_session_runtime(

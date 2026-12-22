@@ -436,6 +436,21 @@ async def test_does_not_apply_a_parent_gitignore_to_config_auto_discovery(dirs):
 # -- resolve_extension_sources ----------------------------------------------------
 
 
+# A Unicode space inside a name is part of it (U+3000 in Japanese and Chinese names); outer whitespace is trimmed.
+@pytest.mark.parametrize(
+    ("given", "expected"),
+    [("test\u3000code.py", "test\u3000code.py"), ("\u3000code.py", "code.py")],
+)
+@pytest.mark.tonio
+async def test_keeps_a_unicode_space_inside_an_extension_path_and_trims_outer_whitespace(dirs, given, expected):
+    for name in ("test\u3000code.py", "\u3000code.py", "code.py"):
+        write(os.path.join(dirs.root, name), "")
+
+    result = await dirs.manager.resolve_extension_sources([given], temporary=True)
+
+    assert [resource.path for resource in result.extensions] == [os.path.join(dirs.root, expected)]
+
+
 @pytest.mark.tonio
 async def test_resolves_local_paths(dirs):
     extension_path = write(os.path.join(dirs.root, "ext.py"), EXTENSION_SOURCE)
@@ -1252,7 +1267,9 @@ async def test_run_command_raises_when_the_command_outlives_its_timeout(dirs):
 
 
 @pytest.mark.tonio
-async def test_update_check_bounds_its_git_reads_and_disables_the_ls_remote_prompt(dirs):
+async def test_update_check_bounds_its_git_reads_and_disables_the_ls_remote_prompt(dirs, monkeypatch):
+    # A user's value is kept: it may be needed to reach the host at all.
+    monkeypatch.setenv("GIT_SSH_COMMAND", "ssh -i custom")
     installed_path = os.path.join(dirs.agent_dir, "git", "github.com", "user", "repo")
     os.makedirs(installed_path)
     dirs.settings.set_packages(["git:github.com/user/repo"])
@@ -1275,13 +1292,40 @@ async def test_update_check_bounds_its_git_reads_and_disables_the_ls_remote_prom
 
     assert update.source == "git:github.com/user/repo"
     read = {"cwd": installed_path, "timeout_ms": 10_000}
-    remote = {**read, "env": {"GIT_TERMINAL_PROMPT": "0"}}
+    remote = {**read, "env": {"GIT_TERMINAL_PROMPT": "0", "GIT_SSH_COMMAND": "ssh -i custom"}}
     assert calls == [
         (["rev-parse", "HEAD"], read),
         (["rev-parse", "--abbrev-ref", "@{upstream}"], read),
         (["ls-remote", "origin", "refs/heads/main"], remote),
         (["ls-remote", "origin", "HEAD"], remote),
     ]
+
+
+# https://github.com/earendil-works/pi/issues/8417
+@pytest.mark.tonio
+async def test_stops_ssh_from_prompting_for_a_passphrase_while_checking_git_packages_for_updates(dirs, monkeypatch):
+    os.makedirs(os.path.join(dirs.root, ".pidrei", "git", "github.com", "example", "repo"))
+    dirs.settings.set_project_packages(["git:github.com/example/repo"])
+    bin_dir = os.path.join(dirs.root, "bin")
+    env_log = os.path.join(dirs.root, "ls-remote-env")
+    git = write(
+        os.path.join(bin_dir, "git"),
+        f"""#!/bin/sh
+case "$1" in
+  ls-remote) echo "prompt=$GIT_TERMINAL_PROMPT ssh=$GIT_SSH_COMMAND" > "{env_log}"; printf '%s\\tHEAD\\n' {"b" * 40} ;;
+  rev-parse) [ "$2" = HEAD ] && echo {"a" * 40} || exit 128 ;;
+esac
+""",
+    )
+    os.chmod(git, 0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ.get('PATH', '')}")
+    monkeypatch.delenv("GIT_SSH_COMMAND", raising=False)
+
+    updates = await dirs.manager.check_for_available_updates()
+
+    assert [update.source for update in updates] == ["git:github.com/example/repo"]
+    with open(env_log, encoding="utf-8") as handle:
+        assert handle.read().strip() == "prompt=0 ssh=ssh -o BatchMode=yes"
 
 
 def stub_git_remote_moved(dirs) -> list[tuple[list[str], str | None]]:

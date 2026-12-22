@@ -8,10 +8,12 @@ import pytest
 import pidrei_tui.components.scroll_view as scroll_view_module
 from pidrei_tui.components.h_stack import HStack
 from pidrei_tui.components.scroll_view import ScrollView
+from pidrei_tui.components.spacer import Spacer
 from pidrei_tui.components.text import Text
 from pidrei_tui.components.v_stack import VStack
 from pidrei_tui.layout import render_layout_frame
 from pidrei_tui.terminal_image import encode_kitty, register_kitty_image_metadata
+from pidrei_tui.tui import Container
 from pidrei_tui.utils import strip_terminal_sequences
 from pidrei_utils import clock as clock_module
 
@@ -253,6 +255,186 @@ def test_tracks_follow_end_state_and_returns_unused_scroll_delta():
     assert scroll_view.scroll_by(10) == 7
     assert scroll_view.scroll_top == 3
     assert scroll_view.is_following_end is True
+
+
+_WORDS = "one two three four five six seven eight nine ten"
+
+
+def _top_lines(scroll_view: ScrollView, width: int) -> list[str]:
+    """Visible lines of a 4-row frame of `scroll_view` at `width`."""
+    return visible_lines(render_layout_frame(scroll_view, width, 4, _noop).lines)
+
+
+def _top_line(scroll_view: ScrollView, width: int) -> str:
+    return _top_lines(scroll_view, width)[0]
+
+
+def _row_of(components: list, width: int, index: int) -> int:
+    """First row of `components[index]` when the components are stacked at `width`."""
+    return sum(len(component.render(width)) for component in components[:index])
+
+
+def _messages(count: int, first: int = 1) -> list:
+    return [Text(f"message {number} {_WORDS}", 0, 0) for number in range(first, first + count)]
+
+
+def _document_view(components: list) -> tuple[Container, ScrollView]:
+    document = Container()
+    for component in components:
+        document.add_child(component)
+    return document, ScrollView(document, {"follow": "end", "primary": True})
+
+
+# #13255: a width change rewraps the transcript; the text at the top stays at the top.
+def test_keeps_the_top_message_in_view_when_the_width_changes():
+    messages = _messages(10)
+    nested = Container()
+    for message in messages[2:]:
+        nested.add_child(message)
+    _document, scroll_view = _document_view([messages[0], messages[1], nested])
+
+    _top_line(scroll_view, 30)
+    scroll_view.scroll_to(_row_of(messages, 30, 3))
+    assert _top_line(scroll_view, 30) == "message 4 one two three four"
+    assert _top_line(scroll_view, 15) == "message 4 one"
+    assert _top_line(scroll_view, 60) == "message 4 one two three four five six seven eight nine ten"
+    assert scroll_view.is_following_end is False
+
+    _top_line(scroll_view, 15)
+    scroll_view.scroll_to(_row_of(messages, 15, 2) + 2)
+    assert _top_line(scroll_view, 15) == "five six seven"
+    assert _top_line(scroll_view, 30) == "five six seven eight nine ten"
+    assert _top_line(scroll_view, 15) == "five six seven"
+
+
+# #13255: rows of a message rewrap unevenly, so the row is found by the text above it, not by a fraction of rows.
+def test_finds_the_top_row_inside_a_message_by_the_text_above_it():
+    long = "alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike"
+    _document, scroll_view = _document_view([Text(f"a\nb\nc\n{long}", 0, 0), *_messages(6, first=2)])
+
+    _top_line(scroll_view, 30)
+    scroll_view.scroll_to(4)
+    assert _top_line(scroll_view, 30) == "foxtrot golf hotel india"
+    # A fraction of the message's rows (row 4 of 6 at width 30, of 9 at width 15) would show row 6: "golf hotel".
+    assert _top_line(scroll_view, 15) == "echo foxtrot"
+    # Resizing back returns to the same row, not to the row holding "echo".
+    assert _top_line(scroll_view, 30) == "foxtrot golf hotel india"
+
+    # Scrolling between resizes takes a new anchor, also when it comes back to the same row.
+    assert _top_line(scroll_view, 15) == "echo foxtrot"
+    scroll_view.scroll_by(1)
+    scroll_view.scroll_by(-1)
+    assert _top_line(scroll_view, 30) == "alpha bravo charlie delta echo"
+    assert _top_line(scroll_view, 15) == "echo foxtrot"
+    scroll_view.scroll_by(3)
+    assert _top_line(scroll_view, 15) == "kilo lima mike"
+    assert _top_line(scroll_view, 30) == "juliet kilo lima mike"
+
+
+# #13255: a rule's length follows the width, so its characters are not counted as text.
+def test_does_not_count_box_drawing_decorations_as_text():
+    body = Text(_WORDS, 0, 0)
+
+    class Ruled:
+        def render(self, width: int) -> list[str]:
+            return ["─" * width, *body.render(width)]
+
+        def invalidate(self) -> None:
+            pass
+
+    _document, scroll_view = _document_view([Ruled(), *_messages(6, first=2)])
+
+    _top_line(scroll_view, 15)
+    scroll_view.scroll_to(2)
+    assert _top_line(scroll_view, 15) == "four five six"
+    assert _top_line(scroll_view, 30) == "one two three four five six"
+
+
+# #13255: each of several blank rows keeps its place.
+def test_keeps_the_place_among_blank_rows():
+    messages = _messages(8)
+    messages.insert(3, Spacer(3))
+    _document, scroll_view = _document_view(messages)
+
+    _top_line(scroll_view, 30)
+    scroll_view.scroll_to(_row_of(messages, 30, 3) + 1)
+    _top_line(scroll_view, 30)
+    _top_line(scroll_view, 15)
+    assert scroll_view.scroll_top == _row_of(messages, 15, 3) + 1
+
+
+# #13255: a resize that reaches the end does not start following it, and resizing back returns to the anchor.
+def test_does_not_follow_the_end_after_a_resize_reaches_it():
+    messages = _messages(4)
+    document, scroll_view = _document_view(messages)
+
+    _top_line(scroll_view, 15)
+    scroll_view.scroll_to(_row_of(messages, 15, 2))
+    assert _top_line(scroll_view, 15) == "message 3 one"
+    _top_line(scroll_view, 60)
+    assert scroll_view.is_following_end is False
+    assert _top_line(scroll_view, 15) == "message 3 one"
+
+    # New content at the end does not scroll a view that reached the end by resizing.
+    _top_line(scroll_view, 60)
+    document.add_child(Text("message 5", 0, 0))
+    assert _top_line(scroll_view, 60) == "message 1 one two three four five six seven eight nine ten"
+    assert scroll_view.is_following_end is False
+
+
+# #13255: the same component instance shown more than once is told apart by its place in the tree.
+def test_anchors_a_repeated_component_instance_at_its_own_place():
+    separator = Text("---", 0, 0)
+    components = [component for message in _messages(8) for component in (separator, message)]
+    _document, scroll_view = _document_view(components)
+
+    _top_line(scroll_view, 30)
+    scroll_view.scroll_to(_row_of(components, 30, 6))
+    assert _top_lines(scroll_view, 30)[:2] == ["---", "message 4 one two three four"]
+    assert _top_lines(scroll_view, 15)[:2] == ["---", "message 4 one"]
+
+
+# #13255: wrappers around the content's render() and the view's update_layout() that keep the rows keep the anchoring.
+def test_anchors_through_wrappers_of_render_and_update_layout():
+    messages = _messages(10)
+    document, scroll_view = _document_view(messages)
+    render = document.render
+    document.render = lambda width: [f"\x1b[1m{line}\x1b[22m" for line in render(width)]
+    update_layout = scroll_view.update_layout
+    scroll_view.update_layout = lambda content_height, viewport_height, request_render: update_layout(
+        content_height, viewport_height, request_render
+    )
+
+    _top_line(scroll_view, 30)
+    scroll_view.scroll_to(_row_of(messages, 30, 3))
+    assert _top_line(scroll_view, 30) == "message 4 one two three four"
+    assert _top_line(scroll_view, 15) == "message 4 one"
+
+
+# #13255: a container whose render() adds or removes rows has no child lines matching them to anchor in.
+def test_keeps_the_row_index_when_the_contents_rows_differ_from_its_child_lines():
+    document, scroll_view = _document_view(_messages(10))
+    render = document.render
+    document.render = lambda width: ["header", *render(width)]
+
+    _top_line(scroll_view, 30)
+    scroll_view.scroll_to(5)
+    _top_line(scroll_view, 30)
+    _top_line(scroll_view, 15)
+    assert scroll_view.scroll_top == 5
+
+
+# #13255: when the component at the top was replaced in the same frame, the row index is kept as before.
+def test_keeps_the_row_index_when_the_top_component_is_gone():
+    messages = _messages(8)
+    document, scroll_view = _document_view(messages)
+
+    _top_line(scroll_view, 30)
+    row = _row_of(messages, 30, 3)
+    scroll_view.scroll_to(row)
+    document.children[3] = Text(f"replaced {_WORDS}", 0, 0)
+    _top_line(scroll_view, 15)
+    assert scroll_view.scroll_top == row
 
 
 class _ManualClock:

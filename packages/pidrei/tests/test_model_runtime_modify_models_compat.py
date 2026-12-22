@@ -1,7 +1,10 @@
 """Partial mirror of pi coding-agent test/model-runtime-modify-models-compat.test.ts.
 
-Holds the 1.0.0 case (#9962); the rest of the suite is a PARITY GAP.
+Holds the 1.0.0 case (#9962) and the 1.11.0 scoped-refresh case; the rest of
+the suite is a PARITY GAP.
 """
+
+import json
 
 import pytest
 import tonio.colored as tonio
@@ -9,8 +12,10 @@ import tonio.colored as tonio
 from pidrei.core.auth_storage import AuthStorage
 from pidrei.core.model_runtime import ModelRuntime
 from pidrei_ai.auth.types import ModelAuth, OAuthAuth, OAuthCredential, ProviderAuth
+from pidrei_ai.models_store import InMemoryModelsStore
 from pidrei_ai.registry import ModelsRefreshOptions
 from pidrei_utils import clock
+from pidrei_utils.cancel import CancelToken
 
 from .model_runtime_helpers import UnusedStreams, make_model
 
@@ -46,6 +51,7 @@ class NativeProvider(UnusedStreams):
         self.base_url = None
         self.headers = None
         self.filter_models = None
+        self.chat_apis = self.image_apis = self.classifier_apis = None
         self.refresh_models_auth = None
         self.has_dynamic_models = False
         self._model = make_model("extension-native", "native")
@@ -63,6 +69,43 @@ class NativeProvider(UnusedStreams):
 
     def get_models(self):
         return [self._model]
+
+
+@pytest.mark.tonio
+async def test_keeps_only_previously_available_ids_with_current_definitions_after_a_cancelled_scoped_refresh(tmp_path):
+    models_path = tmp_path / "models.json"
+
+    def write_catalog(base_url: str, ids: list[str]) -> None:
+        gateway = {
+            "baseUrl": base_url,
+            "api": "openai-completions",
+            "apiKey": "test-key",
+            "models": [{"id": id} for id in ids],
+        }
+        models_path.write_text(json.dumps({"providers": {"gateway": gateway}}))
+
+    write_catalog("https://old.example/v1", ["removed", "kept"])
+    runtime = await ModelRuntime(
+        credentials=AuthStorage.in_memory(), models_store=InMemoryModelsStore(), models_path=str(models_path)
+    )
+
+    def available() -> list[tuple[str, str]]:
+        return [(m.id, m.base_url) for m in runtime.get_available_snapshot() if m.provider == "gateway"]
+
+    assert [id for id, _ in available()] == ["removed", "kept"]
+
+    write_catalog("https://new.example/v1", ["kept", "added"])
+    # pi aborts right after calling refresh(), before its first await settles; here the token is
+    # cancelled before the call, which reaches the same state.
+    controller = CancelToken()
+    controller.cancel()
+    result = await runtime.refresh(ModelsRefreshOptions(providers=["gateway"], allow_network=False, cancel=controller))
+    assert result.aborted is True
+    assert [m.id for m in runtime.get_models("gateway")] == ["kept", "added"]
+    assert available() == [("kept", "https://new.example/v1")]
+
+    await runtime.refresh(ModelsRefreshOptions(providers=["gateway"], allow_network=False))
+    assert [id for id, _ in available()] == ["kept", "added"]
 
 
 # Regression for #9962: initial model selection reads the snapshot before the async refresh finishes.

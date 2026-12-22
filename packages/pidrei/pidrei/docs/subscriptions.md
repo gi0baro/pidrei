@@ -91,13 +91,13 @@ Use Gemini models on your Google AI Ultra plan.
    and allow access.
 3. pidrei shows "Google AI Ultra plan connected". Pick a model with `/model`.
 
-Models: Gemini 4 Hydrogen, Gemini 4 Neon, Gemini 4 Carbon and Gemini 3.5
-Flash-Lite.
+Models: Gemini Helium, Gemini Hydrogen, Gemini Neon, Gemini Carbon and Gemini
+3.5 Flash-Lite.
 
 Good to know:
 
 - The plan includes a monthly allowance for Gemini models in pidrei, shared by
-  all four models. When it is used up, pidrei stops and shows Google's
+  all five models. When it is used up, pidrei stops and shows Google's
   message, with the reset time when Google sends one. Use a Gemini API key
   until then.
 - Google ends the sign-in after 7 days. pidrei then asks you to run `/login`

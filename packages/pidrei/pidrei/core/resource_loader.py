@@ -662,7 +662,7 @@ class DefaultResourceLoader:
         return extensions_result
 
     def _resolve_extension_load_path(self, path: str) -> str:
-        return path if is_synthetic_path(path) else resolve_path(path, self._cwd, normalize_unicode_spaces=True)
+        return path if is_synthetic_path(path) else resolve_path(path, self._cwd)
 
     def _get_extension_path_key_blocking(self, path: str) -> str:
         return get_resource_path_key_blocking(self._resolve_extension_load_path(path))

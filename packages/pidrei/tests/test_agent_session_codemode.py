@@ -65,7 +65,7 @@ from pidrei_ai.types import (
 from pidrei_ai.utils.transcript import get_current_system_prompt, get_current_tools
 from pidrei_codemode import CodemodePool
 
-from .harness import create_harness
+from .harness import create_harness, get_tool_result
 
 
 TINY_PNG_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=="
@@ -367,6 +367,46 @@ async def test_lists_the_namespaces_of_codemode_and_deferred_tools_and_names_onl
         'Namespaces of tools scripts can call; a namespace is not a tool, api("<namespace>") shows its tools:\n'
         "- notes: Shared notes\n</codemode>"
     )
+
+
+@pytest.mark.tonio
+async def test_says_a_tool_only_scripts_reach_is_callable_from_a_codemode_script_when_the_model_calls_it_directly(
+    harnesses,
+):
+    async def register(pi) -> None:
+        pi.register_tool(
+            ToolDefinition(
+                name="note_add",
+                label="note_add",
+                description="Add a note.",
+                parameters=ECHO_SCHEMA,
+                exposure="codemode",
+                execute=_echo,
+            )
+        )
+
+    harness = await setup(harnesses, [register_tools, register])
+
+    async def direct(name: str):
+        harness.set_responses(
+            [
+                faux_assistant_message([faux_tool_call(name, {"text": "a"})], stop_reason="toolUse"),
+                faux_assistant_message("done"),
+            ]
+        )
+        await harness.session.prompt("go")
+        return get_tool_result(harness, name).content
+
+    assert await direct("note_add") == [
+        TextContent(
+            text="Tool note_add is not available as a direct tool call: call it from a codemode script, as "
+            "`await tools.note_add(...)`"
+        )
+    ]
+    assert await direct("nope") == [TextContent(text="Tool nope not found")]
+    # Without codemode active, nothing says to call it from a script.
+    harness.session.set_active_tools_by_name(["echo"])
+    assert await direct("note_add") == [TextContent(text="Tool note_add not found")]
 
 
 LAB = ToolNamespace(name="lab", description="Lab tools")
@@ -1030,7 +1070,7 @@ image(shot)""",
 
     assert result.is_error is False
     assert await check_saved_images(result_text(result)) == (
-        "==> text 1/2 <==\nhello\n==> text 2/2 <==\nRead image file [image/png]\n<saved>\n<image>"
+        "==> text 1/2 <==\nhello\n==> text 2/2 <==\nRead image file pixel.png [image/png]\n<saved>\n<image>"
     )
     assert result.content[-1] == ImageContent(data=TINY_PNG_BASE64, mime_type="image/png")
 

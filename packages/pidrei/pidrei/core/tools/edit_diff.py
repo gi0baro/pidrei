@@ -23,10 +23,11 @@ from collections.abc import Awaitable
 from dataclasses import dataclass
 from typing import Literal
 
+import tonio.colored as tonio
 from tonio.colored import fs
 
 from ...utils.text import split_bom
-from .path_utils import resolve_to_cwd
+from .path_utils import find_file, read_candidates
 
 
 def normalize_to_lf(text: str) -> str:
@@ -746,36 +747,40 @@ class EditDiffError:
     error: str
 
 
-def _error_code_message(error: Exception) -> str:
-    code = _errno_code(error)
-    return f"Error code: {code}" if code else str(error)
+def access_error_text(error: Exception) -> str:
+    """An access failure as `edit` and its preview report it: its code when it has one."""
+    code = errno.errorcode.get(error.errno) if isinstance(error, OSError) and error.errno is not None else None
+    return f"Error code: {code}" if code else f"{type(error).__name__}: {error}"
 
 
-def _errno_code(error: Exception) -> str | None:
-    if isinstance(error, OSError) and error.errno is not None:
-        return errno.errorcode.get(error.errno)
-    return None
+async def _check_readable(absolute_path: str) -> None:
+    def check_blocking() -> None:
+        with open(absolute_path, "rb"):
+            pass
+
+    await tonio.spawn_blocking(check_blocking)
 
 
 async def compute_edits_diff(path: str, edits: list[Edit], cwd: str) -> EditDiffResult | EditDiffError:
     """Compute the diff for one or more edit operations without applying them.
     Used for preview rendering before the tool executes."""
-    absolute_path = resolve_to_cwd(path, cwd)
-
     try:
-        # Check if file exists and is readable
-        try:
-            raw_content = await fs.Path(absolute_path).read_text(encoding="utf-8", newline="")
-        except OSError as error:
-            return EditDiffError(error=f"Could not edit file: {path}. {_error_code_message(error)}.")
+        # Find the file as the edit tool does, and check it exists and is readable
+        lookup = await find_file(read_candidates(path, cwd), _check_readable, "local")
+        shown = lookup.candidate.spelling
+        if lookup.error is not None:
+            return EditDiffError(error=f"Could not edit file: {shown}. {access_error_text(lookup.error)}.")
+
+        # Read the file
+        raw_content = await fs.Path(lookup.candidate.absolute_path).read_text(encoding="utf-8", newline="")
 
         # Strip BOM before matching (LLM won't include invisible BOM in oldText)
         _bom, content = split_bom(raw_content)
         normalized_content = normalize_to_lf(content)
-        applied = apply_edits_to_normalized_content(normalized_content, edits, path)
+        applied = apply_edits_to_normalized_content(normalized_content, edits, shown)
 
         # Generate the diff
-        edit_diff = generate_edit_diff(path, applied.base_content, applied.new_content, applied.replacements)
+        edit_diff = generate_edit_diff(shown, applied.base_content, applied.new_content, applied.replacements)
         return EditDiffResult(diff=edit_diff.diff, first_changed_line=edit_diff.first_changed_line)
     except Exception as error:
         return EditDiffError(error=str(error))

@@ -6,8 +6,6 @@ import urllib.parse
 from pathlib import Path
 
 
-_UNICODE_SPACES = re.compile(r"[\u00A0\u2000-\u200A\u202F\u205F\u3000]")
-
 _FILE_URL_RE = re.compile(r"^file://")
 
 _PERCENT_ESCAPE_RE = re.compile("[0-9A-Fa-f]{2}")
@@ -77,7 +75,8 @@ def is_local_path(value: str) -> bool:
     return not trimmed.startswith(("npm:", "git:", "github:", "http:", "https:", "ssh:", "builtin:"))
 
 
-def _decode_uri_component(value: str) -> str:
+def decode_uri_component(value: str) -> str:
+    """JS `decodeURIComponent`: a malformed escape or a result that is not UTF-8 raises `ValueError`."""
     decoded = bytearray()
     index = 0
     while index < len(value):
@@ -103,7 +102,7 @@ def file_url_to_path(url: str) -> str:
         raise ValueError(f'File URL host must be "localhost" or empty: {url}')
     if re.search("%2f", parsed.path, re.IGNORECASE):
         raise ValueError(f"File URL path must not include encoded / characters: {url}")
-    return _decode_uri_component(parsed.path)
+    return decode_uri_component(parsed.path)
 
 
 def normalize_path(
@@ -112,14 +111,8 @@ def normalize_path(
     trim: bool = False,
     expand_tilde: bool = True,
     home_dir: str | None = None,
-    strip_at_prefix: bool = False,
-    normalize_unicode_spaces: bool = False,
 ) -> str:
     normalized = input.strip() if trim else input
-    if normalize_unicode_spaces:
-        normalized = _UNICODE_SPACES.sub(" ", normalized)
-    if strip_at_prefix and normalized.startswith("@"):
-        normalized = normalized[1:]
 
     if expand_tilde:
         home = home_dir if home_dir is not None else os.path.expanduser("~")
@@ -141,19 +134,10 @@ def resolve_path(
     trim: bool = False,
     expand_tilde: bool = True,
     home_dir: str | None = None,
-    strip_at_prefix: bool = False,
-    normalize_unicode_spaces: bool = False,
 ) -> str:
     if base_dir is None:
         base_dir = os.getcwd()
-    normalized = normalize_path(
-        input,
-        trim=trim,
-        expand_tilde=expand_tilde,
-        home_dir=home_dir,
-        strip_at_prefix=strip_at_prefix,
-        normalize_unicode_spaces=normalize_unicode_spaces,
-    )
+    normalized = normalize_path(input, trim=trim, expand_tilde=expand_tilde, home_dir=home_dir)
     normalized_base_dir = normalize_path(base_dir)
     if os.path.isabs(normalized):
         return os.path.abspath(normalized)

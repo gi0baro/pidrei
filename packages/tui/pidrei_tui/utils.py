@@ -398,7 +398,9 @@ def _graphemes_of(text: str):
 # Width measurement
 # =============================================================================
 
-_WIDTH_CACHE_SIZE = 512
+# Cache for non-ASCII strings. A long transcript has thousands of such lines; at 512 entries a frame that measured
+# them evicted every entry before it came round again. The keys are the measured strings, mostly display lines.
+_WIDTH_CACHE_SIZE = 4096
 _width_cache: dict[str, int] = {}
 _width_cache_lock = threading.Lock()
 

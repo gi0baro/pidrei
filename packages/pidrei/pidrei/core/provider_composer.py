@@ -9,7 +9,9 @@ definitions by their `type` (omitted means "chat"); `images` and
 `generate_images` / `classify`), like `create_provider`'s.
 
 pi's global compat API registry (`getApiProvider`) is unported; the fallback
-dispatch maps known api names onto pidrei-ai adapter modules directly.
+dispatch looks a chat api up in the fixed table of pidrei-ai's lazy adapter
+wrappers instead. Image and classifier apis have pi's registries, which their
+`register_builtins` modules fill when this module imports them.
 
 A config's optional ``streamSimple`` handler
 (``(model, context, options) -> AssistantMessageEventStream``) carries the same
@@ -26,7 +28,17 @@ from collections.abc import Awaitable
 from dataclasses import dataclass, replace
 from typing import Any
 
-from pidrei_ai.api.lazy import _cancel_of, call_stream_into, lazy_stream
+from pidrei_ai.api.anthropic_messages_lazy import anthropic_messages_api
+from pidrei_ai.api.azure_openai_responses_lazy import azure_openai_responses_api
+from pidrei_ai.api.bedrock_converse_stream_lazy import bedrock_converse_stream_api
+from pidrei_ai.api.google_generative_ai_lazy import google_generative_ai_api
+from pidrei_ai.api.google_interactions_lazy import google_interactions_api
+from pidrei_ai.api.google_vertex_lazy import google_vertex_api
+from pidrei_ai.api.lazy import LazyApi, _cancel_of, call_stream_into, lazy_stream
+from pidrei_ai.api.mistral_conversations_lazy import mistral_conversations_api
+from pidrei_ai.api.openai_codex_responses_lazy import openai_codex_responses_api
+from pidrei_ai.api.openai_completions_lazy import openai_completions_api
+from pidrei_ai.api.openai_responses_lazy import openai_responses_api
 from pidrei_ai.auth.types import (
     ApiKeyAuth,
     ApiKeyCredential,
@@ -42,6 +54,10 @@ from pidrei_ai.auth.types import (
     OAuthCredential,
     ProviderAuth,
 )
+from pidrei_ai.classifier_api_registry import get_classifier_api_provider
+from pidrei_ai.images_api_registry import get_images_api_provider
+from pidrei_ai.providers.classifiers import register_builtins as _classifiers  # noqa: F401 - registers on import
+from pidrei_ai.providers.images import register_builtins as _images  # noqa: F401 - registers on import
 from pidrei_ai.registry import ModelsPublication, Provider, RefreshModelsContext
 from pidrei_ai.types import (
     AnyModel,
@@ -55,6 +71,7 @@ from pidrei_ai.types import (
     ImagesOptions,
     Model,
     ModelCost,
+    ModelType,
     SamplingParamsByThinkingLevel,
     TranscriptContext,
 )
@@ -157,23 +174,23 @@ def _to_oauth_credential(value: Any) -> OAuthCredential:
     return OAuthCredential(refresh=value["refresh"], access=value["access"], expires=value["expires"], extra=extra)
 
 
-def _get_api_provider(api: str) -> Any | None:
-    if api == "anthropic-messages":
-        # lazy: api adapters load on demand (see api/*_lazy.py)
-        from pidrei_ai.api import anthropic_messages
+# pi's `BUILTIN_APIS` (compat.ts), without the unported `pi-messages`. The adapters load on first use.
+_BUILTIN_CHAT_APIS: dict[str, LazyApi] = {
+    "anthropic-messages": anthropic_messages_api(),
+    "openai-completions": openai_completions_api(),
+    "openai-responses": openai_responses_api(),
+    "openai-codex-responses": openai_codex_responses_api(),
+    "azure-openai-responses": azure_openai_responses_api(),
+    "google-generative-ai": google_generative_ai_api(),
+    "google-vertex": google_vertex_api(),
+    "google-interactions": google_interactions_api(),
+    "mistral-conversations": mistral_conversations_api(),
+    "bedrock-converse-stream": bedrock_converse_stream_api(),
+}
 
-        return anthropic_messages
-    if api == "openai-completions":
-        # lazy: api adapters load on demand (see api/*_lazy.py)
-        from pidrei_ai.api import openai_completions
 
-        return openai_completions
-    if api == "openai-responses":
-        # lazy: api adapters load on demand (see api/*_lazy.py)
-        from pidrei_ai.api import openai_responses
-
-        return openai_responses
-    return None
+def _get_api_provider(api: str) -> LazyApi | None:
+    return _BUILTIN_CHAT_APIS.get(api)
 
 
 def _model_cost(value: Any) -> ModelCost:
@@ -202,7 +219,27 @@ def _merge_sampling_params_by_thinking_level(
     return merged
 
 
-def apply_model_override(model: Model, override: dict[str, Any]) -> Model:
+def _apply_model_overrides(model: AnyModel, config: dict[str, Any] | None) -> AnyModel:
+    """Applies the override for `model` from the map of its type: `modelOverrides` for chat models,
+    `imageModelOverrides` and `classifierModelOverrides` for the others."""
+    model_type = get_model_type(model)
+    override = _model_overrides_of(config, model_type).get(model.id)
+    if override is None:
+        return model
+    if model_type == "image":
+        return _apply_image_model_override(model, override)
+    if model_type == "classifier":
+        return _apply_classifier_model_override(model, override)
+    return apply_model_override(model, override) if model_type == "chat" else model
+
+
+def _model_overrides_of(config: dict[str, Any] | None, model_type: ModelType) -> dict[str, dict[str, Any]]:
+    key = {"image": "imageModelOverrides", "classifier": "classifierModelOverrides"}.get(model_type, "modelOverrides")
+    return (config.get(key) if config else None) or {}
+
+
+def _shared_override(model: AnyModel, override: dict[str, Any]) -> dict[str, Any]:
+    """The override fields every model type has. Object fields merge with the model's value field by field."""
     override_cost = override.get("cost")
     if override_cost:
         tiers_raw = override_cost.get("tiers")
@@ -216,17 +253,36 @@ def apply_model_override(model: Model, override: dict[str, Any]) -> Model:
         )
     else:
         cost = model.cost
+    return {
+        "name": _nn(override.get("name"), model.name),
+        "input": list(_nn(override.get("input"), model.input)),
+        "input_limits": merge_input_limits(model.input_limits, override.get("inputLimits")),
+        "cost": cost,
+    }
+
+
+def _apply_image_model_override(model: ImageModel, override: dict[str, Any]) -> ImageModel:
+    return replace(model, **_shared_override(model, override), output=list(_nn(override.get("output"), model.output)))
+
+
+def _apply_classifier_model_override(model: ClassifierModel, override: dict[str, Any]) -> ClassifierModel:
+    return replace(
+        model,
+        **_shared_override(model, override),
+        context_window=_nn(override.get("contextWindow"), model.context_window),
+        compat=merge_compat(model.api, model.compat, override.get("compat")),
+    )
+
+
+def apply_model_override(model: Model, override: dict[str, Any]) -> Model:
     override_map = override.get("thinkingLevelMap")
     return replace(
         model,
-        name=_nn(override.get("name"), model.name),
+        **_shared_override(model, override),
         reasoning=_nn(override.get("reasoning"), model.reasoning),
         thinking_level_map={**(model.thinking_level_map or {}), **override_map}
         if override_map
         else model.thinking_level_map,
-        input=list(_nn(override.get("input"), model.input)),
-        input_limits=merge_input_limits(model.input_limits, override.get("inputLimits")),
-        cost=cost,
         prompt_cache={**(model.prompt_cache or {}), **override["promptCache"]}
         if override.get("promptCache")
         else model.prompt_cache,
@@ -246,13 +302,21 @@ def _model_from_json(
     provider_id: str,
     definition: dict[str, Any],
     provider_config: dict[str, Any],
-    defaults: Model | None,
-) -> Model:
+    models: list[AnyModel],
+    extension: ProviderConfigInput | None,
+) -> AnyModel:
+    """Builds the model a models entry declares. `models` are the provider's models so far, for defaults."""
+    if definition.get("type") in ("image", "classifier"):
+        return _non_chat_model_from_json(provider_id, definition, provider_config, models, extension)
+    defaults = _find_model_defaults(
+        models, "chat", definition["id"], _nn(definition.get("api"), provider_config.get("api"))
+    )
     api = _nn(definition.get("api"), provider_config.get("api"), defaults.api if defaults else None)
     if not api:
         raise Exception(
             f'Provider {provider_id}, model {definition["id"]}: no "api" specified. Set at provider or model level.'
         )
+    _check_api_type(provider_id, definition["id"], "chat", api, extension)
     base_url = _nn(definition.get("baseUrl"), provider_config.get("baseUrl"), defaults.base_url if defaults else None)
     if not base_url:
         raise Exception(f'Provider {provider_id}: "baseUrl" is required when defining custom models.')
@@ -261,34 +325,117 @@ def _model_from_json(
     if definition.get("maxTokens") is not None and definition["maxTokens"] <= 0:
         raise Exception(f"Provider {provider_id}, model {definition['id']}: invalid maxTokens")
     return Model(
-        id=definition["id"],
-        name=_nn(definition.get("name"), definition["id"]),
+        **_shared_definition_fields(provider_id, definition, base_url),
         api=api,
-        provider=provider_id,
-        base_url=base_url,
         reasoning=_nn(definition.get("reasoning"), False),
         thinking_level_map=definition.get("thinkingLevelMap"),
-        input=list(_nn(definition.get("input"), ["text"])),
-        input_limits=parse_input_limits(definition["inputLimits"]) if definition.get("inputLimits") else None,
-        cost=_model_cost(definition["cost"]) if definition.get("cost") else ModelCost(0, 0, 0, 0),
         prompt_cache=definition.get("promptCache"),
         context_window=_nn(definition.get("contextWindow"), 128000),
         max_tokens=_nn(definition.get("maxTokens"), 16384),
         sampling_params=definition.get("samplingParams"),
         sampling_params_by_thinking_level=definition.get("samplingParamsByThinkingLevel"),
-        headers=None,
         compat=merge_compat(api, parse_compat(api, provider_config.get("compat")), definition.get("compat")),
     )
+
+
+def _non_chat_model_from_json(
+    provider_id: str,
+    definition: dict[str, Any],
+    provider_config: dict[str, Any],
+    models: list[AnyModel],
+    extension: ProviderConfigInput | None,
+) -> AnyModel:
+    """Builds an image or classifier model. Its api and baseUrl come from the entry or provider config, or from
+    the model of the same type and ID it replaces; never from another model, which a catalog refresh may drop."""
+    model_type: ModelType = definition["type"]
+    replaced = next(
+        (model for model in models if is_model_type(model, model_type) and model.id == definition["id"]), None
+    )
+    api = _nn(definition.get("api"), replaced.api if replaced else None)
+    if not api:
+        raise Exception(
+            f'Provider {provider_id}, model {definition["id"]}: no "api" specified. Set it on the {model_type} model.'
+        )
+    _check_api_type(provider_id, definition["id"], model_type, api, extension)
+    base_url = _nn(definition.get("baseUrl"), provider_config.get("baseUrl"), replaced.base_url if replaced else None)
+    if not base_url:
+        raise Exception(
+            f'Provider {provider_id}, model {definition["id"]}: no "baseUrl" specified. '
+            "Set it on the model or the provider."
+        )
+    shared = _shared_definition_fields(provider_id, definition, base_url)
+    if model_type == "image":
+        return ImageModel(**shared, api=api, output=list(_nn(definition.get("output"), ["image"])))
+    return ClassifierModel(
+        **shared,
+        api=api,
+        context_window=definition["contextWindow"],
+        compat=merge_compat(
+            api, parse_compat(api, _system_one_compat(provider_config.get("compat"))), definition.get("compat")
+        ),
+    )
+
+
+def _shared_definition_fields(provider_id: str, definition: dict[str, Any], base_url: str) -> dict[str, Any]:
+    return {
+        "id": definition["id"],
+        "name": _nn(definition.get("name"), definition["id"]),
+        "provider": provider_id,
+        "base_url": base_url,
+        "input": list(_nn(definition.get("input"), ["text"])),
+        "input_limits": parse_input_limits(definition["inputLimits"]) if definition.get("inputLimits") else None,
+        "cost": _model_cost(definition["cost"]) if definition.get("cost") else ModelCost(0, 0, 0, 0),
+        "headers": None,
+    }
+
+
+def _system_one_compat(compat: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The System One fields of a provider's compat, the only ones classifier models read; None without any."""
+    # The provider compat is the union of every API's compat; these two fields are System One's.
+    fields = {key: compat[key] for key in ("imageInput", "sendImageOptInHeader") if key in compat} if compat else {}
+    return fields or None
+
+
+def _check_api_type(
+    provider_id: str, model_id: str, model_type: ModelType, api: str, extension: ProviderConfigInput | None
+) -> None:
+    """Rejects a model whose api is a built-in API of another model type, unless the extension implements it
+    for this type: `{ "type": "image", "api": "typesafe-system-one" }` could never generate an image."""
+    config = extension or {}
+
+    def implements_for(candidate: ModelType) -> bool:
+        if candidate == "chat":
+            return _get_api_provider(api) is not None or (
+                config.get("streamSimple") is not None and config.get("api") == api
+            )
+        if candidate == "image":
+            return get_images_api_provider(api) is not None or (config.get("images") or {}).get(api) is not None
+        return get_classifier_api_provider(api) is not None or (config.get("classifiers") or {}).get(api) is not None
+
+    if implements_for(model_type):
+        return
+    candidates: tuple[ModelType, ...] = ("chat", "image", "classifier")
+    other_type = next(
+        (candidate for candidate in candidates if candidate != model_type and implements_for(candidate)), None
+    )
+    if other_type is None:
+        return
+    kind = "an image" if other_type == "image" else f"a {other_type}"
+    fix = 'Remove "type" or set it to "chat"' if other_type == "chat" else f'Set "type": "{other_type}"'
+    raise Exception(f'Provider {provider_id}, model {model_id}: "{api}" is {kind} API. {fix}.')
 
 
 def apply_models_json(
     provider_id: str,
     base_models: list[AnyModel],
     config: dict[str, Any] | None,
+    extension: ProviderConfigInput | None,
 ) -> list[AnyModel]:
     if not config:
         return list(base_models)
-    has_overrides = bool(config.get("modelOverrides"))
+    has_overrides = any(
+        config.get(key) for key in ("modelOverrides", "imageModelOverrides", "classifierModelOverrides")
+    )
     if (
         not config.get("models")
         and not config.get("baseUrl")
@@ -299,26 +446,27 @@ def apply_models_json(
         and "authHeader" not in config
     ):
         raise Exception(
-            f'Provider {provider_id}: must specify "baseUrl", "headers", "compat", "modelOverrides", or "models".'
+            f'Provider {provider_id}: must specify "baseUrl", "headers", "compat", "modelOverrides", '
+            '"imageModelOverrides", "classifierModelOverrides", or "models".'
         )
 
     # Classifier APIs read their own compat fields, such as how a System One service takes images.
-    models = [
-        replace(
-            model,
-            base_url=_nn(config.get("baseUrl"), model.base_url),
-            compat=merge_compat(model.api, model.compat, config.get("compat")),
-        )
-        if is_model_type(model, "chat") or is_model_type(model, "classifier")
-        else replace(model, base_url=_nn(config.get("baseUrl"), model.base_url))
-        for model in base_models
-    ]
+    compat_by_type = {"chat": config.get("compat"), "classifier": _system_one_compat(config.get("compat"))}
+    models = []
+    for model in base_models:
+        base_url = _nn(config.get("baseUrl"), model.base_url)
+        compat = compat_by_type.get(get_model_type(model))
+        if compat:
+            models.append(replace(model, base_url=base_url, compat=merge_compat(model.api, model.compat, compat)))
+        else:
+            models.append(replace(model, base_url=base_url))
     for definition in config.get("models") or []:
+        model_type = _nn(definition.get("type"), "chat")
         existing_index = next(
-            (i for i, model in enumerate(models) if is_model_type(model, "chat") and model.id == definition["id"]), -1
+            (i for i, model in enumerate(models) if is_model_type(model, model_type) and model.id == definition["id"]),
+            -1,
         )
-        defaults = _find_model_defaults(models, definition["id"], _nn(definition.get("api"), config.get("api")))
-        model = _model_from_json(provider_id, definition, config, defaults)
+        model = _model_from_json(provider_id, definition, config, models, extension)
         if existing_index >= 0:
             models[existing_index] = model
         else:
@@ -326,28 +474,14 @@ def apply_models_json(
     return models
 
 
-def _find_model_defaults(models: list[AnyModel], model_id: str, api: str | None = None) -> Model | None:
-    """The catalog chat model a custom definition inherits from: same id, else
-    same api, else the first completions model, else the first model."""
-    chat_models = [model for model in models if is_model_type(model, "chat")]
-    return (
-        next((model for model in chat_models if model.id == model_id), None)
-        or (next((model for model in chat_models if model.api == api), None) if api else None)
-        or next((model for model in chat_models if model.api == "openai-completions"), None)
-        or (chat_models[0] if chat_models else None)
-    )
-
-
-def _find_extension_model_defaults(models: list[AnyModel], definition: dict[str, Any]) -> AnyModel | None:
-    model_type = _nn(definition.get("type"), "chat")
+def _find_model_defaults(
+    models: list[AnyModel], model_type: ModelType, model_id: str, api: str | None
+) -> AnyModel | None:
+    """The provider model a new definition takes missing fields from: same type and ID, else same api, else any."""
     candidates = [model for model in models if is_model_type(model, model_type)]
     return (
-        next((model for model in candidates if model.id == definition["id"]), None)
-        or (
-            next((model for model in candidates if model.api == definition["api"]), None)
-            if definition.get("api")
-            else None
-        )
+        next((model for model in candidates if model.id == model_id), None)
+        or (next((model for model in candidates if model.api == api), None) if api else None)
         or (
             next((model for model in candidates if model.api == "openai-completions"), None)
             if model_type == "chat"
@@ -364,7 +498,7 @@ def _extension_model_from_definition(
     definition: dict[str, Any],
 ) -> AnyModel:
     model_type = _nn(definition.get("type"), "chat")
-    defaults = _find_extension_model_defaults(models, definition)
+    defaults = _find_model_defaults(models, model_type, definition["id"], definition.get("api"))
     api = _nn(
         definition.get("api"),
         config.get("api") if model_type == "chat" else None,
@@ -375,6 +509,7 @@ def _extension_model_from_definition(
         raise Exception(
             f'Provider {provider_id}, model {definition["id"]}: no "api" specified. Set it at model level{level}.'
         )
+    _check_api_type(provider_id, definition["id"], model_type, api, config)
     base_url = _nn(definition.get("baseUrl"), config.get("baseUrl"), defaults.base_url if defaults else None)
     if not base_url:
         raise Exception(f'Provider {provider_id}: "baseUrl" is required when defining custom models.')
@@ -645,28 +780,26 @@ def _raw_model_headers(
     config: dict[str, Any] | None,
     extension: ProviderConfigInput | None,
 ) -> dict[str, str] | None:
-    # models.json definitions and overrides are chat-only. Extension definitions
-    # are matched by operation and id so colliding models cannot share headers.
-    is_chat = is_model_type(model, "chat")
-    chat_definition = (
-        next((entry for entry in (config.get("models") if config else None) or [] if entry["id"] == model.id), None)
-        if is_chat
-        else None
-    )
+    # Definitions are matched by type and id, so a chat and a classifier model with the same id do not
+    # share headers; the last definition of a model is the one that builds it. Override headers apply
+    # last, as override metadata does.
     model_type = get_model_type(model)
-    extension_model = next(
-        (
-            entry
-            for entry in (extension.get("models") if extension else None) or []
-            if _nn(entry.get("type"), "chat") == model_type and entry["id"] == model.id
-        ),
-        None,
-    )
-    override = (config.get("modelOverrides") if config else None) or {}
+
+    def last_definition(layer: dict[str, Any] | None) -> dict[str, Any]:
+        entries = (layer.get("models") if layer else None) or []
+        return next(
+            (
+                entry
+                for entry in reversed(entries)
+                if _nn(entry.get("type"), "chat") == model_type and entry["id"] == model.id
+            ),
+            {},
+        )
+
     headers = {
-        **(((override.get(model.id) or {}).get("headers") or {}) if is_chat else {}),
-        **((chat_definition or {}).get("headers") or {}),
-        **((extension_model or {}).get("headers") or {}),
+        **(last_definition(config).get("headers") or {}),
+        **(last_definition(extension).get("headers") or {}),
+        **(_model_overrides_of(config, model_type).get(model.id, {}).get("headers") or {}),
     }
     return headers if headers else None
 
@@ -680,7 +813,9 @@ def validate_extension_provider(
     if extension.get("streamSimple") and not extension.get("api"):
         raise Exception(f'Provider {provider_id}: "api" is required when registering streamSimple.')
     apply_extension(
-        provider_id, apply_models_json(provider_id, _get_all_provider_models(base), models_config), extension
+        provider_id,
+        apply_models_json(provider_id, _get_all_provider_models(base), models_config, extension),
+        extension,
     )
 
 
@@ -730,10 +865,28 @@ class ComposedProvider:
         self._extension_classifiers = (extension.get("classifiers") if extension else None) or {}
         self._base_generate_images = base.generate_images if base is not None else None
         self._base_classify = base.classify if base is not None else None
+        # pi's composed provider lists no apis: only a base provider's lists are read.
+        self.chat_apis = self.image_apis = self.classifier_apis = None
+        # The methods exist only when a layer can hold models of that type, so a chat-only provider has none.
         self.generate_images = (
-            self._generate_images if self._base_generate_images is not None or self._extension_images else None
+            self._generate_images
+            if self._base_generate_images is not None or self._extension_images or self._holds("image")
+            else None
         )
-        self.classify = self._classify if self._base_classify is not None or self._extension_classifiers else None
+        self.classify = (
+            self._classify
+            if self._base_classify is not None or self._extension_classifiers or self._holds("classifier")
+            else None
+        )
+
+    def _holds(self, model_type: ModelType) -> bool:
+        config = self._config or {}
+        extension = self._extension or {}
+        return (
+            any(entry.get("type") == model_type for entry in config.get("models") or [])
+            or any(entry.get("type") == model_type for entry in extension.get("models") or [])
+            or extension.get("refreshModels") is not None
+        )
 
     def _current_extension(self) -> ProviderConfigInput | None:
         if self._extension and self._refreshed_extension_models is not None:
@@ -747,11 +900,11 @@ class ComposedProvider:
         return [model for model in self._all_models() if is_model_type(model, "chat")]
 
     def _all_models(self) -> list[AnyModel]:
-        # models.json modelOverrides are the topmost user-config layer: they apply once,
+        # models.json model overrides are the topmost user-config layer: they apply once,
         # after custom-model upserts, extension model replacement, and legacy OAuth projection.
         models = apply_extension(
             self.id,
-            apply_models_json(self.id, _get_all_provider_models(self._base), self._config),
+            apply_models_json(self.id, _get_all_provider_models(self._base), self._config, self._extension),
             self._current_extension(),
         )
         extension_oauth = self._extension.get("oauth") if self._extension else None
@@ -763,13 +916,7 @@ class ComposedProvider:
                 ),
                 *(model for model in models if not is_model_type(model, "chat")),
             ]
-        overrides = (self._config.get("modelOverrides") if self._config else None) or {}
-        return [
-            apply_model_override(model, overrides[model.id])
-            if model.id in overrides and is_model_type(model, "chat")
-            else model
-            for model in models
-        ]
+        return [_apply_model_overrides(model, self._config) for model in models]
 
     @property
     def has_dynamic_models(self) -> bool:
@@ -796,7 +943,7 @@ class ComposedProvider:
                 # Validate before publishing the new synchronous list.
                 apply_extension(
                     self.id,
-                    apply_models_json(self.id, _get_all_provider_models(self._base), self._config),
+                    apply_models_json(self.id, _get_all_provider_models(self._base), self._config, self._extension),
                     {**(self._extension or {}), "models": refreshed},
                 )
                 self._refreshed_extension_models = refreshed
@@ -804,10 +951,24 @@ class ComposedProvider:
 
         await context.publish(ModelsPublication(update=_apply))
 
-    def _supports_base_api(self, model: Model) -> bool:
-        if self._base is None:
+    def _base_implements(self, model: AnyModel) -> bool:
+        """The base implements an api it lists for the model's type, or one it has a model of that type on: the
+        only signal before providers listed their apis, kept so a provider that lists none routes as before."""
+        base = self._base
+        if base is None:
             return False
-        return any(entry.api == model.api for entry in self._base.get_models())
+        model_type = get_model_type(model)
+        if model_type == "image":
+            listed = base.image_apis
+        elif model_type == "classifier":
+            listed = base.classifier_apis
+        else:
+            listed = base.chat_apis
+        if listed is not None and model.api in listed:
+            return True
+        return any(
+            is_model_type(entry, model_type) and entry.api == model.api for entry in _get_all_provider_models(base)
+        )
 
     def _stream_with(self, model: Model, context: TranscriptContext, options: Any, simple: bool, into: Any) -> Any:
         method = "stream_simple" if simple else "stream"
@@ -816,7 +977,7 @@ class ComposedProvider:
             extension = self._extension
             if extension and extension.get("streamSimple") and model.api == extension.get("api"):
                 return extension["streamSimple"](model, context, options)
-            if self._base is not None and self._supports_base_api(model):
+            if self._base is not None and self._base_implements(model):
                 return call_stream_into(getattr(self._base, method), model, context, options, into=stream)
             api = _get_api_provider(model.api)
             if api is None:
@@ -848,8 +1009,9 @@ class ComposedProvider:
     def cancel_deferred(self, model: Model, handle: Any, options: Any = None) -> Awaitable[None]:
         return self._base.cancel_deferred(model, handle, options)
 
-    # One-shot operations: an extension implementation for `model.api` wins,
-    # else the base provider's, else an error result.
+    # One-shot operations. Order, as for chat: the extension's implementation of the model's api, the base
+    # provider's if it implements that api (it may adapt requests, such as Cloudflare's account placeholder),
+    # pidrei-ai's built-in one, else an error result.
 
     async def _generate_images(
         self, model: ImageModel, context: ImagesContext, options: ImagesOptions | None = None
@@ -857,8 +1019,11 @@ class ComposedProvider:
         implementation = self._extension_images.get(model.api)
         if implementation is not None:
             return await implementation.generate_images(model, context, options)
-        if self._base_generate_images is not None:
+        if self._base_generate_images is not None and self._base_implements(model):
             return await self._base_generate_images(model, context, options)
+        builtin = get_images_api_provider(model.api)
+        if builtin is not None:
+            return await builtin.generate_images(model, context, options)
         return image_error_result(model, Exception(f'Provider {self.id} has no image implementation for "{model.api}"'))
 
     async def _classify(
@@ -867,8 +1032,11 @@ class ComposedProvider:
         implementation = self._extension_classifiers.get(model.api)
         if implementation is not None:
             return await implementation.classify(model, context, options)
-        if self._base_classify is not None:
+        if self._base_classify is not None and self._base_implements(model):
             return await self._base_classify(model, context, options)
+        builtin = get_classifier_api_provider(model.api)
+        if builtin is not None:
+            return await builtin.classify(model, context, options)
         return classifier_error_result(
             model, Exception(f'Provider {self.id} has no classifier implementation for "{model.api}"')
         )

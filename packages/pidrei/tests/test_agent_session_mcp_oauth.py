@@ -282,10 +282,11 @@ async def test_adds_the_listening_port_to_a_callback_url_without_one(monkeypatch
         assert re.fullmatch(r"http://127\.0\.0\.1:\d+/oauth/done", _redirect_uri(opened[0]) or "")
 
         port = await free_port()
-        fixed, _fixed_server, _fixed_notifications, _fixed_backend, fixed_opened = await setup(
+        fixed, _fixed_server, fixed_notifications, _fixed_backend, fixed_opened = await setup(
             oauth_servers, harnesses, "follow", {"callbackUrl": "http://127.0.0.1/oauth/done", "callbackPort": port}
         )
         await fixed.session.prompt("/mcp login issues")
+        assert fixed_notifications[-1] == 'Signed in to MCP server "issues" (1 tools).'
         assert _redirect_uri(fixed_opened[0]) == f"http://127.0.0.1:{port}/oauth/done"
 
 

@@ -30,6 +30,7 @@ class _FakeUi:
         self.notification_calls: list[bool] = []
         self.scheme_unsubscribe_calls = 0
         self.colors_unsubscribe_calls = 0
+        self.invalidate_calls = 0
         self.render_requests = 0
         self._scheme_listener = None
         self._colors_listener = None
@@ -37,7 +38,7 @@ class _FakeUi:
         self.state_lock = threading.RLock()
 
     def invalidate(self) -> None:
-        pass
+        self.invalidate_calls += 1
 
     def request_render(self) -> None:
         self.render_requests += 1
@@ -227,6 +228,20 @@ async def test_disables_terminal_appearance_updates_when_disposed():
     assert ui.notification_calls[-1] is False
     assert ui.scheme_unsubscribe_calls == 1
     assert ui.colors_unsubscribe_calls == 1
+
+
+@pytest.mark.tonio
+async def test_invalidates_after_previewing_a_theme_that_fails_to_load():
+    ui = _FakeUi()
+    controller = _create_controller(ui, lambda: SettingsManager.in_memory({"theme": "dark"}))
+    await controller.prime()
+    ui.invalidate_calls = 0
+    ui.render_requests = 0
+
+    # The failed load installs the system theme, so cached colors are stale either way.
+    await controller.preview("no-such-theme")
+    assert ui.invalidate_calls == 1
+    assert ui.render_requests >= 1
 
 
 @pytest.mark.tonio

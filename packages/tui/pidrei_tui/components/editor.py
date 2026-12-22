@@ -22,7 +22,7 @@ import copy
 import functools
 import math
 import re
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import Literal
 
 import grapheme as grapheme_lib
@@ -218,6 +218,23 @@ def word_wrap_line(line: str, max_width: int, pre_segmented: list[dict] | None =
     return chunks
 
 
+@dataclass(frozen=True, slots=True)
+class _VisualLayout:
+    """The wrapped rows of the text at one width, and what they were built from."""
+
+    width: int
+    # The logical lines the rows were built from, compared line by line to find out whether they are current.
+    lines: list[str]
+    # Paste ids the rows were built with: lines with paste markers wrap their valid markers as one unit.
+    paste_ids: set[int]
+    # Wrapped chunks by logical line text, reused by the next build for lines that did not change.
+    chunks: dict[str, list[dict]]
+    # One record per visual row, a wrapped chunk of a logical line: `{"logicalLine", "startCol", "length", "text"}`.
+    rows: list[dict]
+    # Index of each logical line's first row.
+    first_rows: list[int]
+
+
 SLASH_COMMAND_SELECT_LIST_LAYOUT = {"minPrimaryColumnWidth": 12, "maxPrimaryColumnWidth": 32}
 
 ATTACHMENT_AUTOCOMPLETE_DEBOUNCE_MS = 20
@@ -250,6 +267,48 @@ def _build_debounce_pattern(trigger_characters: list[str]):
         rf'{_AUTOCOMPLETE_TOKEN_START}(?:@(?:"[^"]*|{_UNQUOTED_AUTOCOMPLETE_SUFFIX})'
         rf"{_unquoted_trigger_alternative(escaped_without_at)})$"
     )
+
+
+@dataclass(frozen=True, slots=True)
+class _RemovedTrigger:
+    """A completion item's `trigger` (the `@` of a file search) that the editor removed from the text.
+
+    The `trigger` itself, its `line` and `col`, the line's text `before` it, and the token `inserted` there. The
+    editor puts it back only in the lines it passes to the provider, while the cursor stays in that token.
+    """
+
+    trigger: str
+    line: int
+    col: int
+    before: str
+    inserted: str
+
+
+@dataclass(frozen=True, slots=True)
+class _AutocompleteToken:
+    """The token an open autocomplete list replaces, as the provider saw it (`_completion_view`).
+
+    Its `line`, its `start`, the line's text `before` it, and the token `text` and the provider's `prefix` for it then.
+    """
+
+    line: int
+    start: int
+    before: str
+    text: str
+    prefix: str
+
+
+@dataclass(frozen=True, slots=True)
+class _CompletionView:
+    """The lines and cursor column the provider sees, and the removed trigger put back in them, if any."""
+
+    lines: list[str]
+    cursor_col: int
+    trigger: _RemovedTrigger | None = None
+
+
+# The text from a removed trigger to the cursor while completion continues: an unquoted path or an open quoted one.
+_REMOVED_TRIGGER_TOKEN_RE = re.compile(rf'(?:"[^"]*|{_UNQUOTED_AUTOCOMPLETE_SUFFIX})')
 
 
 def _create_scroll_border(direction: str, hidden_line_count: int, width: int) -> str:
@@ -286,7 +345,6 @@ class Editor:
     def __init__(self, tui, theme: dict, options: dict | None = None) -> None:
         options = options or {}
         self._state = {"lines": [""], "cursorLine": 0, "cursorCol": 0}
-        self._layout_cache: tuple[tuple, list[dict]] | None = None
 
         # Focusable interface - set by TUI when focus changes
         self.focused = False
@@ -296,6 +354,8 @@ class Editor:
 
         # Store last render geometry for cursor navigation and mouse hit-testing.
         self._last_width = 80
+        # Cursor movement and rendering share it; without it every key wrapped the whole text several times.
+        self._visual_layout: _VisualLayout | None = None
         self._rendered_visible_line_count = 1
         self._rendered_autocomplete_height = 0
 
@@ -313,11 +373,18 @@ class Editor:
         self._autocomplete_list: SelectList | None = None
         self._autocomplete_state: str | None = None  # "regular" | "force" | None
         self._autocomplete_prefix = ""
+        # The token the open list was computed for, to apply its items to the token as it is now
+        # (`_current_autocomplete_prefix`).
+        self._autocomplete_token: _AutocompleteToken | None = None
         self._autocomplete_abort: CancelToken | None = None
         self._autocomplete_debounce_timer: Timeout | None = None
         self._autocomplete_request_lock = sync.Lock()  # pi: `autocompleteRequestTask` chain
         self._autocomplete_start_token = 0
         self._autocomplete_request_id = 0
+        # The trigger of the last applied completion item, removed from the text (see `_insert_completion`).
+        # `_completion_view` forgets it once the token changed; submit, replaced text (set_text, history), undo and a
+        # new provider forget it at once, since matching text there would revive it where no completion happened.
+        self._removed_trigger: _RemovedTrigger | None = None
 
         # Paste tracking for large pastes
         self._pastes: dict[int, str] = {}
@@ -392,6 +459,7 @@ class Editor:
 
     def set_autocomplete_provider(self, provider) -> None:
         self._cancel_autocomplete()
+        self._removed_trigger = None
         self._autocomplete_provider = provider
         self._set_autocomplete_trigger_characters(getattr(provider, "trigger_characters", None) or [])
 
@@ -415,12 +483,11 @@ class Editor:
         return len(self._state["lines"]) == 1 and self._state["lines"][0] == ""
 
     def _is_on_first_visual_line(self) -> bool:
-        visual_lines = self._build_visual_line_map(self._last_width)
-        return self._find_current_visual_line(visual_lines) == 0
+        return self._find_current_visual_line(self._get_visual_layout(self._last_width)) == 0
 
     def _is_on_last_visual_line(self) -> bool:
-        visual_lines = self._build_visual_line_map(self._last_width)
-        return self._find_current_visual_line(visual_lines) == len(visual_lines) - 1
+        layout = self._get_visual_layout(self._last_width)
+        return self._find_current_visual_line(layout) == len(layout.rows) - 1
 
     def _navigate_history(self, direction: int) -> None:
         self._last_action = None
@@ -459,6 +526,8 @@ class Editor:
 
     def _set_text_internal(self, text: str, cursor_placement: str = "end") -> None:
         """Internal set_text that doesn't reset history state - used by _navigate_history."""
+        # Replaced text did not come from the completion that removed a trigger (see `_removed_trigger`).
+        self._removed_trigger = None
         lines = text.split("\n")
         self._state["lines"] = lines if lines else [""]
         self._state["cursorLine"] = 0 if cursor_placement == "start" else len(self._state["lines"]) - 1
@@ -470,8 +539,7 @@ class Editor:
             self.on_change(self.get_text())
 
     def invalidate(self) -> None:
-        # No cached state to invalidate currently
-        pass
+        self._visual_layout = None
 
     def render_top_border(self, width: int, hidden_line_count: int) -> str:
         border = _create_scroll_border("↑", hidden_line_count, width) if hidden_line_count > 0 else "─" * width
@@ -494,16 +562,14 @@ class Editor:
         self._last_width = layout_width
 
         # Layout the text
-        layout_lines = self._layout_text(layout_width)
+        layout = self._get_visual_layout(layout_width)
+        row_count = len(layout.rows)
 
         # Calculate max visible lines: 30% of terminal height, minimum 5 lines
         terminal_rows = self._tui.terminal.rows
         max_visible_lines = max(5, math.floor(terminal_rows * 0.3))
 
-        # Find the cursor line index in layout_lines
-        cursor_line_index = next((i for i, line in enumerate(layout_lines) if line["hasCursor"]), -1)
-        if cursor_line_index == -1:
-            cursor_line_index = 0
+        cursor_line_index = self._find_current_visual_line(layout)
 
         # Adjust scroll offset to keep cursor visible
         if cursor_line_index < self._scroll_offset:
@@ -512,11 +578,13 @@ class Editor:
             self._scroll_offset = cursor_line_index - max_visible_lines + 1
 
         # Clamp scroll offset to valid range
-        max_scroll_offset = max(0, len(layout_lines) - max_visible_lines)
+        max_scroll_offset = max(0, row_count - max_visible_lines)
         self._scroll_offset = max(0, min(self._scroll_offset, max_scroll_offset))
 
-        # Get visible lines slice
-        visible_lines = layout_lines[self._scroll_offset : self._scroll_offset + max_visible_lines]
+        # Only the visible rows become layout lines.
+        visible_lines = self._layout_rows(
+            layout, self._scroll_offset, self._scroll_offset + max_visible_lines, cursor_line_index
+        )
         self._rendered_visible_line_count = len(visible_lines)
 
         result: list[str] = []
@@ -571,7 +639,7 @@ class Editor:
             result.append(f"{left_padding}{display_text}{padding}{line_right_padding}")
 
         # Render bottom border (with scroll indicator if more content below)
-        lines_below = len(layout_lines) - (self._scroll_offset + len(visible_lines))
+        lines_below = row_count - (self._scroll_offset + len(visible_lines))
         result.append(self.render_bottom_border(width, lines_below))
 
         # Add autocomplete list if active
@@ -616,7 +684,7 @@ class Editor:
         if event.y <= 0 or event.y > self._rendered_visible_line_count:
             return TuiMouseEventResult(handled=True, focus=True)
 
-        visual_lines = self._build_visual_line_map(self._last_width)
+        visual_lines = self._get_visual_layout(self._last_width).rows
         visual_line_index = self._scroll_offset + event.y - 1
         visual_line = visual_lines[visual_line_index] if visual_line_index < len(visual_lines) else None
         if visual_line is None:
@@ -722,7 +790,7 @@ class Editor:
                 return
 
             if kb.matches(data, "tui.input.tab"):
-                if self._apply_selected_completion() and self.on_change:
+                if self._apply_selected_completion() == "applied" and self.on_change:
                     self.on_change(self.get_text())
                 return
 
@@ -885,75 +953,17 @@ class Editor:
         cursor_line = self._state["cursorLine"]
         return lines[cursor_line] if cursor_line < len(lines) else ""
 
-    def _layout_text(self, content_width: int) -> list[dict]:
-        # pi lays the text out on every frame. Here the frame rate is set by
-        # the rest of the UI (a spinner, a streaming answer) while the editor
-        # sits idle, so the layout is keyed on everything it reads: the lines
-        # (a tuple of the same string objects compares by identity first),
-        # the cursor and the width. The state is mutated in place, hence the
-        # comparison rather than a version.
-        key = (tuple(self._state["lines"]), self._state["cursorLine"], self._state["cursorCol"], content_width)
-        cached = self._layout_cache
-        if cached is not None and cached[0] == key:
-            return cached[1]
-        layout_lines = self._compute_layout(content_width)
-        self._layout_cache = (key, layout_lines)
-        return layout_lines
-
-    def _compute_layout(self, content_width: int) -> list[dict]:
+    def _layout_rows(self, layout: _VisualLayout, start: int, end: int, cursor_row: int) -> list[dict]:
+        """Layout lines for rows `start` to `end` of `layout`, with the cursor on row `cursor_row`."""
         layout_lines: list[dict] = []
-
-        if not self._state["lines"] or (len(self._state["lines"]) == 1 and self._state["lines"][0] == ""):
-            # Empty editor
-            layout_lines.append({"text": "", "hasCursor": True, "cursorPos": 0})
-            return layout_lines
-
-        # Process each logical line
-        for i, line in enumerate(self._state["lines"]):
-            is_current_line = i == self._state["cursorLine"]
-            line_visible_width = visible_width(line)
-
-            if line_visible_width <= content_width:
-                # Line fits in one layout line
-                if is_current_line:
-                    layout_lines.append({"text": line, "hasCursor": True, "cursorPos": self._state["cursorCol"]})
-                else:
-                    layout_lines.append({"text": line, "hasCursor": False})
-            else:
-                # Line needs wrapping - use word-aware wrapping
-                chunks = word_wrap_line(line, content_width, self._segment(line, "grapheme"))
-
-                for chunk_index, chunk in enumerate(chunks):
-                    cursor_pos = self._state["cursorCol"]
-                    is_last_chunk = chunk_index == len(chunks) - 1
-
-                    # Determine if cursor is in this chunk
-                    # For word-wrapped chunks, we need to handle the case where
-                    # cursor might be in trimmed whitespace at end of chunk
-                    has_cursor_in_chunk = False
-                    adjusted_cursor_pos = 0
-
-                    if is_current_line:
-                        if is_last_chunk:
-                            # Last chunk: cursor belongs here if >= startIndex
-                            has_cursor_in_chunk = cursor_pos >= chunk["startIndex"]
-                            adjusted_cursor_pos = cursor_pos - chunk["startIndex"]
-                        else:
-                            # Non-last chunk: cursor belongs here if in range [startIndex, endIndex)
-                            # But we need to handle the visual position in the trimmed text
-                            has_cursor_in_chunk = chunk["startIndex"] <= cursor_pos < chunk["endIndex"]
-                            if has_cursor_in_chunk:
-                                adjusted_cursor_pos = cursor_pos - chunk["startIndex"]
-                                # Clamp to text length (in case cursor was in trimmed whitespace)
-                                adjusted_cursor_pos = min(adjusted_cursor_pos, len(chunk["text"]))
-
-                    if has_cursor_in_chunk:
-                        layout_lines.append(
-                            {"text": chunk["text"], "hasCursor": True, "cursorPos": adjusted_cursor_pos}
-                        )
-                    else:
-                        layout_lines.append({"text": chunk["text"], "hasCursor": False})
-
+        for index in range(start, min(end, len(layout.rows))):
+            row = layout.rows[index]
+            if index != cursor_row:
+                layout_lines.append({"text": row["text"], "hasCursor": False})
+                continue
+            # A cursor column outside the row (a provider may set one past the line end) is drawn at the row edge.
+            cursor_pos = max(0, min(self._state["cursorCol"] - row["startCol"], len(row["text"])))
+            layout_lines.append({"text": row["text"], "hasCursor": True, "cursorPos": cursor_pos})
         return layout_lines
 
     def get_text(self) -> str:
@@ -1087,9 +1097,7 @@ class Editor:
                 self._try_trigger_autocomplete()
             # Auto-trigger for symbol-based completion like @, #, or provider triggers at token boundaries
             elif char in self._autocomplete_trigger_characters:
-                current_line = self._current_line()
-                text_before_cursor = current_line[: self._state["cursorCol"]]
-                if self._autocomplete_trigger_pattern.search(text_before_cursor):
+                if self._is_in_trigger_context():
                     self._try_trigger_autocomplete()
             # Also auto-trigger when typing letters in a slash command or symbol completion context
             elif re.search(r"[a-zA-Z0-9.\-_]", char) or cjk_break_regex.search(char):
@@ -1098,9 +1106,7 @@ class Editor:
                 # Check if we're in a slash command (with or without space for
                 # arguments) or in a symbol-based completion context like @, #,
                 # or provider triggers
-                if self._is_in_slash_command_context(text_before_cursor) or self._autocomplete_trigger_pattern.search(
-                    text_before_cursor
-                ):
+                if self._is_in_slash_command_context(text_before_cursor) or self._is_in_trigger_context():
                     self._try_trigger_autocomplete()
         else:
             self._update_autocomplete()
@@ -1203,9 +1209,12 @@ class Editor:
 
     def _submit_value(self) -> None:
         self._cancel_autocomplete()
+        self._removed_trigger = None
         result = self._expand_paste_markers("\n".join(self._state["lines"])).strip()
 
         self._state = {"lines": [""], "cursorLine": 0, "cursorCol": 0}
+        # The layout holds several times the text; a hidden editor would keep it until it renders again.
+        self._visual_layout = None
         self._pastes.clear()
         self._paste_counter = 0
         self._exit_history_browsing()
@@ -1289,9 +1298,7 @@ class Editor:
             # context like @, #, or provider triggers
             current_line = self._current_line()
             text_before_cursor = current_line[: self._state["cursorCol"]]
-            if self._is_in_slash_command_context(text_before_cursor) or self._autocomplete_trigger_pattern.search(
-                text_before_cursor
-            ):
+            if self._is_in_slash_command_context(text_before_cursor) or self._is_in_trigger_context():
                 self._try_trigger_autocomplete()
 
     def _set_cursor_col(self, col: int) -> None:
@@ -1304,11 +1311,12 @@ class Editor:
         self._preferred_visual_col = None
         self._snapped_from_cursor_col = None
 
-    def _move_to_visual_line(self, visual_lines: list[dict], current_visual_line: int, target_visual_line: int) -> None:
+    def _move_to_visual_line(self, layout: _VisualLayout, current_visual_line: int, target_visual_line: int) -> None:
         """Move cursor to a target visual line, applying sticky column logic.
 
         Shared by _move_cursor() and _page_scroll().
         """
+        visual_lines = layout.rows
         current_vl = visual_lines[current_visual_line] if 0 <= current_visual_line < len(visual_lines) else None
         target_vl = visual_lines[target_visual_line] if 0 <= target_visual_line < len(visual_lines) else None
         if not (current_vl and target_vl):
@@ -1318,7 +1326,7 @@ class Editor:
         # position against the VL it belongs to. This gives the correct visual
         # column even after a resize reshuffles VLs.
         if self._snapped_from_cursor_col is not None:
-            vl_index = self._find_visual_line_at(visual_lines, current_vl["logicalLine"], self._snapped_from_cursor_col)
+            vl_index = self._find_visual_line_at(layout, current_vl["logicalLine"], self._snapped_from_cursor_col)
             current_visual_col = self._snapped_from_cursor_col - visual_lines[vl_index]["startCol"]
         else:
             current_visual_col = self._state["cursorCol"] - current_vl["startCol"]
@@ -1372,7 +1380,7 @@ class Editor:
                     ):
                         nxt += 1
                     if nxt < len(visual_lines):
-                        self._move_to_visual_line(visual_lines, current_visual_line, nxt)
+                        self._move_to_visual_line(layout, current_visual_line, nxt)
                         return
 
                 # Snap to the start of the segment so it gets highlighted.
@@ -1622,71 +1630,88 @@ class Editor:
             # symbol-based completion context like @, #, or provider triggers
             current_line = self._current_line()
             text_before_cursor = current_line[: self._state["cursorCol"]]
-            if self._is_in_slash_command_context(text_before_cursor) or self._autocomplete_trigger_pattern.search(
-                text_before_cursor
-            ):
+            if self._is_in_slash_command_context(text_before_cursor) or self._is_in_trigger_context():
                 self._try_trigger_autocomplete()
 
-    def _build_visual_line_map(self, width: int) -> list[dict]:
-        """Build a mapping from visual lines to logical positions.
+    def _get_visual_layout(self, width: int) -> _VisualLayout:
+        """The visual rows of the text at `width`.
 
-        Returns a list where each element represents a visual line with:
-        - logicalLine: index into state lines
-        - startCol: starting column in the logical line
-        - length: length of this visual line segment
+        The last layout is returned while the text, width and paste ids are unchanged; otherwise it is rebuilt,
+        wrapping only logical lines whose text it has not wrapped before. The state is mutated in place, hence the
+        comparison rather than a version.
         """
-        visual_lines: list[dict] = []
+        # An editor without lines shows one empty row, like an empty line.
+        lines = self._state["lines"] or [""]
+        paste_ids = self._valid_paste_ids()
+        previous = self._visual_layout
+        reusable = previous is not None and previous.width == width and previous.paste_ids == paste_ids
+        if reusable and previous.lines == lines:
+            return previous
 
-        for i, line in enumerate(self._state["lines"]):
-            line_vis_width = visible_width(line)
-            if len(line) == 0:
-                # Empty line still takes one visual line
-                visual_lines.append({"logicalLine": i, "startCol": 0, "length": 0})
-            elif line_vis_width <= width:
-                visual_lines.append({"logicalLine": i, "startCol": 0, "length": len(line)})
-            else:
-                # Line needs wrapping - use word-aware wrapping
-                chunks = word_wrap_line(line, width, self._segment(line, "grapheme"))
-                for chunk in chunks:
-                    visual_lines.append(
-                        {
-                            "logicalLine": i,
-                            "startCol": chunk["startIndex"],
-                            "length": chunk["endIndex"] - chunk["startIndex"],
-                        }
-                    )
+        chunks: dict[str, list[dict]] = {}
+        rows: list[dict] = []
+        first_rows: list[int] = []
+        for i, line in enumerate(lines):
+            line_chunks = chunks.get(line)
+            if line_chunks is None and reusable:
+                line_chunks = previous.chunks.get(line)
+            if line_chunks is None:
+                # A line that fits is one row; only longer lines are segmented and wrapped.
+                line_chunks = (
+                    [{"text": line, "startIndex": 0, "endIndex": len(line)}]
+                    if visible_width(line) <= width
+                    else word_wrap_line(line, width, self._segment(line, "grapheme"))
+                )
+            chunks[line] = line_chunks
+            first_rows.append(len(rows))
+            for chunk in line_chunks:
+                rows.append(
+                    {
+                        "logicalLine": i,
+                        "startCol": chunk["startIndex"],
+                        "length": chunk["endIndex"] - chunk["startIndex"],
+                        "text": chunk["text"],
+                    }
+                )
 
-        return visual_lines
+        layout = _VisualLayout(
+            width=width, lines=[*lines], paste_ids=paste_ids, chunks=chunks, rows=rows, first_rows=first_rows
+        )
+        self._visual_layout = layout
+        return layout
 
-    def _find_visual_line_at(self, visual_lines: list[dict], line: int, col: int) -> int:
+    def _find_visual_line_at(self, layout: _VisualLayout, line: int, col: int) -> int:
         """Find the visual line index that contains the given logical position."""
-        for i, vl in enumerate(visual_lines):
-            if vl["logicalLine"] != line:
-                continue
-            offset = col - vl["startCol"]
-            # Cursor is in this segment if it's within range. For the last
-            # segment of a logical line, cursor can be at length (end position)
-            is_last_segment_of_line = (
-                i == len(visual_lines) - 1 or visual_lines[i + 1]["logicalLine"] != vl["logicalLine"]
-            )
-            if offset >= 0 and (offset < vl["length"] or (is_last_segment_of_line and offset == vl["length"])):
-                return i
-        return len(visual_lines) - 1
+        visual_lines = layout.rows
+        if not 0 <= line < len(layout.first_rows):
+            return len(visual_lines) - 1
+        # Rows of a line are contiguous: a row holds the columns from its start to the next row's start, and the last
+        # row also holds the end of the line. A column past the end (an autocomplete provider may return one) stays
+        # on the line's last row.
+        row = layout.first_rows[line]
+        while (
+            row + 1 < len(visual_lines)
+            and visual_lines[row + 1]["logicalLine"] == line
+            and visual_lines[row + 1]["startCol"] <= col
+        ):
+            row += 1
+        return row
 
-    def _find_current_visual_line(self, visual_lines: list[dict]) -> int:
+    def _find_current_visual_line(self, layout: _VisualLayout) -> int:
         """Find the visual line index for the current cursor position."""
-        return self._find_visual_line_at(visual_lines, self._state["cursorLine"], self._state["cursorCol"])
+        return self._find_visual_line_at(layout, self._state["cursorLine"], self._state["cursorCol"])
 
     def _move_cursor(self, delta_line: int, delta_col: int) -> None:
         self._last_action = None
-        visual_lines = self._build_visual_line_map(self._last_width)
-        current_visual_line = self._find_current_visual_line(visual_lines)
+        layout = self._get_visual_layout(self._last_width)
+        visual_lines = layout.rows
+        current_visual_line = self._find_current_visual_line(layout)
 
         if delta_line != 0:
             target_visual_line = current_visual_line + delta_line
 
             if 0 <= target_visual_line < len(visual_lines):
-                self._move_to_visual_line(visual_lines, current_visual_line, target_visual_line)
+                self._move_to_visual_line(layout, current_visual_line, target_visual_line)
 
         if delta_col != 0:
             current_line = self._current_line()
@@ -1745,11 +1770,11 @@ class Editor:
         terminal_rows = self._tui.terminal.rows
         page_size = max(5, math.floor(terminal_rows * 0.3))
 
-        visual_lines = self._build_visual_line_map(self._last_width)
-        current_visual_line = self._find_current_visual_line(visual_lines)
-        target_visual_line = max(0, min(len(visual_lines) - 1, current_visual_line + direction * page_size))
+        layout = self._get_visual_layout(self._last_width)
+        current_visual_line = self._find_current_visual_line(layout)
+        target_visual_line = max(0, min(len(layout.rows) - 1, current_visual_line + direction * page_size))
 
-        self._move_to_visual_line(visual_lines, current_visual_line, target_visual_line)
+        self._move_to_visual_line(layout, current_visual_line, target_visual_line)
 
     def _move_word_backwards(self) -> None:
         self._last_action = None
@@ -1892,6 +1917,7 @@ class Editor:
         snapshot = self._undo_stack.pop()
         if snapshot is None:
             return
+        self._removed_trigger = None
         self._state.update(snapshot["state"])
         self._pastes = snapshot["pastes"]
         self._paste_counter = snapshot["pasteCounter"]
@@ -2006,18 +2032,9 @@ class Editor:
         def on_select(selected: dict) -> None:
             if self._autocomplete_provider is None:
                 return
-            self._push_undo_snapshot()
-            self._last_action = None
-            result = self._autocomplete_provider.apply_completion(
-                self._state["lines"],
-                self._state["cursorLine"],
-                self._state["cursorCol"],
-                selected,
-                self._autocomplete_prefix,
-            )
-            self._state["lines"] = result["lines"]
-            self._state["cursorLine"] = result["cursorLine"]
-            self._set_cursor_col(result["cursorCol"])
+            prefix = self._current_autocomplete_prefix()
+            if prefix is not None:
+                self._insert_completion(selected, prefix)
             self._cancel_autocomplete()
             if self.on_change:
                 self.on_change(self.get_text())
@@ -2032,10 +2049,7 @@ class Editor:
         if self._autocomplete_provider is None:
             return
 
-        current_line = self._current_line()
-        before_cursor = current_line[: self._state["cursorCol"]]
-
-        if self._is_in_slash_command_name_context(before_cursor):
+        if self._is_in_slash_command_name_context(self._completion_text_before_cursor()):
             self._handle_slash_command_completion()
         else:
             self._force_file_autocomplete(True)
@@ -2051,9 +2065,10 @@ class Editor:
             return
 
         if force:
+            view = self._completion_view()
             should_trigger_fn = getattr(self._autocomplete_provider, "should_trigger_file_completion", None)
             should_trigger = should_trigger_fn is None or should_trigger_fn(
-                self._state["lines"], self._state["cursorLine"], self._state["cursorCol"]
+                view.lines, self._state["cursorLine"], view.cursor_col
             )
             if not should_trigger:
                 return
@@ -2085,7 +2100,9 @@ class Editor:
         # task of its own, which applies the result in one hold of the lock.
         # pi chains requests through `autocompleteRequestTask` so one runs
         # at a time; the request lock keeps that, and a request superseded
-        # while waiting is skipped.
+        # while waiting is skipped. What the provider sees (a removed trigger
+        # put back) is part of the snapshot; whether the request is still
+        # current is decided on the editor's own text and cursor.
         if start_token != self._autocomplete_start_token or self._autocomplete_provider is None:
             return
         provider = self._autocomplete_provider
@@ -2096,7 +2113,7 @@ class Editor:
         snapshot_text = self.get_text()
         snapshot_line = self._state["cursorLine"]
         snapshot_col = self._state["cursorCol"]
-        lines = list(self._state["lines"])
+        view = self._completion_view()
 
         tonio.spawn.without_tracking(
             self._run_autocomplete_request(
@@ -2104,7 +2121,8 @@ class Editor:
                 controller,
                 request_id,
                 snapshot_text,
-                lines,
+                list(view.lines),
+                view.cursor_col,
                 snapshot_line,
                 snapshot_col,
                 force=force,
@@ -2118,7 +2136,8 @@ class Editor:
         controller: CancelToken,
         request_id: int,
         snapshot_text: str,
-        lines: list[str],
+        view_lines: list[str],
+        view_col: int,
         snapshot_line: int,
         snapshot_col: int,
         *,
@@ -2136,7 +2155,7 @@ class Editor:
                 # Promise-returning, in deliberate contrast to the Awaitable
                 # union pi uses for `getArgumentCompletions`).
                 suggestions = await provider.get_suggestions(
-                    lines, snapshot_line, snapshot_col, {"signal": controller, "force": force}
+                    view_lines, snapshot_line, view_col, {"signal": controller, "force": force}
                 )
 
             self._tui.apply(
@@ -2174,11 +2193,104 @@ class Editor:
         if explicit_tab or force:
             return 0
 
-        current_line = self._current_line()
-        text_before_cursor = current_line[: self._state["cursorCol"]]
-        if self._autocomplete_debounce_pattern.search(text_before_cursor):
+        if self._autocomplete_debounce_pattern.search(self._completion_text_before_cursor()):
             return ATTACHMENT_AUTOCOMPLETE_DEBOUNCE_MS
         return 0
+
+    def _is_in_trigger_context(self) -> bool:
+        """True when the text before the cursor, with a removed trigger back in place, continues a symbol-based
+        completion."""
+        return self._autocomplete_trigger_pattern.search(self._completion_text_before_cursor()) is not None
+
+    def _completion_text_before_cursor(self) -> str:
+        """The text before the cursor as the provider sees it (`_completion_view`): every completion decision
+        reads this."""
+        view = self._completion_view()
+        cursor_line = self._state["cursorLine"]
+        return (view.lines[cursor_line] if cursor_line < len(view.lines) else "")[: view.cursor_col]
+
+    def _completion_view(self) -> _CompletionView:
+        """The lines and cursor column the provider sees.
+
+        The editor's own, or, while the cursor is still in the token of a removed trigger, with that trigger back in
+        place, so the provider sees the text it completed and continues there. Forgets the trigger once the token
+        changed (an edit before it, the inserted text shortened, the cursor elsewhere), so it runs under the UI state
+        lock like every other write to the editor.
+        """
+        lines = self._state["lines"]
+        cursor_line = self._state["cursorLine"]
+        cursor_col = self._state["cursorCol"]
+        trigger = self._removed_trigger
+        if trigger is None:
+            return _CompletionView(lines, cursor_col)
+        line = self._current_line()
+        token = line[trigger.col : cursor_col]
+        if (
+            trigger.line != cursor_line
+            or cursor_col < trigger.col
+            or not line.startswith(trigger.before)
+            or not token.startswith(trigger.inserted)
+            or _REMOVED_TRIGGER_TOKEN_RE.fullmatch(token) is None
+        ):
+            self._removed_trigger = None
+            return _CompletionView(lines, cursor_col)
+        view_lines = [*lines]
+        view_lines[cursor_line] = trigger.before + trigger.trigger + line[trigger.col :]
+        return _CompletionView(view_lines, cursor_col + len(trigger.trigger), trigger)
+
+    def _insert_completion(self, item: dict, prefix: str) -> None:
+        """Apply a completion item to the editor's text, given the `prefix` it replaces before the cursor.
+
+        The provider works on `_completion_view`, so the editor maps its result back: a trigger the view put back that
+        the provider left in place is removed again, and the item's own `trigger` (the `@` of a file search) is removed
+        and remembered, so the text holds the plain value and completion still continues in it (`_completion_view`),
+        e.g. inside an accepted directory.
+        """
+        if self._autocomplete_provider is None:
+            return
+        self._push_undo_snapshot()
+        self._last_action = None
+        view = self._completion_view()
+        cursor_line = self._state["cursorLine"]
+        view_line = view.lines[cursor_line] if cursor_line < len(view.lines) else ""
+        result = self._autocomplete_provider.apply_completion(view.lines, cursor_line, view.cursor_col, item, prefix)
+        self._state["lines"] = result["lines"]
+        self._state["cursorLine"] = result["cursorLine"]
+        self._set_cursor_col(result["cursorCol"])
+        self._removed_trigger = None
+
+        # The provider replaces `prefix` before the cursor and keeps the rest of the line; a provider that rewrote more
+        # leaves the editor nothing it can map back.
+        start = view.cursor_col - len(prefix)
+        line = result["lines"][cursor_line] if cursor_line < len(result["lines"]) else ""
+        cursor_col = result["cursorCol"]
+        if result["cursorLine"] != cursor_line or start < 0 or not line.startswith(view_line[:start]):
+            return
+        # A trigger the view put back before the replaced range is the editor's own, still in the provider's result.
+        shown = view.trigger
+        if shown is not None and shown.col < start:
+            line = line[: shown.col] + line[shown.col + len(shown.trigger) :]
+            start -= len(shown.trigger)
+            cursor_col -= len(shown.trigger)
+        trigger = item.get("trigger")
+        if (
+            trigger
+            and item["value"].startswith(trigger)
+            and line.startswith(trigger, start)
+            and cursor_col >= start + len(trigger)
+        ):
+            line = line[:start] + line[start + len(trigger) :]
+            cursor_col -= len(trigger)
+            self._removed_trigger = _RemovedTrigger(
+                trigger=trigger,
+                line=cursor_line,
+                col=start,
+                before=line[:start],
+                # Without the space after a file, so a backspace back into it continues the completion as before.
+                inserted=line[start : min(cursor_col, start + len(item["value"]) - len(trigger))],
+            )
+        self._state["lines"][cursor_line] = line
+        self._set_cursor_col(cursor_col)
 
     def _apply_autocomplete_response(
         self,
@@ -2208,19 +2320,7 @@ class Editor:
             return
 
         if force and explicit_tab and len(suggestions["items"]) == 1:
-            item = suggestions["items"][0]
-            self._push_undo_snapshot()
-            self._last_action = None
-            result = self._autocomplete_provider.apply_completion(
-                self._state["lines"],
-                self._state["cursorLine"],
-                self._state["cursorCol"],
-                item,
-                suggestions["prefix"],
-            )
-            self._state["lines"] = result["lines"]
-            self._state["cursorLine"] = result["cursorLine"]
-            self._set_cursor_col(result["cursorCol"])
+            self._insert_completion(suggestions["items"][0], suggestions["prefix"])
             if self.on_change:
                 self.on_change(self.get_text())
             self._tui.request_render()
@@ -2242,6 +2342,17 @@ class Editor:
 
     def _apply_autocomplete_suggestions(self, suggestions: dict, state: str) -> None:
         self._autocomplete_prefix = suggestions["prefix"]
+        view = self._completion_view()
+        cursor_line = self._state["cursorLine"]
+        line = view.lines[cursor_line] if cursor_line < len(view.lines) else ""
+        start = view.cursor_col - len(suggestions["prefix"])
+        self._autocomplete_token = _AutocompleteToken(
+            line=cursor_line,
+            start=start,
+            before=line[:start],
+            text=line[start : view.cursor_col],
+            prefix=suggestions["prefix"],
+        )
         self._autocomplete_list = self._create_autocomplete_list(suggestions["prefix"], suggestions["items"])
 
         best_match_index = self._get_best_autocomplete_match_index(suggestions["items"], suggestions["prefix"])
@@ -2263,6 +2374,25 @@ class Editor:
         self._autocomplete_state = None
         self._autocomplete_list = None
         self._autocomplete_prefix = ""
+        self._autocomplete_token = None
+
+    def _current_autocomplete_prefix(self) -> str | None:
+        """The prefix to apply the open list's item with.
+
+        The list was computed for a token, and the text may have changed since (a key typed before the refreshed list
+        arrived). The item replaces that token as it is now; with the stale prefix the provider would replace the wrong
+        range (and a trigger put back by `_completion_view` would stay in the text). None when the cursor left the
+        token or the text before it changed.
+        """
+        token = self._autocomplete_token
+        if token is None or token.start < 0 or self._state["cursorLine"] != token.line:
+            return None
+        view = self._completion_view()
+        line = view.lines[token.line] if token.line < len(view.lines) else ""
+        if view.cursor_col < token.start or not line.startswith(token.before):
+            return None
+        text = line[token.start : view.cursor_col]
+        return token.prefix if text == token.text else text
 
     def _cancel_autocomplete(self) -> None:
         self._cancel_autocomplete_request()
@@ -2277,12 +2407,15 @@ class Editor:
         # Enter runs a slash command only from the command-name menu. Path and argument menus can also have a
         # "/" prefix ("look at /tmp/fi", "/open /tm"), so the prefix alone does not identify the menu. Read the
         # context before applying the completion: the completed "/model " already contains a space.
-        before_cursor = self._current_line()[: self._state["cursorCol"]]
         submits_command = self._autocomplete_prefix.startswith("/") and self._is_in_slash_command_name_context(
-            before_cursor
+            self._completion_text_before_cursor()
         )
-        if not self._apply_selected_completion():
+        applied = self._apply_selected_completion()
+        if applied == "none":
             return "none"
+        # A stale list closed without a change: Enter is used up, the prompt is not sent.
+        if applied == "stale":
+            return "applied"
 
         if submits_command:
             return "submit"
@@ -2290,28 +2423,23 @@ class Editor:
             self.on_change(self.get_text())
         return "applied"
 
-    def _apply_selected_completion(self) -> bool:
-        """Insert the selected autocomplete suggestion and close the menu. Returns False if nothing was selected."""
+    def _apply_selected_completion(self) -> Literal["applied", "stale", "none"]:
+        """Insert the selected autocomplete suggestion and close the menu.
+
+        Returns "none" if nothing was selected, "stale" if the list no longer fits the text (closed without a change,
+        see `_current_autocomplete_prefix`).
+        """
         if not self._autocomplete_state or self._autocomplete_list is None or self._autocomplete_provider is None:
-            return False
+            return "none"
         selected = self._autocomplete_list.get_selected_item()
         if selected is None:
-            return False
+            return "none"
 
-        self._push_undo_snapshot()
-        self._last_action = None
-        result = self._autocomplete_provider.apply_completion(
-            self._state["lines"],
-            self._state["cursorLine"],
-            self._state["cursorCol"],
-            selected,
-            self._autocomplete_prefix,
-        )
-        self._state["lines"] = result["lines"]
-        self._state["cursorLine"] = result["cursorLine"]
-        self._set_cursor_col(result["cursorCol"])
+        prefix = self._current_autocomplete_prefix()
+        if prefix is not None:
+            self._insert_completion(selected, prefix)
         self._cancel_autocomplete()
-        return True
+        return "stale" if prefix is None else "applied"
 
     def is_showing_autocomplete(self) -> bool:
         return self._autocomplete_state is not None

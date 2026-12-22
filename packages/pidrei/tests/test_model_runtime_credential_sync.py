@@ -5,6 +5,9 @@ pi's forever-pending promises (`new Promise(() => {})`) become gated
 (a leftover would wedge interpreter shutdown on the shared test runtime).
 """
 
+import threading
+from dataclasses import replace
+
 import pytest
 import tonio.colored as tonio
 from tonio.colored import sync
@@ -12,7 +15,7 @@ from tonio.colored import sync
 from pidrei.core.auth_storage import AuthStorage
 from pidrei.core.model_runtime import CredentialSynchronizationError, ModelRuntime
 from pidrei_ai.auth.types import ApiKeyCredential, AuthCheck, AuthResult, ModelAuth, ProviderAuth
-from pidrei_ai.registry import ModelsRefreshOptions
+from pidrei_ai.registry import ModelsPublication, ModelsRefreshOptions
 from pidrei_ai.types import Model, ModelCost
 from pidrei_utils.cancel import CancelToken
 from tests.auth_lock_helpers import ObservedLock
@@ -51,6 +54,7 @@ class ProviderDouble:
         self.base_url = None
         self.headers = None
         self.filter_models = None
+        self.chat_apis = self.image_apis = self.classifier_apis = None
         self.refresh_models_auth = None
         self._model = make_model(id)
         self._refresh_models = refresh_models
@@ -220,11 +224,110 @@ async def test_does_not_wait_for_unrelated_provider_availability_during_local_sy
         stall_release.set()
 
 
+@pytest.mark.parametrize("operation", ["refresh", "cancel", "login"])
+@pytest.mark.tonio
+async def test_preserves_another_credentials_model_filter_during(operation):
+    credentials = AuthStorage.in_memory(
+        {"target": ApiKeyCredential(key="target-key"), "restricted": ApiKeyCredential(key="limited")}
+    )
+    runtime = await ModelRuntime(credentials=credentials, models_path=None)
+
+    def visible_ids() -> list[str]:
+        return [entry.id for entry in runtime.get_available_snapshot() if entry.provider == "restricted"]
+
+    controller = CancelToken()
+    during_refresh: list[list[str]] = []
+
+    restricted = ProviderDouble("restricted")
+    restricted.get_models = lambda: [make_model("restricted"), replace(make_model("restricted"), id="excluded")]
+    restricted.filter_models = lambda models, credential: (
+        models[:1] if credential is not None and credential.key == "limited" else models
+    )
+    runtime.register_native_provider(restricted)
+
+    async def refresh_target(context):
+        if not context.allow_network:
+            return
+        during_refresh.append(visible_ids())
+        if operation == "cancel":
+            controller.cancel()
+
+    runtime.register_native_provider(ProviderDouble("target", refresh_models=refresh_target))
+    await runtime.refresh(ModelsRefreshOptions(allow_network=False))
+    assert visible_ids() == ["dynamic"]
+
+    if operation == "login":
+        await runtime.login("target", "api_key", Interaction())
+    else:
+        result = await runtime.refresh(
+            ModelsRefreshOptions(providers=["target"], allow_network=True, cancel=controller)
+        )
+        assert result.aborted is (operation == "cancel")
+        assert during_refresh == [["dynamic"]]
+    assert visible_ids() == ["dynamic"]
+
+
+@pytest.mark.tonio
+async def test_a_full_pass_carries_a_provider_with_a_check_in_flight_by_id():
+    # pidrei-only: pi's full pass supersedes a provider's running check; here it leaves that provider's
+    # approved ids in place (`_provider_availability_inflight`), with the current catalog's definitions.
+    id = "in-flight"
+    blocked: list[None] = []
+    blocked_guard = threading.Lock()
+    both_blocked = tonio.Event()
+    release = tonio.Event()
+    state = {"block": False}
+
+    async def check(_ctx, credential, _cancel):
+        # The provider's own pass checks twice (availability and auth); the full pass after it must not block.
+        with blocked_guard:
+            block = state["block"]
+            if block:
+                blocked.append(None)
+                if len(blocked) == 2:
+                    state["block"] = False
+                    both_blocked.set()
+        if block:
+            await release.wait(10)
+        return AuthCheck(type="api_key", source="stored") if credential is not None else None
+
+    catalog = [make_model(id), replace(make_model(id), id="removed")]
+    registered = ProviderDouble(id, check=check)
+    registered.get_models = lambda: catalog
+    runtime = await runtime_with_provider(registered)
+    await runtime.set_runtime_api_key(id, "key")
+
+    state["block"] = True
+    change = tonio.spawn(runtime.set_runtime_api_key(id, "next-key"))
+    try:
+        await both_blocked.wait(5)
+        assert both_blocked.is_set()
+        catalog = [replace(make_model(id), context_window=2000), replace(make_model(id), id="added")]
+        available = [entry for entry in await runtime.get_available() if entry.provider == id]
+        assert [(entry.id, entry.context_window) for entry in available] == [("dynamic", 2000)]
+    finally:
+        release.set()
+    await change
+    assert [entry.id for entry in runtime.get_available_snapshot() if entry.provider == id] == ["dynamic", "added"]
+
+
 @pytest.mark.tonio
 async def test_reports_cancellation_that_occurs_during_provider_scoped_availability():
     state = {"block": False}
     started = tonio.Event()
     release = tonio.Event()
+    id = "cancelled-availability"
+    catalog = [make_model(id), replace(make_model(id), id="removed")]
+
+    async def refresh_models(context):
+        if not state["block"]:
+            return
+
+        def update() -> None:
+            nonlocal catalog
+            catalog = [replace(make_model(id), context_window=2000), replace(make_model(id), id="added")]
+
+        await context.publish(ModelsPublication(update=update))
 
     async def blocking_check(_ctx, credential, _cancel):
         if state["block"]:
@@ -232,9 +335,15 @@ async def test_reports_cancellation_that_occurs_during_provider_scoped_availabil
             await release.wait()
         return AuthCheck(type="api_key", source="stored") if credential is not None else None
 
-    registered = ProviderDouble("cancelled-availability", check=blocking_check)
+    registered = ProviderDouble(id, refresh_models=refresh_models, check=blocking_check)
+    registered.get_models = lambda: catalog
     runtime = await runtime_with_provider(registered)
     await runtime.set_runtime_api_key(registered.id, "key")
+
+    def visible() -> list[tuple[str, int]]:
+        return [(entry.id, entry.context_window) for entry in runtime.get_available_snapshot() if entry.provider == id]
+
+    assert visible() == [("dynamic", 1000), ("removed", 1000)]
     state["block"] = True
     controller = CancelToken()
     outcome: dict = {}
@@ -245,12 +354,15 @@ async def test_reports_cancellation_that_occurs_during_provider_scoped_availabil
         )
 
     async def drive() -> None:
-        await started.wait()
+        await started.wait(5)
+        outcome["while_blocked"] = visible() if started.is_set() else None
         controller.cancel()
 
     try:
         await tonio.spawn(run_refresh(), drive())
+        assert outcome["while_blocked"] == [("dynamic", 2000)]
         assert outcome["result"].aborted is True
+        assert visible() == [("dynamic", 2000)]
     finally:
         release.set()
 

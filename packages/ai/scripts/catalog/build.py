@@ -6,6 +6,7 @@ from typing import Any
 from catalog.define import ApiCompatDefaults, ChatModel, ProviderContext, ProviderDefinition, merge_thinking
 from catalog.families.anthropic import apply_claude_family_rules
 from catalog.families.deepseek import apply_deepseek_compat_rules, apply_deepseek_family_rules
+from catalog.families.google import apply_google_family_rules
 from catalog.families.openai import apply_openai_family_rules
 from catalog.reasoning import get_effort_thinking_level_map
 from catalog.sources import CatalogSources
@@ -133,6 +134,7 @@ def build_catalog(
             apply_openai_family_rules(model)
             apply_claude_family_rules(model, ctx)
             apply_deepseek_family_rules(model)
+            apply_google_family_rules(model)
         if definition.finalize is not None:
             for model in chat:
                 definition.finalize(model, ctx)

@@ -66,6 +66,7 @@ class _HandwrittenProvider:
         self.refresh_models_auth = None
         self.get_all_models = None
         self.filter_all_models = None
+        self.chat_apis = self.image_apis = self.classifier_apis = None
         self.generate_images = None
         self.classify = None
         self._faux = faux

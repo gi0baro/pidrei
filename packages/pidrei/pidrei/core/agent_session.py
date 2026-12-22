@@ -952,6 +952,43 @@ class AgentSession:
         extension reload swaps in the new runner without reinstalling hooks."""
         self.agent.before_tool_call = self._before_tool_call
         self.agent.after_tool_call = self._after_tool_call
+        self.agent.missing_tool_error = lambda tool_call: self._direct_call_error(tool_call.name)
+
+    def _direct_call_error(self, name: str) -> str | None:
+        """The error text of the model's call of `name`, a tool the turn does
+        not have: the first answer of the active tools' `direct_call_error`,
+        with the loadout as it is now. None: the loop's `Tool <name> not found`.
+
+        One hold of the guard: the active tools, the registry and the loadout
+        are read as one state, while other calls of the batch may change them."""
+        with self._tool_loadout_guard:
+            # The registered tools: the agent's carry the descriptions `prepare_loadout` replaced.
+            tools = [
+                tool
+                for tool in (self._tool_registry.get(active) for active in self.get_active_tool_names())
+                if tool is not None
+            ]
+            loadout: ToolLoadout | None = None
+            for tool in tools:
+                entry = self._tool_definitions.get(tool.name)
+                if entry is None or entry.definition.direct_call_error is None:
+                    continue
+                if loadout is None:
+                    loadout = self._create_tool_loadout(tools)
+                try:
+                    error = entry.definition.direct_call_error(name, loadout)
+                    if error is not None:
+                        return error
+                except Exception as err:
+                    self._extension_runner.emit_error(
+                        ExtensionError(
+                            extension_path=entry.source_info.path,
+                            event="direct_call_error",
+                            error=str(err),
+                            stack=traceback.format_exc(),
+                        )
+                    )
+        return None
 
     async def _before_tool_call(
         self, ctx: BeforeToolCallContext, _cancel: CancelToken | None = None, parent_tool_call_id: str | None = None
@@ -2051,6 +2088,24 @@ class AgentSession:
                     callable_tools.append(tool)
             return callable_tools
 
+    def _create_tool_loadout(self, declared: list[AgentTool]) -> ToolLoadout:
+        """The session's tools as `prepare_loadout` and `direct_call_error` see
+        them, with `declared` the active tools. Callers hold
+        `_tool_loadout_guard`."""
+
+        def get_namespace(name: str) -> ToolNamespace | None:
+            entry = self._tool_definitions.get(name)
+            return entry.definition.namespace if entry is not None else None
+
+        return ToolLoadout(
+            declared=tuple(declared),
+            callable=tuple(self._get_callable_tools({tool.name for tool in declared})),
+            registered=tuple(self._tool_registry.values()),
+            get_exposure=self._get_tool_exposure,
+            get_namespace=get_namespace,
+            get_prompt_guidelines=lambda name: self._tool_prompt_guidelines.get(name) or [],
+        )
+
     def _apply_tool_loadout(self, tool_names: list[str]) -> list[AgentTool]:
         """Set the agent's tools for the given active tool names and return
         them. The active tools are the registered, non-hidden ones; they are
@@ -2077,19 +2132,7 @@ class AgentSession:
         hidden: set[str] = set()
         declared = tools
         if hooks:
-
-            def get_namespace(name: str) -> ToolNamespace | None:
-                entry = self._tool_definitions.get(name)
-                return entry.definition.namespace if entry is not None else None
-
-            loadout = ToolLoadout(
-                declared=tuple(tools),
-                callable=tuple(self._get_callable_tools({tool.name for tool in tools})),
-                registered=tuple(self._tool_registry.values()),
-                get_exposure=self._get_tool_exposure,
-                get_namespace=get_namespace,
-                get_prompt_guidelines=lambda name: self._tool_prompt_guidelines.get(name) or [],
-            )
+            loadout = self._create_tool_loadout(tools)
             descriptions: dict[str, str] = {}
             for entry in hooks:
                 try:

@@ -53,7 +53,7 @@ _GLM_52_LEVELS: dict[str, str | None] = {
     "xhigh": None,
     "max": "max",
 }
-_GLM_52_MODEL_IDS = frozenset({"zai-org/GLM-5.2", "zai-org/GLM-5.2-Fast"})
+_GLM_52_MODEL_IDS = frozenset({"zai-org/GLM-5.2"})
 
 
 def _map(model: ChatModel, source: ModelsDevModel) -> ChatModel:

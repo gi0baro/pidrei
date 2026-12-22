@@ -26,7 +26,7 @@ class Box:
         self._padding_y = padding_y
         self._bg_fn = bg_fn
 
-        # Cache for rendered output: {"childLines", "width", "bgSample", "lines"}
+        # Cache for rendered output: {"childLines", "width", "lines"}
         self._cache: dict | None = None
         self._child_lines: ChildLines | None = None
 
@@ -51,8 +51,11 @@ class Box:
         self._invalidate_cache()
 
     def set_bg_fn(self, bg_fn=None) -> None:
+        """Set the background function and paint the lines again, like `Text.set_custom_bg_fn()`. A
+        function whose output changes without being set again, such as one reading the theme, needs
+        `invalidate()`."""
         self._bg_fn = bg_fn
-        # Don't invalidate here - we'll detect bgFn changes by sampling output
+        self._cache = None
 
     def set_padding_x(self, padding_x: int) -> None:
         self._padding_x = padding_x
@@ -89,30 +92,23 @@ class Box:
             return []
 
         content_width = max(1, width - self._padding_x * 2)
-        left_pad = " " * self._padding_x
 
         # Keep the child lines unpadded: unchanged children keep their line list, so the cache check
         # below is one identity comparison. Padding here would create new strings every frame.
         self._child_lines = render_child_lines(self.children, content_width, self._child_lines)
-        child_lines = self._child_lines.lines
+        child_lines = self._child_lines.join_lines()
 
         if not child_lines:
             return []
 
-        # Check if bgFn output changed by sampling
-        bg_sample = self._bg_fn("test") if self._bg_fn is not None else None
-
-        # Check cache validity
+        # Calling the background function here to detect a theme change cost a string per box per frame,
+        # which added up over the tool rows of a long transcript; theme changes invalidate() instead.
         cache = self._cache
-        if (
-            cache is not None
-            and cache["childLines"] is child_lines
-            and cache["width"] == width
-            and cache["bgSample"] == bg_sample
-        ):
+        if cache is not None and cache["childLines"] is child_lines and cache["width"] == width:
             return cache["lines"]
 
         # Apply background and padding
+        left_pad = " " * self._padding_x
         result: list[str] = []
 
         # Top padding
@@ -128,7 +124,7 @@ class Box:
             result.append(self._apply_bg("", width))
 
         # Update cache
-        self._cache = {"childLines": child_lines, "width": width, "bgSample": bg_sample, "lines": result}
+        self._cache = {"childLines": child_lines, "width": width, "lines": result}
 
         return result
 

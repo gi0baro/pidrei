@@ -122,7 +122,7 @@ async def test_logs_in_with_the_device_code_flow():
 
 
 @pytest.mark.tonio
-async def test_offers_browser_login_first_and_uses_the_selected_device_code_flow():
+async def test_offers_browser_login_first_as_the_default_and_an_app_ignoring_it_uses_the_selected_device_code_flow():
     access_token = create_access_token("account-456")
 
     def handler(request: OAuthRequest):
@@ -157,6 +157,7 @@ async def test_offers_browser_login_first_and_uses_the_selected_device_code_flow
         ("browser", "Browser login (default)"),
         ("device_code", "Device code login (headless)"),
     ]
+    assert prompt.default == "browser"
     assert not interaction.events_of("auth_url"), "Browser login should not start"
     assert device_code_events(interaction) == [("WXYZ-7890", "https://auth.openai.com/codex/device", 5, 900)]
 

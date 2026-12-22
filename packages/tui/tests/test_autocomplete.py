@@ -123,6 +123,32 @@ async def test_returns_all_files_and_folders_for_empty_at_query(fd_dirs):
     assert values == sorted(["@README.md", "@src/"])
 
 
+# #12758: the Editor keeps an item's trigger out of the text, so models never see the `@`
+@requires_fd
+@pytest.mark.tonio
+async def test_marks_the_at_of_file_search_items_as_their_trigger(fd_dirs):
+    _setup_folder(fd_dirs["base"], files={"src/main.ts": "x", "@types/global.d.ts": "x"})
+    provider = CombinedAutocompleteProvider([], fd_dirs["base"], _require_fd_path())
+    for line, value in [("@mai", "@src/main.ts"), ("@sr", "@src/"), ("@ty", "@@types/")]:
+        result = await get_suggestions(provider, [line], 0, len(line))
+        item = next(entry for entry in result["items"] if entry["value"] == value)
+        assert item["trigger"] == "@", line
+    tab = await get_suggestions(provider, ["src/ma"], 0, 6, True)
+    assert tab["items"] == [{"value": "src/main.ts", "label": "main.ts"}]
+
+
+# #12758: without its `@`, a completed path must not read as a shell command at the start of a prompt
+@requires_fd
+@pytest.mark.tonio
+async def test_inserts_at_paths_starting_with_an_exclamation_mark_as_dot_slash_paths(fd_dirs):
+    _setup_folder(fd_dirs["base"], dirs=["!bin"], files={"!date": "x"})
+    provider = CombinedAutocompleteProvider([], fd_dirs["base"], _require_fd_path())
+    result = await get_suggestions(provider, ["@!"], 0, 2)
+    assert sorted(item["value"] for item in result["items"]) == ["@./!bin/", "@./!date"]
+    tab = await get_suggestions(provider, ["!da"], 0, 3, True)
+    assert [item["value"] for item in tab["items"]] == ["!date"], "plain path completion is unchanged"
+
+
 @requires_fd
 @pytest.mark.tonio
 async def test_recognizes_at_after_cjk_punctuation_without_consuming_the_preceding_text(fd_dirs):
@@ -590,6 +616,17 @@ def stub_fd(tmp_path):
         "log": argv_log_path,
         "read_invocations": read_invocations,
     }
+
+
+# #12758: without its `@`, a file directly under `/` must not read as a slash command
+@pytest.mark.tonio
+async def test_quotes_at_paths_of_files_directly_under_the_root(tmp_path):
+    listing_path = tmp_path / "fake-fd-listing"
+    listing_path.write_text("#!/bin/sh\necho export\n")
+    listing_path.chmod(0o755)
+    provider = CombinedAutocompleteProvider([], str(tmp_path), str(listing_path))
+    result = await get_suggestions(provider, ["@/ex"], 0, 4)
+    assert [item["value"] for item in result["items"]] == ['@"/export"']
 
 
 # #12719

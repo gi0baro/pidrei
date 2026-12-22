@@ -438,7 +438,8 @@ DROPPED_PREFIXES += (
         "packages/ai/src/compat.ts",
         (
             "deprecated global pi-ai API shim, never ported (initial port); its dispatch deltas land "
-            "through models.ts → registry.py Models.stream"
+            "through models.ts → registry.py Models.stream, and a change to its BUILTIN_APIS lands in "
+            "_BUILTIN_CHAT_APIS (pidrei/core/provider_composer.py)"
         ),
     ),
     (
@@ -928,6 +929,22 @@ DROPPED_PREFIXES += (
     # `c4c99adb`: the row reuse it measures is ported.
     ("packages/tui/test/main-screen-render-bench.ts", "manual render benchmark, not ported"),
 )
+# 1.11.0 additions (1.11.0 delta port).
+DROPPED_PREFIXES += (
+    # `f710a8ba`: the fix is the Windows shell lookup cache.
+    ("packages/coding-agent/test/shell-config-cache.test.ts", "win32 shell lookup cache, POSIX only"),
+    # `f187ebbd`: an esbuild bundle of the generator, checked for imports of
+    # other npm workspace packages.
+    (
+        "packages/ai/test/catalog-import-boundary.test.ts",
+        "npm workspace boundary of pi's catalog generator (esbuild), no pidrei counterpart",
+    ),
+    # `ad224e73`, `aaf8155f`: both cases are about the client token.
+    (
+        "packages/ai/test/bedrock-user-agent.test.ts",
+        "User-Agent client token not ported: it only goes to pi's own services (recipe no-telemetry)",
+    ),
+)
 #: The radius provider (pi's own gateway) is the documented provider drop;
 #: its files carry "radius" in the basename wherever they sit.
 DROPPED_BASENAME_RE = re.compile(r"radius")
@@ -1064,6 +1081,8 @@ RENAMES = {
     # 1.5.0 (`89c921d8`): pi consolidated its flows' copies of the http(s)
     # check into trustedHttpUrl; pidrei had already consolidated them there.
     "packages/ai/src/auth/oauth/trusted-url.ts": "packages/ai/pidrei_ai/auth/oauth/urls.py",
+    # 1.11.0: the mirror has carried the tools/ prefix since the initial port.
+    "packages/coding-agent/test/path-utils.test.ts": "packages/pidrei/tests/test_tools_path_utils.py",
 }
 
 #: pi's generated per-provider catalog stubs (`providers/<id>.models.ts`, one
@@ -1151,6 +1170,53 @@ DIVERGED: dict[str, tuple[tuple[str, str], ...]] = {
                 "in _create_tool_result_message (pi: message_start listener)"
             ),
         ),
+        (
+            "mutation-queue-levels",
+            (
+                "the parallel path calls every prepared tool's execute in source order on the loop's coroutine, "
+                "then spawns what the calls returned; a raise from the call becomes an error result"
+            ),
+        ),
+    ),
+    # File mutations and the model's order (1.11.0.0).
+    "packages/coding-agent/src/core/tools/file-mutation-queue.ts": (
+        (
+            "mutation-queue-levels",
+            (
+                "no global registration chain: a line per written path joined at call time, then a line per real "
+                "path joined inside that turn; two names of one file never overlap but are not ordered"
+            ),
+        ),
+    ),
+    "packages/coding-agent/src/core/tools/edit.ts": (
+        ("mutation-queue-levels", "execute is a plain function: the call itself takes the place in the queue"),
+    ),
+    "packages/coding-agent/src/core/tools/write.ts": (
+        ("mutation-queue-levels", "execute is a plain function: the call itself takes the place in the queue"),
+    ),
+    # Absence and probes of the file tools' path lookup (1.11.0.0).
+    "packages/coding-agent/src/core/tools/path-utils.ts": (
+        (
+            "path-lookup-absence",
+            (
+                "isAbsence is FileNotFoundError; probes are async-only, None means names nothing and False is an "
+                "answer; every local probe is pool work; error texts are Python's"
+            ),
+        ),
+    ),
+    # Links to files are never clickable (1.11.0.0): the check would be I/O inside render().
+    "packages/coding-agent/src/utils/paths.ts": (
+        ("markdown-link-targets", "resolveLinkUrl is not ported (existsSync inside render()); the rest ports 1:1"),
+    ),
+    # pi's chat API registry is in the dropped compat.ts (1.11.0.0).
+    "packages/coding-agent/src/core/provider-composer.ts": (
+        (
+            "builtin-chat-apis",
+            (
+                "getApiProvider is a lookup in the constant table _BUILTIN_CHAT_APIS; the image and classifier "
+                "registries are pi's, each with a conftest guard"
+            ),
+        ),
     ),
     "packages/coding-agent/src/core/nested-tool-calls.ts": (
         (
@@ -1219,6 +1285,13 @@ DIVERGED: dict[str, tuple[tuple[str, str], ...]] = {
                 "through with_nested_scope bound copies as producers"
             ),
         ),
+        (
+            "mutation-queue-levels",
+            (
+                "WrappedDefinitionTool.execute and create_tool_definition_from_agent_tool's execute are plain "
+                "functions that call the inner execute at call time"
+            ),
+        ),
     ),
     # State epochs: writes to agent.state.messages
     # are rebinds; identity WeakMap/WeakSet become a run-scoped strong id() table.
@@ -1237,7 +1310,8 @@ DIVERGED: dict[str, tuple[tuple[str, str], ...]] = {
             (
                 "_applyToolLoadout publishes (tools, hidden_declarations) as one "
                 "_ToolLoadoutEpoch under _tool_loadout_guard (sync RLock, also "
-                "around the registry rebind); readers pin one epoch"
+                "around the registry rebind); readers pin one epoch; "
+                "_direct_call_error builds its loadout at the call, in one hold"
             ),
         ),
         (
@@ -1304,7 +1378,7 @@ DIVERGED: dict[str, tuple[tuple[str, str], ...]] = {
             ),
         ),
     ),
-    "packages/ai/src/api/strict-tool-limits.ts": (
+    "packages/ai/src/api/strict-tool-rejections.ts": (
         (
             "session-keyed-state",
             "the session set is an insertion-ordered dict behind a module thread lock; add + evict-oldest is one hold",
@@ -1455,6 +1529,10 @@ DIVERGED: dict[str, tuple[tuple[str, str], ...]] = {
             "no-extension-changelog",
             'no "Extension Updates" block at startup; the collapseChangelog setting keeps its current meaning',
         ),
+        (
+            "markdown-link-targets",
+            "the Markdown theme gets no resolveLink (pi: resolveLinkUrl), so file-path links are plain text",
+        ),
     ),
     "packages/coding-agent/src/modes/interactive/program-status-reporter.ts": (
         (
@@ -1570,8 +1648,25 @@ DIVERGED: dict[str, tuple[tuple[str, str], ...]] = {
             ),
         ),
         (
+            "config-epochs",
+            (
+                "retirement (1.11.0.0): retire() cancels the lifetime token, then pins the credential writes; "
+                "snapshot writes read the catalog before _availability_guard, and a scoped refresh's publish "
+                "bumps _availability_refresh_seq"
+            ),
+        ),
+        (
             "own-app-client",
             "the Google AI Ultra provider is registered with PIDREI_GOOGLE_AI_ULTRA_CLIENT (1.9.0.0), never pi's client",
+        ),
+    ),
+    "packages/coding-agent/src/core/agent-session-runtime.ts": (
+        (
+            "config-epochs",
+            (
+                "_apply sets the session, retires the old model runtime and records its credential writes, then sets "
+                "the services (pi retires last); the writes are one tuple of Events rebound under a thread lock"
+            ),
         ),
     ),
     "packages/ai/src/models.ts": (
@@ -2131,7 +2226,8 @@ TEST_HOMES = {
     ),
     "packages/coding-agent/test/model-runtime-modify-models-compat.test.ts": (
         "partial mirror: test_model_runtime_modify_models_compat.py holds the 1.0.0 native-provider "
-        "registration case (#9962); the rest of the modifyModels compat suite is a PARITY GAP"
+        "registration case (#9962) and the 1.11.0 cancelled scoped refresh case; the rest of the modifyModels "
+        "compat suite is a PARITY GAP"
     ),
     "packages/coding-agent/test/suite/agent-session-prompt.test.ts": (
         "partial mirror: test_agent_session_prompt.py holds the 0.87.0 image-normalization case; the rest of "
@@ -2306,6 +2402,15 @@ TEST_HOMES = {
         "PARITY GAP: session_before_compact / session_compact extension flows unmirrored (pi's suite is "
         "live-gated; test_compaction_extensions_example.py covers the example extension only)"
     ),
+    # 1.11.0 (`8577533c`): pidrei keeps pi's session-manager/ tests in one file.
+    "packages/coding-agent/test/session-manager/session-name.test.ts": (
+        "covered by packages/pidrei/tests/test_session_manager.py (TestSessionName)"
+    ),
+    # 1.11.0: one case on the detailed User-Agent form; its 1.11.0 change is
+    # the client token, which is not ported (recipe no-telemetry).
+    "packages/coding-agent/test/pi-user-agent.test.ts": (
+        "covered by packages/ai/tests/test_identity.py (the detailed User-Agent form get_pidrei_user_agent returns)"
+    ),
 }
 
 NOISE_BASENAMES = {
@@ -2322,6 +2427,10 @@ NOISE_BASENAMES = {
     "vitest.base.ts",
     "vitest.harness.config.ts",
     "vitest.benchmark.config.ts",
+    # 1.11.0 (`9f0e9641`, `5353d57c`): shared vitest workers and their hooks
+    "vitest.isolated.config.ts",
+    "vitest.shared-setup.ts",
+    "vitest.support-hooks.ts",
     "biome.json",
     "test.sh",
     "mini-test.sh",

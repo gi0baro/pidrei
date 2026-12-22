@@ -41,7 +41,6 @@ _STATIC_HEADERS = {
 # the extended 1 million token context window.
 _EXTENDED_CONTEXT_MODEL_IDS = frozenset(
     {
-        "claude-fable-5",
         "claude-opus-4.8",
         "claude-opus-5.5",
         "claude-sonnet-4.6",
@@ -53,13 +52,7 @@ _EXTENDED_CONTEXT_MODEL_IDS = frozenset(
     }
 )
 
-_EAGER_TOOL_INPUT_STREAMING_UNSUPPORTED_MODEL_IDS = frozenset(
-    {
-        "claude-haiku-4.5",
-        "claude-sonnet-4",
-        "claude-sonnet-4.5",
-    }
-)
+_EAGER_TOOL_INPUT_STREAMING_UNSUPPORTED_MODEL_IDS = frozenset({"claude-haiku-4.5"})
 
 # Copilot-served Responses models outside OpenAI's verified list that follow a developer message sent
 # mid-conversation and keep the prompt cache with it; folded into the leading prompt, the flash models
@@ -199,9 +192,6 @@ def _finalize(model: ChatModel, _ctx: ProviderContext) -> None:
         model["promptCache"] = {"short": 300, "long": 3600}
         if model["id"] in _EAGER_TOOL_INPUT_STREAMING_UNSUPPORTED_MODEL_IDS:
             merge_compat(model, {"supportsEagerToolInputStreaming": False})
-    # Copilot forwards Kimi K3's system text but silently drops its tool-bearing message.
-    if model["api"] == "openai-completions" and model["id"] == "kimi-k3":
-        merge_compat(model, {"supportsMidConvoSystemMessages": True})
     # Copilot passes mid-conversation developer messages and `additional_tools`
     # through to OpenAI unchanged; tool search is not verified through it.
     enable_openai_mid_convo_system_messages(model, proxy=True)

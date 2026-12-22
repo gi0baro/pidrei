@@ -2,7 +2,7 @@
 
 Registry of per-session resource cleanups. Registrants: the Codex WebSocket
 adapter (its cached sockets), the Anthropic adapter (message thread state) and
-`api/strict_tool_limits.py` (sessions over Claude's strict tool limits).
+`api/strict_tool_rejections.py` (sessions whose strict tools Claude rejected).
 AgentSession.dispose() calls cleanup_session_resources(session_id); no id
 clears every session.
 """

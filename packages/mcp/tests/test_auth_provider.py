@@ -31,6 +31,7 @@ from pidrei_mcp.oauth import (
     start_mcp_sign_in,
 )
 from pidrei_mcp.url import parse_url
+from pidrei_utils import clock
 
 
 ROUTE = "https://app.example/mcp/callback"
@@ -110,6 +111,28 @@ async def test_refreshes_a_rejected_token(monkeypatch):
         await provider.on_unauthorized(_unauthorized(server, "access-1"))
         assert await provider.token() == "access-2"
         assert server.token_requests[1]["client_id"] == "client-1"
+
+
+@pytest.mark.tonio
+async def test_refreshes_a_token_about_to_expire_through_its_fetch(monkeypatch):
+    async with loopback_servers(monkeypatch) as servers:
+        server = await start_authorization_server(servers)
+        options = _options(server)
+        await _sign_in(options)
+        state = await options.store.load()
+        assert state is not None, "Expected a stored sign-in"
+        await options.store.save({**state, "tokensExpireAt": clock.now_ms()})
+        requested: list[str] = []
+
+        def own_fetch(url: str, **init):
+            requested.append(parse_url(url).pathname)
+            return default_fetch(url, **init)
+
+        provider = _provider(options, fetch=own_fetch)
+
+        assert await provider.token() == "access-2"
+        assert server.token_requests[1]["grant_type"] == "refresh_token"
+        assert requested
 
 
 @pytest.mark.tonio

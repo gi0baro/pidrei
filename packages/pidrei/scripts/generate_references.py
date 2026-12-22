@@ -91,26 +91,63 @@ REFERENCE_ARTIFACTS: tuple[ReferenceArtifact, ...] = (
                     "other ID adds a provider, which needs `baseUrl` and an `api` at provider or model level."
                 ),
                 schema=MODELS_JSON_SCHEMAS["provider"],
-                links={"models": "#models", "modelOverrides": "#model-overrides", "compat": "#compatibility"},
+                links={
+                    "models": "#models",
+                    "modelOverrides": "#model-overrides",
+                    "imageModelOverrides": "#image-model-overrides",
+                    "classifierModelOverrides": "#classifier-model-overrides",
+                    "compat": "#compatibility",
+                },
             ),
             ReferenceSection(
                 heading="Models",
                 intro=(
-                    "Each `models` entry adds a model to the provider. An entry whose `id` matches an existing model "
-                    "replaces it."
+                    'Each `models` entry adds a model to the provider. `type` says what the model is for: `"chat"` '
+                    '(the default) for conversations, `"image"` for image generation, `"classifier"` for decision '
+                    "models. An entry whose `type` and `id` match an existing model replaces it; a chat model and a "
+                    "decision model may share an `id`.\n\n"
+                    "The provider `api` applies to chat models. Image and decision models set `api` themselves, "
+                    "unless they replace the provider's model of the same type and `id`, whose `api` they keep. A "
+                    "built-in API of another model type is rejected."
                 ),
-                schema=MODELS_JSON_SCHEMAS["model"],
+            ),
+            ReferenceSection(
+                heading="### Chat models",
+                schema=MODELS_JSON_SCHEMAS["models"]["chat"],
                 links={"inputLimits": "#input-limits", "compat": "#compatibility"},
+            ),
+            ReferenceSection(
+                heading="### Image models",
+                schema=MODELS_JSON_SCHEMAS["models"]["image"],
+                links={"inputLimits": "#input-limits"},
+            ),
+            ReferenceSection(
+                heading="### Classifier models",
+                schema=MODELS_JSON_SCHEMAS["models"]["classifier"],
+                links={"inputLimits": "#input-limits", "compat": "#typesafe-system-one"},
             ),
             ReferenceSection(
                 heading="Model overrides",
                 intro=(
-                    "Each `modelOverrides` key is the ID of a built-in or extension model. Unknown IDs are ignored. "
-                    "Object fields, such as `cost`, merge with the model's value field by field; other fields "
-                    "replace it."
+                    "Each `modelOverrides` key is the ID of a built-in or extension chat model. Unknown IDs are "
+                    "ignored. Object fields, such as `cost`, merge with the model's value field by field; other "
+                    "fields replace it. `imageModelOverrides` and `classifierModelOverrides` do the same for image "
+                    "and decision models, so a chat model and an image model with the same ID can each be changed."
                 ),
                 schema=MODELS_JSON_SCHEMAS["modelOverride"],
                 links={"inputLimits": "#input-limits", "compat": "#compatibility"},
+            ),
+            ReferenceSection(
+                heading="### Image model overrides",
+                intro="Each `imageModelOverrides` key is the ID of an image model.",
+                schema=MODELS_JSON_SCHEMAS["imageModelOverride"],
+                links={"inputLimits": "#input-limits"},
+            ),
+            ReferenceSection(
+                heading="### Classifier model overrides",
+                intro="Each `classifierModelOverrides` key is the ID of a decision model.",
+                schema=MODELS_JSON_SCHEMAS["classifierModelOverride"],
+                links={"inputLimits": "#input-limits", "compat": "#typesafe-system-one"},
             ),
             ReferenceSection(
                 heading="Input limits",

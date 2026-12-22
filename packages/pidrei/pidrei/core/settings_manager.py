@@ -1274,6 +1274,13 @@ class SettingsManager:
         indent = (self._settings.get("markdown") or {}).get("codeBlockIndent")
         return indent if indent is not None else SETTINGS_DEFAULTS["markdown"]["codeBlockIndent"]
 
+    def get_show_link_urls(self) -> bool:
+        show = (self._settings.get("markdown") or {}).get("showLinkUrls")
+        return show if show is not None else SETTINGS_DEFAULTS["markdown"]["showLinkUrls"]
+
+    def set_show_link_urls(self, show: bool) -> None:
+        self._set_global_nested("markdown", "showLinkUrls", show)
+
     def get_warnings(self) -> dict[str, Any]:
         return dict(self._settings.get("warnings") or {})
 

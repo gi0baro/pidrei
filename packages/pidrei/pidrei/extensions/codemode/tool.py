@@ -447,6 +447,22 @@ def _prepare_codemode_loadout(loadout: ToolLoadout, options: CodemodeToolOptions
     return ToolLoadoutChanges(descriptions=descriptions)
 
 
+def _direct_call_error(name: str, loadout: ToolLoadout) -> str | None:
+    """What the model's direct call of a tool only scripts reach gets: models
+    make it, since the `codemode` section names those tools, and "Tool X not
+    found" leaves them retrying blind. An active tool is left out: in a
+    sequential batch, a call after the one that activated it (`tool_search`)
+    misses it, and the next turn has it."""
+    if any(tool.name == name for tool in loadout.declared):
+        return None
+    if not any(tool.name == name for tool in loadout.callable):
+        return None
+    return (
+        f"Tool {name} is not available as a direct tool call: call it from a {CODEMODE_TOOL_NAME} script, as "
+        f"`await tools.{to_codemode_identifier(name)}(...)`"
+    )
+
+
 # A word of the script, as JavaScript's ASCII `\w+`.
 _SCRIPT_WORD = re.compile(r"\w+", re.ASCII)
 
@@ -486,6 +502,7 @@ def create_codemode_tool_definition(options: CodemodeToolOptions) -> ToolDefinit
         # Scripts must not start other scripts.
         exposure="model-only",
         prepare_loadout=lambda loadout: _prepare_codemode_loadout(loadout, options),
+        direct_call_error=_direct_call_error,
         # A script waits for the tools it calls through pending namespaces itself, so nothing has to be registered
         # before it starts.
         reaches_tools=_reaches_no_tools,

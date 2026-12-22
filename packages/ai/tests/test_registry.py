@@ -176,6 +176,7 @@ class DynamicTestProvider:
         self.headers = None
         self.auth = auth if auth is not None else ProviderAuth(api_key=static_auth())
         self.filter_models = None
+        self.chat_apis = self.image_apis = self.classifier_apis = None
         self.refresh_models_auth = refresh_models_auth
         self._refresh_models = refresh_models
         self._models = models if models is not None else []
@@ -1273,6 +1274,57 @@ async def test_get_available_filters_unconfigured_and_applies_filter_models():
 
 
 # -- model helpers -------------------------------------------------------------
+
+
+# #11692: a second read inside the check could find an expired OAuth credential written after the
+# first read and refresh it.
+@pytest.mark.tonio
+async def test_checks_api_key_auth_with_the_credential_it_read_without_reading_it_again():
+    class LateCredentialStore(InMemoryCredentialStore):
+        reads = 0
+
+        async def read(self, provider_id, options=None):
+            # The first read misses the OAuth credential, as when it is written between two reads.
+            self.reads += 1
+            return None if self.reads == 1 else await super().read(provider_id, options)
+
+    credentials = LateCredentialStore()
+
+    async def seed(_current):
+        return OAuthCredential(access="expired", refresh="refresh", expires=0)
+
+    await credentials.modify("both", seed)
+    refreshes: list = []
+
+    async def refresh(credential, _cancel):
+        refreshes.append(credential)
+        return credential
+
+    async def login(_interaction, _options=None):
+        raise RuntimeError("not used")
+
+    async def to_auth(credential):
+        return ModelAuth(api_key=credential.access)
+
+    async def resolve(_ctx, credential, _cancel):
+        assert credential is None
+        return AuthResult(auth=ModelAuth(api_key="env-key"), source="env")
+
+    models = create_models(credentials=credentials)
+    models.set_provider(
+        DynamicTestProvider(
+            "both",
+            _noop_refresh,
+            auth=ProviderAuth(
+                api_key=ApiKeyAuth(name="Env", resolve=resolve),
+                oauth=OAuthAuth(name="Test OAuth", login=login, refresh=refresh, to_auth=to_auth),
+            ),
+        )
+    )
+
+    assert await models.check_auth("both") == AuthCheck(source="env", type="api_key")
+    assert credentials.reads == 1
+    assert refreshes == []
 
 
 def test_calculate_cost_base_rates():

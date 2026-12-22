@@ -9,6 +9,7 @@ agent-package mirror.
 
 import base64
 import dataclasses
+import errno
 import math
 import os
 import re
@@ -22,6 +23,10 @@ import tonio.colored as tonio
 from tonio.colored import time as tonio_time
 
 import pidrei.core.tools.bash as bash_module
+import pidrei.core.tools.find as find_module
+import pidrei.core.tools.grep as grep_module
+import pidrei.core.tools.ls as ls_module
+import pidrei.core.tools.read as read_module
 from pidrei.core.bash_executor import execute_bash_with_operations
 from pidrei.core.extensions.types import ExtensionContext
 from pidrei.core.tools import (
@@ -244,7 +249,7 @@ class TestReadTool:
         result = await read_tool.execute("test-call-img-1", {"path": str(test_file)})
 
         assert result.content[0].type == "text"
-        assert "Read image file [image/png]" in get_text_output(result)
+        assert f"Read image file {test_file} [image/png]" in get_text_output(result)
 
         image_block = next((block for block in result.content if block.type == "image"), None)
         assert image_block is not None
@@ -272,7 +277,7 @@ class TestReadTool:
 
         # The result is replayed after a switch to a vision model, so it keeps the image and no
         # note saying the model cannot see it; pidrei-ai replaces the image per request instead.
-        assert get_text_output(result) == "Read image file [image/png]"
+        assert get_text_output(result) == f"Read image file {test_file} [image/png]"
         assert any(block.type == "image" for block in result.content)
 
         # The user still sees the warning, collapsed and expanded.
@@ -301,7 +306,7 @@ class TestReadTool:
         result = await read_tool.execute("test-call-img-bmp", {"path": str(test_file)})
 
         assert result.content[0].type == "text"
-        assert "Read image file [image/png]" in get_text_output(result)
+        assert f"Read image file {test_file} [image/png]" in get_text_output(result)
         assert "[Image converted from image/bmp to image/png.]" in get_text_output(result)
 
         image_block = next((block for block in result.content if block.type == "image"), None)
@@ -781,7 +786,7 @@ class TestBashTool:
         assert "line-2001" in output
         assert "line-4000" in output
         assert re.search(r"\[Showing lines 2001-4000 of 4000\. Full output: ", output)
-        assert "4001" not in output
+        assert "line-4001" not in output
 
     # #12062: a short line followed by one line far past the limit returned no output at all.
     @pytest.mark.tonio
@@ -1488,6 +1493,428 @@ class TestToolCwdResolution:
             "test-bash-ctx-cwd", {"command": "pwd"}, None, None, ExtensionContext(cwd=str(tmp_path))
         )
         assert os.path.realpath(str(tmp_path)) in get_text_output(result)
+
+
+def execute(definition, params, cwd, cancel=None):
+    return definition.execute("x", params, cancel, None, ExtensionContext(cwd=str(cwd)))
+
+
+class RecordingOperations:
+    """Custom operations of every tool: each check records its path, and every path names an entry."""
+
+    def __init__(self):
+        self.asked: list[str] = []
+
+    async def access(self, path: str) -> None:
+        self.asked.append(path)
+
+    async def exists(self, path: str) -> bool:
+        self.asked.append(path)
+        return True
+
+    async def is_directory(self, _path: str) -> bool:
+        return True
+
+    async def readdir(self, _path: str) -> list[str]:
+        return []
+
+    async def glob(self, _pattern, _path, *, ignore, limit) -> list[str]:
+        return []
+
+    async def read_file(self, _path: str) -> bytes:
+        return b"before"
+
+    async def write_file(self, _path: str, _content: str) -> None:
+        pass
+
+
+class RecordingGrepOperations:
+    def __init__(self):
+        self.asked: list[str] = []
+
+    async def is_directory(self, path: str) -> bool:
+        self.asked.append(path)
+        return True
+
+
+class TestToolPathsWithUnicodeSpaces:
+    """pi's `tool paths with Unicode spaces`: a name holding a Unicode space
+    is read, edited and written as written; a plain space typed for a macOS
+    screenshot's U+202F still finds the file.
+
+    pi's `code` on a rejection is an exception class here (`ENOENT` is
+    `FileNotFoundError`), and its `stat` is `is_directory`. Not mirrored: `asks
+    custom operations as methods of their object`, which tests the JS receiver
+    (`this`); a Python bound method carries its object."""
+
+    CJK = "会議\u3000メモ.md"
+    CJK_PLAIN = "会議 メモ.md"
+    SCREENSHOT = "Screenshot 2024-01-01 at 10.00.00\u202fAM.txt"
+    EDITS = [{"oldText": "before", "newText": "after"}]  # noqa: RUF012
+
+    @pytest.mark.tonio
+    async def test_reads_and_edits_a_u3000_name_not_its_plain_space_sibling(self, tmp_path):
+        (tmp_path / self.CJK).write_text("before: real")
+        (tmp_path / self.CJK_PLAIN).write_text("before: sibling")
+        result = await execute(create_read_tool_definition("/"), {"path": self.CJK}, tmp_path)
+        assert get_text_output(result) == "before: real"
+        await execute(create_edit_tool_definition("/"), {"path": self.CJK, "edits": self.EDITS}, tmp_path)
+        assert (tmp_path / self.CJK).read_text() == "after: real"
+        assert (tmp_path / self.CJK_PLAIN).read_text() == "before: sibling"
+
+    @pytest.mark.tonio
+    async def test_writes_a_u3000_or_u00a0_name_exactly(self, tmp_path):
+        names = [self.CJK, "my\u00a0notes.md"]
+        for name in names:
+            await execute(create_write_tool_definition("/"), {"path": name, "content": "written"}, tmp_path)
+            assert (tmp_path / name).read_text() == "written"
+        assert sorted(os.listdir(tmp_path)) == sorted(names)
+
+    @pytest.mark.tonio
+    async def test_edits_a_screenshot_name_typed_with_a_plain_space_and_writes_that_spelling_as_a_new_file(
+        self, tmp_path
+    ):
+        (tmp_path / self.SCREENSHOT).write_text("before: shot")
+        plain = self.SCREENSHOT.replace("\u202f", " ")
+        await execute(create_edit_tool_definition("/"), {"path": plain, "edits": self.EDITS}, tmp_path)
+        assert (tmp_path / self.SCREENSHOT).read_text() == "after: shot"
+        await execute(create_write_tool_definition("/"), {"path": plain, "content": "new"}, tmp_path)
+        assert (tmp_path / self.SCREENSHOT).read_text() == "after: shot"
+        assert (tmp_path / plain).read_text() == "new"
+
+    @pytest.mark.tonio
+    async def test_lists_a_folder_whose_name_holds_u3000(self, tmp_path):
+        folder = tmp_path / "会議\u3000資料"
+        folder.mkdir()
+        (folder / "a.txt").write_text("a")
+        result = await execute(create_ls_tool_definition("/"), {"path": folder.name}, tmp_path)
+        assert get_text_output(result) == "a.txt"
+
+    @pytest.mark.skipif(not (HAS_RG and HAS_FD), reason="rg or fd not installed")
+    @pytest.mark.tonio
+    async def test_greps_and_finds_in_a_plain_space_folder_named_with_a_no_break_space(self, tmp_path):
+        (tmp_path / "my dir").mkdir()
+        (tmp_path / "my dir" / "a.txt").write_text("needle")
+        grepped = await execute(
+            create_grep_tool_definition("/"), {"pattern": "needle", "path": "my\u00a0dir"}, tmp_path
+        )
+        assert "a.txt:1: needle" in get_text_output(grepped)
+        found = await execute(create_find_tool_definition("/"), {"pattern": "*.txt", "path": "my\u00a0dir"}, tmp_path)
+        assert get_text_output(found) == "a.txt"
+
+    @pytest.mark.tonio
+    async def test_reads_through_custom_operations_asking_them_about_each_spelling(self, tmp_path):
+        plain = str(tmp_path / "my notes.md")
+
+        class Operations(RecordingOperations):
+            async def access(self, path):
+                self.asked.append(path)
+                if path != plain:
+                    raise FileNotFoundError("missing")
+
+            async def read_file(self, path):
+                return f"read {'plain' if path == plain else path}".encode()
+
+        operations = Operations()
+        result = await execute(
+            create_read_tool_definition(str(tmp_path), operations=operations), {"path": "my\u00a0notes.md"}, tmp_path
+        )
+        assert get_text_output(result) == "read plain"
+        assert operations.asked == [str(tmp_path / "my\u00a0notes.md"), plain]
+
+    # An entry named as written wins even when it can't be opened: the tool reports why, never touches a sibling.
+    WRITTEN = "my 10.00 AM.md"
+    SIBLING = "my 10.00\u202fAM.md"
+
+    @pytest.mark.parametrize("kind", ["a read-only file", "a dangling link"])
+    @pytest.mark.tonio
+    async def test_an_existing_entry_named_as_written_wins_for_edit(self, tmp_path, kind):
+        (tmp_path / self.SIBLING).write_text("before: sibling")
+        if kind == "a read-only file":
+            (tmp_path / self.WRITTEN).write_text("before: written")
+            (tmp_path / self.WRITTEN).chmod(0o444)
+        else:
+            (tmp_path / self.WRITTEN).symlink_to("missing")
+        with pytest.raises(Exception, match=rf"^Could not edit file: {re.escape(self.WRITTEN)}\."):
+            await execute(
+                create_edit_tool_definition(str(tmp_path)), {"path": self.WRITTEN, "edits": self.EDITS}, tmp_path
+            )
+        assert (tmp_path / self.SIBLING).read_text() == "before: sibling"
+
+    @pytest.mark.tonio
+    async def test_an_unreadable_file_named_as_written_wins_for_read(self, tmp_path):
+        (tmp_path / self.SIBLING).write_text("before: sibling")
+        (tmp_path / self.WRITTEN).write_text("before: written")
+        (tmp_path / self.WRITTEN).chmod(0o200)
+        with pytest.raises(PermissionError):
+            await execute(create_read_tool_definition(str(tmp_path)), {"path": self.WRITTEN}, tmp_path)
+
+    @pytest.mark.tonio
+    async def test_a_file_custom_operations_cannot_reach_named_as_written_wins_for_edit(self, tmp_path):
+        writes: list[str] = []
+
+        class Operations(RecordingOperations):
+            async def access(self, path):
+                if path == written:
+                    raise Exception("disk offline")
+
+            async def write_file(self, path, _content):
+                writes.append(path)
+
+        written = str(tmp_path / self.WRITTEN)
+        edit = create_edit_tool_definition(str(tmp_path), operations=Operations())
+        with pytest.raises(Exception, match="disk offline"):
+            await execute(edit, {"path": self.WRITTEN, "edits": self.EDITS}, tmp_path)
+        assert writes == []
+
+    @pytest.mark.tonio
+    async def test_a_folder_named_as_written_wins_for_edit_and_its_preview(self, tmp_path):
+        (tmp_path / self.WRITTEN).mkdir()
+        (tmp_path / self.SIBLING).write_text("before: sibling")
+        with pytest.raises(Exception, match=rf"^Could not edit file: {re.escape(self.WRITTEN)}\."):
+            await execute(
+                create_edit_tool_definition(str(tmp_path)), {"path": self.WRITTEN, "edits": self.EDITS}, tmp_path
+            )
+        preview = await compute_edits_diff(self.WRITTEN, [Edit(old_text="before", new_text="after")], str(tmp_path))
+        assert isinstance(preview, EditDiffError)
+        assert (tmp_path / self.SIBLING).read_text() == "before: sibling"
+
+    # ls, find and grep find their path by the same rule: a dangling link or a denied path named as written wins.
+    LS = pytest.param(create_ls_tool_definition, {}, id="ls")
+    FIND = pytest.param(
+        create_find_tool_definition,
+        {"pattern": "*.txt"},
+        id="find",
+        marks=pytest.mark.skipif(not HAS_FD, reason="fd not installed"),
+    )
+    GREP = pytest.param(
+        create_grep_tool_definition,
+        {"pattern": "needle"},
+        id="grep",
+        marks=pytest.mark.skipif(not HAS_RG, reason="rg not installed"),
+    )
+
+    @pytest.mark.parametrize(("create_definition", "params"), [LS, FIND, GREP])
+    @pytest.mark.tonio
+    async def test_a_dangling_link_named_as_written_wins_for_a_search(self, tmp_path, create_definition, params):
+        (tmp_path / "my\u3000dir").symlink_to("missing")
+        (tmp_path / "my dir").mkdir()
+        (tmp_path / "my dir" / "needle.txt").write_text("needle")
+        with pytest.raises(Exception, match="my\u3000dir"):
+            await execute(create_definition(str(tmp_path)), {**params, "path": "my\u3000dir"}, tmp_path)
+
+    @pytest.mark.parametrize(("create_definition", "params"), [LS, FIND])
+    @pytest.mark.tonio
+    async def test_a_path_under_a_folder_it_may_not_enter_wins_for_a_search(self, tmp_path, create_definition, params):
+        (tmp_path / "my\u3000dir").mkdir()
+        (tmp_path / "my dir" / "sub").mkdir(parents=True)
+        (tmp_path / "my dir" / "sub" / "needle.txt").write_text("needle")
+        (tmp_path / "my\u3000dir").chmod(0)
+        try:
+            with pytest.raises(Exception, match=r"^Could not check .*my\u3000dir/sub: .*Permission denied"):
+                await execute(create_definition(str(tmp_path)), {**params, "path": "my\u3000dir/sub"}, tmp_path)
+        finally:
+            (tmp_path / "my\u3000dir").chmod(0o700)
+
+    @pytest.mark.tonio
+    async def test_moves_to_another_spelling_only_when_one_names_nothing_not_on_enotdir(self, tmp_path):
+        (tmp_path / "my\u3000dir").write_text("a file")
+        (tmp_path / "my dir").mkdir()
+        (tmp_path / "my dir" / "file.md").write_text("before")
+        with pytest.raises(Exception, match="ENOTDIR"):
+            await execute(
+                create_edit_tool_definition(str(tmp_path)),
+                {"path": "my\u3000dir/file.md", "edits": self.EDITS},
+                tmp_path,
+            )
+        writes: list[str] = []
+
+        class Operations(RecordingOperations):
+            async def access(self, path):
+                if path == str(tmp_path / "meeting\u3000notes.md"):
+                    raise NotADirectoryError(errno.ENOTDIR, "not a directory")
+
+            async def write_file(self, path, _content):
+                writes.append(path)
+
+        custom = create_edit_tool_definition(str(tmp_path), operations=Operations())
+        with pytest.raises(Exception, match="ENOTDIR"):
+            await execute(custom, {"path": "meeting\u3000notes.md", "edits": self.EDITS}, tmp_path)
+        assert writes == []
+        assert (tmp_path / "my dir" / "file.md").read_text() == "before"
+
+    @pytest.mark.skipif(not HAS_RG, reason="rg not installed")
+    @pytest.mark.tonio
+    async def test_reports_a_probe_that_failed_on_the_spelling_it_failed_on_never_as_a_miss(self, tmp_path):
+        class Operations(RecordingOperations):
+            async def access(self, path):
+                if path == str(tmp_path / "meeting\u3000notes.md"):
+                    raise FileNotFoundError("missing")
+                raise OSError(errno.EIO, "disk offline")
+
+            is_directory = access
+
+        edit = create_edit_tool_definition(str(tmp_path), operations=Operations())
+        with pytest.raises(Exception) as excinfo:
+            await execute(edit, {"path": "meeting\u3000notes.md", "edits": self.EDITS}, tmp_path)
+        assert str(excinfo.value) == "Could not edit file: meeting notes.md. Error code: EIO."
+        grep = create_grep_tool_definition(str(tmp_path), operations=Operations())
+        with pytest.raises(Exception) as excinfo:
+            await execute(grep, {"pattern": "a", "path": "meeting\u3000notes.md"}, tmp_path)
+        assert str(excinfo.value) == f"Could not check {tmp_path / 'meeting notes.md'}: [Errno 5] disk offline"
+
+    # A file URL's forms are written back name by name, percent-encoded: a `%`, `\`, tab or `#` in a name stays in it.
+    @pytest.mark.parametrize(
+        ("given", "wrong"),
+        [
+            ("Q%20A\u3000B.md", "Q A\u3000B.md"),
+            ("Q\\A\u3000B.md", "Q/A\u3000B.md"),
+            ("Q\tA\u3000B.md", "QA\u3000B.md"),
+            ("Q#A\u3000B.md", "Q/A\u3000B.md"),
+        ],
+    )
+    @pytest.mark.tonio
+    async def test_edits_only_the_plain_space_spelling_of_a_file_url(self, tmp_path, given, wrong):
+        expected = tmp_path / given.replace("\u3000", " ")
+        sibling = tmp_path / wrong
+        sibling.parent.mkdir(parents=True, exist_ok=True)
+        expected.write_text("before")
+        sibling.write_text("before")
+        url = (tmp_path / given).as_uri()
+        await execute(create_edit_tool_definition(str(tmp_path)), {"path": url, "edits": self.EDITS}, tmp_path)
+        assert (expected.read_text(), sibling.read_text()) == ("after", "before")
+
+    @pytest.mark.parametrize("name", ["100%.md", "100%\u3000done.md"])
+    @pytest.mark.tonio
+    async def test_edits_a_name_with_a_percent_sign_through_its_own_url(self, tmp_path, name):
+        (tmp_path / name).write_text("before")
+        url = (tmp_path / name).as_uri()
+        await execute(create_edit_tool_definition(str(tmp_path)), {"path": url, "edits": self.EDITS}, tmp_path)
+        assert (tmp_path / name).read_text() == "after"
+
+    @pytest.mark.tonio
+    async def test_reads_a_macos_screenshot_through_a_file_url_typed_with_a_plain_space(self, tmp_path):
+        (tmp_path / "10\u202fAM.txt").write_text("needle")
+        url = (tmp_path / "10 AM.txt").as_uri()
+        result = await execute(create_read_tool_definition(str(tmp_path)), {"path": url}, tmp_path)
+        assert get_text_output(result) == "needle"
+
+    @pytest.mark.parametrize(
+        ("module", "create_definition", "operations_cls", "params"),
+        [
+            (read_module, create_read_tool_definition, RecordingOperations, {"path": "file.md"}),
+            (ls_module, create_ls_tool_definition, RecordingOperations, {"path": "."}),
+            (find_module, create_find_tool_definition, RecordingOperations, {"pattern": "*.txt", "path": "."}),
+            (grep_module, create_grep_tool_definition, RecordingGrepOperations, {"pattern": "needle", "path": "."}),
+        ],
+        ids=["read", "ls", "find", "grep"],
+    )
+    @pytest.mark.tonio
+    async def test_asks_nothing_more_once_aborted_right_after_a_call_with_a_single_spelling(
+        self, tmp_path, monkeypatch, module, create_definition, operations_cls, params
+    ):
+        """pi aborts between the call and its first microtask. Here the token
+        fires while the tool places the path, after its first abort check."""
+        cancel = CancelToken()
+        read_candidates = module.read_candidates
+
+        def cancelling_read_candidates(path, cwd):
+            cancel.cancel()
+            return read_candidates(path, cwd)
+
+        async def fake_ensure_tool(tool, _on_status=None):
+            return tool
+
+        monkeypatch.setattr(module, "read_candidates", cancelling_read_candidates)
+        if module is grep_module:
+            monkeypatch.setattr(module, "ensure_tool", fake_ensure_tool)
+        operations = operations_cls()
+
+        with pytest.raises(Exception, match="Operation aborted"):
+            await execute(create_definition(str(tmp_path), operations=operations), params, tmp_path, cancel)
+        assert operations.asked == []
+
+    @pytest.mark.tonio
+    async def test_varies_only_the_given_spelling_never_the_working_folder(self, tmp_path):
+        cwd = tmp_path / "O'Brien"
+        other = tmp_path / "O\u2019Brien"
+        cwd.mkdir()
+        other.mkdir()
+        (other / "plan.md").write_text("before")
+        with pytest.raises(Exception, match="ENOENT"):
+            await execute(create_edit_tool_definition(str(cwd)), {"path": "plan.md", "edits": self.EDITS}, cwd)
+        assert (other / "plan.md").read_text() == "before"
+
+    @pytest.mark.tonio
+    async def test_names_the_file_a_fallback_edit_changed_in_its_message_and_patch(self, tmp_path):
+        (tmp_path / "meeting notes.md").write_text("before")
+        result = await execute(
+            create_edit_tool_definition(str(tmp_path)), {"path": "meeting\u3000notes.md", "edits": self.EDITS}, tmp_path
+        )
+        assert get_text_output(result) == "Successfully replaced 1 block(s) in meeting notes.md."
+        assert "meeting notes.md" in result.details.patch
+        assert "meeting\u3000notes.md" not in result.details.patch
+
+    @pytest.mark.parametrize(
+        ("create_definition", "operations_cls", "params"),
+        [
+            pytest.param(create_read_tool_definition, RecordingOperations, {"path": "a"}, id="read"),
+            pytest.param(create_edit_tool_definition, RecordingOperations, {"path": "a", "edits": EDITS}, id="edit"),
+            pytest.param(create_ls_tool_definition, RecordingOperations, {"path": "."}, id="ls"),
+            pytest.param(create_find_tool_definition, RecordingOperations, {"pattern": "*", "path": "."}, id="find"),
+            pytest.param(
+                create_grep_tool_definition,
+                RecordingGrepOperations,
+                {"pattern": "before", "path": "."},
+                id="grep",
+                marks=pytest.mark.skipif(not HAS_RG, reason="rg not installed"),
+            ),
+        ],
+    )
+    @pytest.mark.tonio
+    async def test_asks_once_about_a_path_with_a_single_spelling(
+        self, tmp_path, create_definition, operations_cls, params
+    ):
+        (tmp_path / "a").write_text("before")
+        operations = operations_cls()
+        await execute(create_definition(str(tmp_path), operations=operations), params, tmp_path)
+        assert operations.asked == [str(tmp_path / params["path"])]
+
+    @pytest.mark.tonio
+    async def test_a_found_spellings_probe_answers_for_the_tool_one_check_per_spelling(self, tmp_path):
+        plain = str(tmp_path / "my notes.md")
+
+        class Operations(RecordingOperations):
+            async def access(self, path):
+                self.asked.append(path)
+                if path != plain:
+                    raise FileNotFoundError("missing")
+
+        operations = Operations()
+        edit = create_edit_tool_definition(str(tmp_path), operations=operations)
+        await execute(edit, {"path": "my\u00a0notes.md", "edits": self.EDITS}, tmp_path)
+        assert operations.asked == [str(tmp_path / "my\u00a0notes.md"), plain]
+
+    @pytest.mark.parametrize("aborted", ["before the call", "by the first probe"])
+    @pytest.mark.tonio
+    async def test_an_aborted_lookup_asks_about_no_further_spelling(self, tmp_path, aborted):
+        """pi's two cases of `an aborted lookup`."""
+        cancel = CancelToken()
+
+        class Operations(RecordingOperations):
+            async def access(self, path):
+                self.asked.append(path)
+                cancel.cancel()
+                raise FileNotFoundError("missing")
+
+        if aborted == "before the call":
+            cancel.cancel()
+        operations = Operations()
+        edit = create_edit_tool_definition(str(tmp_path), operations=operations)
+        with pytest.raises(Exception, match="Operation aborted"):
+            await execute(edit, {"path": "meeting\u3000notes.md", "edits": self.EDITS}, tmp_path, cancel)
+        first = [str(tmp_path / "meeting\u3000notes.md")]
+        assert operations.asked == ([] if aborted == "before the call" else first)
 
 
 class TestEditToolFuzzyMatching:
