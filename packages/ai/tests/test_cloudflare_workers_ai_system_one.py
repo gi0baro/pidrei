@@ -123,7 +123,12 @@ async def test_runs_jev_through_the_account_scoped_ai_run_endpoint():
 @pytest.mark.tonio
 @pytest.mark.parametrize(
     ("model_id", "input_price"),
-    [("@cf/cloudflare/clef", 0.24), ("@cf/cloudflare/clef-flash", 0.038), ("@cf/cloudflare/clef-omni", 0.15)],
+    [
+        ("@cf/cloudflare/clef-2", 0.24),
+        ("@cf/cloudflare/clef", 0.24),
+        ("@cf/cloudflare/clef-flash", 0.038),
+        ("@cf/cloudflare/clef-omni", 0.15),
+    ],
 )
 async def test_runs_clef_through_ai_run_and_parses_its_direct_output(model_id, input_price):
     models, _jev = setup()
@@ -193,18 +198,35 @@ async def test_reads_the_image_form_from_compat_before_the_model_id():
     assert "assets" not in requests[0].payload["input"]
 
 
+# #13210: the image limit is per model, read from `input_limits.images.max_per_request`.
 @pytest.mark.tonio
-async def test_rejects_more_than_four_images_for_clef_before_sending():
+@pytest.mark.parametrize(
+    ("model_id", "max_images"),
+    [
+        ("@cf/cloudflare/clef-2", 32),
+        ("@cf/cloudflare/clef", 4),
+        ("@cf/cloudflare/clef-flash", 4),
+        ("@cf/cloudflare/clef-omni", 4),
+    ],
+)
+async def test_rejects_more_images_than_the_model_takes_before_sending(model_id, max_images):
     models, _jev = setup()
-    clef = models.get_model_of_type("classifier", "cloudflare-workers-ai", "@cf/cloudflare/clef-flash")
-    assert clef is not None, "missing Cloudflare Clef Flash model"
+    clef = models.get_model_of_type("classifier", "cloudflare-workers-ai", model_id)
+    assert clef is not None, f"missing Cloudflare {model_id} model"
+    assert clef.input_limits.images.max_per_request == max_images
 
     with stub_system_one(respond_json(CLEF_ENVELOPE)) as requests:
-        result = await models.classify(clef, replace(CONTEXT, images=[PNG] * 5), auth())
+        at_limit = await models.classify(clef, replace(CONTEXT, images=[PNG] * max_images), auth())
+        assert at_limit.stop_reason == "stop"
+        assert len(requests) == 1
 
-    assert requests == []
-    assert result.stop_reason == "error"
-    assert result.error_message == "Cloudflare Workers AI accepts at most 4 images for @cf/cloudflare/clef-flash, got 5"
+        over_limit = await models.classify(clef, replace(CONTEXT, images=[PNG] * (max_images + 1)), auth())
+
+    assert len(requests) == 1
+    assert over_limit.stop_reason == "error"
+    assert over_limit.error_message == (
+        f"Cloudflare Workers AI accepts at most {max_images} images for {model_id}, got {max_images + 1}"
+    )
 
 
 @pytest.mark.tonio

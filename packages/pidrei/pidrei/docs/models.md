@@ -135,8 +135,8 @@ selected model's profile applies to `@file` attachments, the `read` tool and
 images returned by tools; images are encoded once, so switching models does
 not rewrite history. `images.autoResize` in settings disables resizing. A
 `modelOverrides` entry deep-merges `inputLimits`. The catalog may also record
-`maxRequestBytes`, `images.maxPerMessage` and `images.maxPerRequest`; those are
-not enforced yet.
+`maxRequestBytes`, `images.maxPerMessage` and `images.maxPerRequest`; pidrei
+does not yet rewrite or reject history based on them.
 
 ## Prompt cache lifetimes
 
@@ -258,8 +258,8 @@ Decision models (listed in pidrei's API under the `classifier` model type) do
 not chat. They answer typed questions about JSON state: pick one of several
 choices, answer yes or no, or give a score, each with probabilities. pidrei
 includes TypeSafe's Jev model from these providers, Cloudflare's Clef, Clef
-Flash, and Clef Omni models from Workers AI and OpenRouter, OpenAI's GPT-6
-Luna through the
+Flash, and Clef Omni models from Workers AI and OpenRouter, Clef 2 from
+Workers AI, OpenAI's GPT-6 Luna through the
 [Decisions API](https://developers.openai.com/api/docs/guides/decisions),
 GPT-6 Luna Decisions and Microsoft-Decision-1 through GitHub Copilot, Gemini
 Decision 1 and GPT-6 Luna Decision through OpenCode Zen and Go, and Baseten's
@@ -269,7 +269,7 @@ bison-1, groundhog-1, elephant-1, mammoth-1, and joey-1:
 |---|---|---|
 | `typesafe` | `jev-latest` | `TYPESAFE_API_KEY` |
 | `openrouter` | `typesafe/jev-1.13`, `typesafe/jev-1.14`, `~typesafe/jev-latest`, `cloudflare/clef`, `cloudflare/clef-flash`, `cloudflare/clef-omni` | `OPENROUTER_API_KEY` or `/login` |
-| `cloudflare-workers-ai` | `typesafe/jev`, `typesafe/jev-1.14.0`, `@cf/cloudflare/clef`, `@cf/cloudflare/clef-flash`, `@cf/cloudflare/clef-omni` | `CLOUDFLARE_API_KEY` and `CLOUDFLARE_ACCOUNT_ID` |
+| `cloudflare-workers-ai` | `typesafe/jev`, `typesafe/jev-1.14.0`, `@cf/cloudflare/clef-2`, `@cf/cloudflare/clef`, `@cf/cloudflare/clef-flash`, `@cf/cloudflare/clef-omni` | `CLOUDFLARE_API_KEY` and `CLOUDFLARE_ACCOUNT_ID` |
 | `vercel-ai-gateway` | `typesafe-ai/jev` | `AI_GATEWAY_API_KEY` |
 | `opencode` | `jev-1.13`, `jev-1.13-free`, `jev-1.14`, `gemini-decision-1`, `gpt-6-luna-decision` | `OPENCODE_API_KEY` |
 | `opencode-go` | `jev-1.14`, `gemini-decision-1`, `gpt-6-luna-decision` | `OPENCODE_API_KEY` |
@@ -324,8 +324,9 @@ Decision models whose `input` includes `"image"` also judge images passed in
 with GPT-6 Luna, with Jev from `typesafe` and `cloudflare-workers-ai`, with Clef
 from `cloudflare-workers-ai`, with the Baseten models, and with the OpenRouter
 models whose catalog lists image input. Jev takes PNG and JPEG images, and image input is experimental on
-TypeSafe's own API. Clef takes PNG, JPEG, and WebP images, at most four per
-request. Jev from `vercel-ai-gateway` and `opencode` takes text only.
+TypeSafe's own API. Clef takes PNG, JPEG, and WebP images, at most 32 per
+request for Clef 2 and four for the other Clef models. Jev from
+`vercel-ai-gateway` and `opencode` takes text only.
 
 Each System One service takes images in its own request format, set by the
 model's `compat.imageInput`. Built-in models set it, so overriding a provider's

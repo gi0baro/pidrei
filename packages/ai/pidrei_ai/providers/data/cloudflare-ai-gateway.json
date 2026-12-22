@@ -436,9 +436,9 @@
       },
       "type": "chat"
     },
-    "chat:claude-sonnet-4-5": {
-      "id": "claude-sonnet-4-5",
-      "name": "Claude Sonnet 4.5 (latest)",
+    "chat:claude-opus-5-6": {
+      "id": "claude-opus-5-6",
+      "name": "Claude Opus 5.6",
       "api": "anthropic-messages",
       "provider": "cloudflare-ai-gateway",
       "baseUrl": "https://gateway.ai.cloudflare.com/v1/{CLOUDFLARE_ACCOUNT_ID}/{CLOUDFLARE_GATEWAY_ID}/anthropic",
@@ -448,15 +448,22 @@
         "image"
       ],
       "cost": {
-        "input": 3,
-        "output": 15,
-        "cacheRead": 0.3,
-        "cacheWrite": 3.75
+        "input": 4,
+        "output": 20,
+        "cacheRead": 0.2,
+        "cacheWrite": 5
       },
-      "contextWindow": 200000,
-      "maxTokens": 64000,
+      "contextWindow": 1000000,
+      "maxTokens": 128000,
       "compat": {
-        "sendSessionAffinityHeaders": true
+        "sendSessionAffinityHeaders": true,
+        "forceAdaptiveThinking": true,
+        "supportsTemperature": false
+      },
+      "thinkingLevelMap": {
+        "xhigh": "xhigh",
+        "max": "max",
+        "off": null
       },
       "inputLimits": {
         "images": {
@@ -588,6 +595,47 @@
         }
       },
       "type": "chat"
+    },
+    "chat:claude-sonnet-5-6": {
+      "id": "claude-sonnet-5-6",
+      "name": "Claude Sonnet 5.6",
+      "api": "anthropic-messages",
+      "provider": "cloudflare-ai-gateway",
+      "baseUrl": "https://gateway.ai.cloudflare.com/v1/{CLOUDFLARE_ACCOUNT_ID}/{CLOUDFLARE_GATEWAY_ID}/anthropic",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 2,
+        "output": 10,
+        "cacheRead": 0.1,
+        "cacheWrite": 2.5
+      },
+      "contextWindow": 1000000,
+      "maxTokens": 128000,
+      "compat": {
+        "sendSessionAffinityHeaders": true,
+        "forceAdaptiveThinking": true,
+        "supportsTemperature": false
+      },
+      "thinkingLevelMap": {
+        "xhigh": "xhigh",
+        "max": "max",
+        "off": null
+      },
+      "inputLimits": {
+        "images": {
+          "resize": {
+            "maxWidth": 2000,
+            "maxHeight": 2000,
+            "maxBytes": 4718592,
+            "jpegQuality": 80
+          }
+        }
+      },
+      "type": "chat"
     }
   },
   "openai-completions": {
@@ -602,8 +650,8 @@
         "text"
       ],
       "cost": {
-        "input": 0.06,
-        "output": 0.24,
+        "input": 0.0011,
+        "output": 0.0011,
         "cacheRead": 0,
         "cacheWrite": 0
       },
@@ -636,7 +684,54 @@
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
-      "maxTokens": 1048576,
+      "maxTokens": 384000,
+      "compat": {
+        "supportsStore": false,
+        "supportsReasoningEffort": false,
+        "maxTokensField": "max_tokens",
+        "supportsLongCacheRetention": false,
+        "sendSessionAffinityHeaders": true,
+        "requiresReasoningContentOnAssistantMessages": true,
+        "thinkingFormat": "deepseek"
+      },
+      "thinkingLevelMap": {
+        "minimal": null,
+        "low": null,
+        "medium": null,
+        "high": "high",
+        "max": "max"
+      },
+      "inputLimits": {
+        "images": {
+          "resize": {
+            "maxWidth": 2000,
+            "maxHeight": 2000,
+            "maxBytes": 4718592,
+            "jpegQuality": 80
+          }
+        }
+      },
+      "type": "chat"
+    },
+    "chat:workers-ai/@cf/deepseek-ai/deepseek-v4.1-flash-1214": {
+      "id": "workers-ai/@cf/deepseek-ai/deepseek-v4.1-flash-1214",
+      "name": "DeepSeek V4.1 Flash 1214",
+      "api": "openai-completions",
+      "provider": "cloudflare-ai-gateway",
+      "baseUrl": "https://gateway.ai.cloudflare.com/v1/{CLOUDFLARE_ACCOUNT_ID}/{CLOUDFLARE_GATEWAY_ID}/compat",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0.3,
+        "output": 1.2,
+        "cacheRead": 0.006,
+        "cacheWrite": 0
+      },
+      "contextWindow": 1048576,
+      "maxTokens": 384000,
       "compat": {
         "supportsStore": false,
         "supportsReasoningEffort": false,
@@ -1087,40 +1182,6 @@
       },
       "type": "chat"
     },
-    "chat:gpt-4.1-nano": {
-      "id": "gpt-4.1-nano",
-      "name": "GPT-4.1 nano",
-      "api": "openai-responses",
-      "provider": "cloudflare-ai-gateway",
-      "baseUrl": "https://gateway.ai.cloudflare.com/v1/{CLOUDFLARE_ACCOUNT_ID}/{CLOUDFLARE_GATEWAY_ID}/openai",
-      "reasoning": false,
-      "input": [
-        "text",
-        "image"
-      ],
-      "cost": {
-        "input": 0.1,
-        "output": 0.4,
-        "cacheRead": 0.03,
-        "cacheWrite": 0
-      },
-      "contextWindow": 1000000,
-      "maxTokens": 32768,
-      "compat": {
-        "supportsStrictMode": true
-      },
-      "inputLimits": {
-        "images": {
-          "resize": {
-            "maxWidth": 2000,
-            "maxHeight": 2000,
-            "maxBytes": 4718592,
-            "jpegQuality": 80
-          }
-        }
-      },
-      "type": "chat"
-    },
     "chat:gpt-4o": {
       "id": "gpt-4o",
       "name": "GPT-4o",
@@ -1176,138 +1237,6 @@
       "maxTokens": 16384,
       "compat": {
         "supportsStrictMode": true
-      },
-      "inputLimits": {
-        "images": {
-          "resize": {
-            "maxWidth": 2000,
-            "maxHeight": 2000,
-            "maxBytes": 4718592,
-            "jpegQuality": 80
-          }
-        }
-      },
-      "type": "chat"
-    },
-    "chat:gpt-5": {
-      "id": "gpt-5",
-      "name": "GPT-5",
-      "api": "openai-responses",
-      "provider": "cloudflare-ai-gateway",
-      "baseUrl": "https://gateway.ai.cloudflare.com/v1/{CLOUDFLARE_ACCOUNT_ID}/{CLOUDFLARE_GATEWAY_ID}/openai",
-      "reasoning": true,
-      "input": [
-        "text",
-        "image"
-      ],
-      "cost": {
-        "input": 1.25,
-        "output": 10,
-        "cacheRead": 0.125,
-        "cacheWrite": 0
-      },
-      "contextWindow": 128000,
-      "maxTokens": 128000,
-      "thinkingLevelMap": {
-        "off": null,
-        "minimal": "minimal",
-        "low": "low",
-        "medium": "medium",
-        "high": "high",
-        "xhigh": null,
-        "max": null
-      },
-      "compat": {
-        "supportsStrictMode": true,
-        "supportsOpenAIGrammarTools": true
-      },
-      "inputLimits": {
-        "images": {
-          "resize": {
-            "maxWidth": 2000,
-            "maxHeight": 2000,
-            "maxBytes": 4718592,
-            "jpegQuality": 80
-          }
-        }
-      },
-      "type": "chat"
-    },
-    "chat:gpt-5-mini": {
-      "id": "gpt-5-mini",
-      "name": "GPT-5 Mini",
-      "api": "openai-responses",
-      "provider": "cloudflare-ai-gateway",
-      "baseUrl": "https://gateway.ai.cloudflare.com/v1/{CLOUDFLARE_ACCOUNT_ID}/{CLOUDFLARE_GATEWAY_ID}/openai",
-      "reasoning": true,
-      "input": [
-        "text",
-        "image"
-      ],
-      "cost": {
-        "input": 0.25,
-        "output": 2,
-        "cacheRead": 0.025,
-        "cacheWrite": 0
-      },
-      "contextWindow": 128000,
-      "maxTokens": 128000,
-      "thinkingLevelMap": {
-        "off": null,
-        "minimal": "minimal",
-        "low": "low",
-        "medium": "medium",
-        "high": "high",
-        "xhigh": null,
-        "max": null
-      },
-      "compat": {
-        "supportsStrictMode": true,
-        "supportsOpenAIGrammarTools": true
-      },
-      "inputLimits": {
-        "images": {
-          "resize": {
-            "maxWidth": 2000,
-            "maxHeight": 2000,
-            "maxBytes": 4718592,
-            "jpegQuality": 80
-          }
-        }
-      },
-      "type": "chat"
-    },
-    "chat:gpt-5-nano": {
-      "id": "gpt-5-nano",
-      "name": "GPT-5 Nano",
-      "api": "openai-responses",
-      "provider": "cloudflare-ai-gateway",
-      "baseUrl": "https://gateway.ai.cloudflare.com/v1/{CLOUDFLARE_ACCOUNT_ID}/{CLOUDFLARE_GATEWAY_ID}/openai",
-      "reasoning": true,
-      "input": [
-        "text",
-        "image"
-      ],
-      "cost": {
-        "input": 0.05,
-        "output": 0.4,
-        "cacheRead": 0.005,
-        "cacheWrite": 0
-      },
-      "contextWindow": 128000,
-      "maxTokens": 128000,
-      "thinkingLevelMap": {
-        "off": null,
-        "minimal": "minimal",
-        "low": "low",
-        "medium": "medium",
-        "high": "high",
-        "xhigh": null,
-        "max": null
-      },
-      "compat": {
-        "supportsStrictMode": true,
-        "supportsOpenAIGrammarTools": true
       },
       "inputLimits": {
         "images": {
@@ -1555,7 +1484,7 @@
       "cost": {
         "input": 5,
         "output": 30,
-        "cacheRead": 0,
+        "cacheRead": 0.5,
         "cacheWrite": 0
       },
       "contextWindow": 1000000,
@@ -2199,124 +2128,6 @@
       "compat": {
         "supportsStrictMode": true,
         "supportsOpenAIGrammarTools": true
-      },
-      "inputLimits": {
-        "images": {
-          "resize": {
-            "maxWidth": 2000,
-            "maxHeight": 2000,
-            "maxBytes": 4718592,
-            "jpegQuality": 80
-          }
-        }
-      },
-      "type": "chat"
-    },
-    "chat:o3": {
-      "id": "o3",
-      "name": "o3",
-      "api": "openai-responses",
-      "provider": "cloudflare-ai-gateway",
-      "baseUrl": "https://gateway.ai.cloudflare.com/v1/{CLOUDFLARE_ACCOUNT_ID}/{CLOUDFLARE_GATEWAY_ID}/openai",
-      "reasoning": true,
-      "input": [
-        "text",
-        "image"
-      ],
-      "cost": {
-        "input": 2,
-        "output": 8,
-        "cacheRead": 0.5,
-        "cacheWrite": 0
-      },
-      "contextWindow": 200000,
-      "maxTokens": 100000,
-      "thinkingLevelMap": {
-        "off": null,
-        "minimal": null,
-        "low": "low",
-        "medium": "medium",
-        "high": "high",
-        "xhigh": null,
-        "max": null
-      },
-      "compat": {
-        "supportsStrictMode": true
-      },
-      "inputLimits": {
-        "images": {
-          "resize": {
-            "maxWidth": 2000,
-            "maxHeight": 2000,
-            "maxBytes": 4718592,
-            "jpegQuality": 80
-          }
-        }
-      },
-      "type": "chat"
-    },
-    "chat:o3-mini": {
-      "id": "o3-mini",
-      "name": "o3-mini",
-      "api": "openai-responses",
-      "provider": "cloudflare-ai-gateway",
-      "baseUrl": "https://gateway.ai.cloudflare.com/v1/{CLOUDFLARE_ACCOUNT_ID}/{CLOUDFLARE_GATEWAY_ID}/openai",
-      "reasoning": true,
-      "input": [
-        "text"
-      ],
-      "cost": {
-        "input": 1.1,
-        "output": 4.4,
-        "cacheRead": 0.55,
-        "cacheWrite": 0
-      },
-      "contextWindow": 200000,
-      "maxTokens": 100000,
-      "thinkingLevelMap": {
-        "off": null,
-        "minimal": null,
-        "low": "low",
-        "medium": "medium",
-        "high": "high",
-        "xhigh": null,
-        "max": null
-      },
-      "compat": {
-        "supportsStrictMode": true
-      },
-      "type": "chat"
-    },
-    "chat:o4-mini": {
-      "id": "o4-mini",
-      "name": "o4-mini",
-      "api": "openai-responses",
-      "provider": "cloudflare-ai-gateway",
-      "baseUrl": "https://gateway.ai.cloudflare.com/v1/{CLOUDFLARE_ACCOUNT_ID}/{CLOUDFLARE_GATEWAY_ID}/openai",
-      "reasoning": true,
-      "input": [
-        "text",
-        "image"
-      ],
-      "cost": {
-        "input": 1.1,
-        "output": 4.4,
-        "cacheRead": 0.275,
-        "cacheWrite": 0
-      },
-      "contextWindow": 200000,
-      "maxTokens": 100000,
-      "thinkingLevelMap": {
-        "off": null,
-        "minimal": null,
-        "low": "low",
-        "medium": "medium",
-        "high": "high",
-        "xhigh": null,
-        "max": null
-      },
-      "compat": {
-        "supportsStrictMode": true
       },
       "inputLimits": {
         "images": {

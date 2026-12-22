@@ -6,6 +6,219 @@ so `0.82.0.1` would be a PiDrei fix on top of the same Pi 0.82.0.
 
 ## [Unreleased]
 
+## [1.11.0.0] - 2026-12-22
+
+Tracks [Pi 1.11.0](https://github.com/earendil-works/pi/releases/tag/v1.11.0).
+
+### Added
+
+- Decision and image models in `models.json`: an entry with
+  `"type": "classifier"` or `"type": "image"` and its own `api` declares one
+  on any provider, and every built-in decision and image API serves
+  providers without an implementation of their own. An entry on a built-in
+  API of another model type is rejected. Earlier pidrei versions ignore
+  `type` and add such an entry as a chat model. See
+  [Declare decision and image models](docs/models.md#declare-decision-and-image-models).
+- `imageModelOverrides` and `classifierModelOverrides` on `models.json`
+  providers: the `modelOverrides` of image and decision models.
+- Claude Opus 5.6 (`claude-opus-5-6`) and Claude Sonnet 5.6
+  (`claude-sonnet-5-6`) on the `anthropic` provider, with thinking levels
+  `low` to `max`.
+- Gemini Helium (`gemini-helium`) on the `google` and `google-ai-ultra`
+  providers. See
+  [Google AI Ultra plan](docs/subscriptions.md#google-ai-ultra-plan).
+- Cloudflare's Clef 2 decision model (`@cf/cloudflare/clef-2`) on
+  `cloudflare-workers-ai`, with up to 32 images per request. The image count
+  limit of the Clef models now comes from the model's
+  `inputLimits.images.maxPerRequest`.
+- `compat.thinkingConfig` (`"level"` or `"budget"`) and
+  `compat.requiresToolCallId` for `google-generative-ai` and `google-vertex`
+  models. The built-in catalog sets them; set them in `models.json` for
+  Gemini 3+ models whose ids carry no version. Without them the model id
+  decides, as before.
+- The `markdown.showLinkUrls` setting ("Show link URLs" in `/settings`)
+  prints link targets next to clickable links.
+- `direct_call_error(name, loadout)` on tool definitions: while the tool is
+  active, it gives the error text of the model's direct call of a tool the
+  turn does not have, instead of `Tool <name> not found`. See
+  [Tool exposure](docs/extensions.md#tool-exposure).
+- `trigger` on autocomplete items: leading characters of an item's `value`
+  that only opened the completion and stay out of the text. See
+  [Autocomplete providers](docs/extensions.md#autocomplete-providers).
+- `ModelRuntime.dispose()` stops a model runtime's catalog refreshes and
+  auth resolution; the awaitable it returns is done when the credential
+  writes in progress have finished. `AgentSessionRuntime` retires the model
+  runtime a session replacement leaves behind, so a factory must not return
+  an earlier one again; returning the same one every time still works.
+- `pidrei_agent`: `missing_tool_error` on `Agent`, `AgentLoopConfig` and
+  `RunToolCallOptions`, the error text of a call naming a tool the loop does
+  not have.
+- `pidrei_ai`: `default` on the `select` login prompt, the option an app may
+  pick without asking (the Anthropic and OpenAI Codex logins set it to their
+  browser login); `chat_apis`, `classifier_apis` and `image_apis` on
+  providers, the APIs they implement; `pidrei_ai.classifier_api_registry`,
+  next to the image one; `oauth_page_html()` and `OAUTH_PAGE_STYLE` in
+  `pidrei_ai.utils.oauth_page`; and the modules
+  `pidrei_ai.providers.model_data_generated_at` and
+  `pidrei_ai.providers.openrouter_user_models`, which can be used without
+  loading every provider.
+- `pidrei_mcp`: a `fetch` option on the MCP sign-in (`McpSignInOptions`) and
+  on `create_mcp_auth_provider()`, for applications whose requests must
+  leave from another machine.
+- `pidrei_tui`: `resolveLink` and `showLinkUrls` in the Markdown theme.
+  `resolveLink` maps a link's href to a URL the terminal can open.
+
+### Changed
+
+- **Breaking:** `with_file_mutation_queue(path, fn)` no longer takes
+  `queue_key`, and `resolve_mutation_queue_key()` is removed: the helper
+  resolves the path itself. Drop the
+  `await resolve_mutation_queue_key(path)` line and the `queue_key=`
+  argument.
+- A tool's `execute` may be a plain function that returns an awaitable.
+  pidrei calls the tools of one assistant message in the model's order, but
+  an `async def` runs nothing at the call: only a plain function runs its
+  start in that order. A tool that mutates files gets the model's order for
+  its changes when its `execute` is a plain function that calls
+  `with_file_mutation_queue()` before any wait. See
+  [Extensions](docs/extensions.md).
+- **Breaking:** `pidrei_tui`'s `Spacer.render()` returns the same list on
+  every frame; copy it before changing it. `Box` no longer calls its
+  background function on every frame to detect a new background: one whose
+  output changes on its own needs `invalidate()`, which pidrei calls on
+  theme changes.
+- `@` file completion inserts files and folders as plain paths, without the
+  `@`, which models copied into tool paths. After a folder, the search
+  continues inside it. A path that would read as a command at the start of a
+  prompt is written as a path (`./!date`, `"/export"`).
+- Markdown links the terminal cannot open, such as file paths, are shown as
+  plain text followed by their target instead of being styled as clickable.
+- The Google AI Ultra plan's default model is Gemini Helium, was Gemini 4
+  Hydrogen. Hydrogen, Neon and Carbon are named without the 4, as Google
+  names them; their ids are unchanged.
+- The `read` tool names the file in an image result
+  (`Read image file shots/a.png [image/png]`), so after several reads the
+  model can tell the images apart.
+- While `codemode` is active, the model's direct call of a tool only scripts
+  reach fails with a text that says to call it from a codemode script, as
+  `await tools.X(...)`, instead of `Tool X not found`.
+- The `codemode` tool's description says that scripts reach files, commands
+  and the network through tools.
+- Extension and resource paths (settings, `--extension`, package manifests)
+  keep their Unicode spaces, so an extension file whose name holds one
+  loads.
+- The OAuth sign-in landing page follows the system's light or dark
+  appearance (was dark only).
+- Model catalog regenerated from models.dev. It no longer lists the models
+  models.dev dropped, among them `gpt-5`, `gpt-5-mini`, `gpt-5-nano`,
+  `gpt-5-pro`, `o3` and `o3-pro` on `openai` and `azure`, and `glm-4.7`,
+  `glm-5-turbo`, `glm-5.2`, `glm-5.2-highspeed` and `glm-5.3-highspeed` on
+  `zai`. On `amazon-bedrock` twelve ids without a region prefix are gone,
+  such as `anthropic.claude-haiku-4-5-20251001-v1:0`; their regional ids
+  (`us.anthropic.claude-haiku-4-5-20251001-v1:0`) stay.
+
+### Fixed
+
+- Two changes to one file in one assistant message (a `write` then an
+  `edit`, or two edits where the second depends on the first) could run in
+  the wrong order. They now run in the order the model wrote them.
+- A `models.json` provider that is not built in failed every request with
+  `No API provider registered for api: …` when its `api` was
+  `google-generative-ai`, `google-vertex`, `google-interactions`,
+  `mistral-conversations`, `openai-codex-responses`,
+  `azure-openai-responses` or `bedrock-converse-stream`.
+- File tools dropped a leading `@` from paths: `read` of
+  `@types/global.d.ts` failed on `types/global.d.ts`, and `write` created a
+  new `types/` directory. Tools use the path as given, and custom tools no
+  longer need to strip a leading `@`.
+- File tools turned Unicode spaces in a path into plain ones, so a file
+  whose name holds one (`会議　メモ.md`) could not be read or written.
+  `write` takes the path as written; `read`, `edit`, `ls`, `grep` and `find`
+  try it as written first, then the spellings macOS uses and the path with
+  plain spaces. With custom operations, `access` (`read`, `edit`) and
+  `is_directory` (`grep`) report a path that names nothing by raising
+  `FileNotFoundError`, and `exists` (`ls`, `find`) by returning `False`.
+- An OAuth login could still be lost when pidrei exited during a token
+  refresh after `/new`, `/resume` or `/fork`: exit waited only for the
+  current session's credential writes. A replaced session's model runtime
+  starts no new refresh, and exit waits for those it had already started.
+- Checking a provider's auth, for the model list for example, could refresh
+  an expired OAuth token.
+- A login whose catalog refresh ended just as the session was replaced
+  (`/new`, `/resume`) could select its model on the new session.
+- Signing in to one provider or refreshing its catalog could make the model
+  selector show models your account cannot use on another provider, and
+  cancelling a provider's catalog refresh could leave removed models or
+  outdated model settings in use.
+- Claude Opus 5.6 and Sonnet 5.6 reject a whole request when a tool's schema
+  has a keyword outside JSON Schema, such as OpenAPI's `nullable`, and can
+  stop with `schema_enforcement_failed`. Such tools are sent non-strict and
+  the request is retried.
+- Gemini models whose ids have no version, such as `gemini-pro-latest`, got
+  a token budget instead of a thinking level, no tool call ids and no strict
+  tools on the `google` and `google-vertex` providers.
+- `gemini-flash-latest` offered the `minimal` thinking level, which Google
+  rejects, and `gemini-flash-latest` and `gemini-flash-lite-latest` showed
+  wrong prices.
+- `models.json` override `headers` lost to a header of the same name on an
+  extension's model definition; they now apply last.
+- A decision model with an API its provider does not implement was sent to
+  the provider's classifier anyway; it now fails with
+  `has no classifier implementation`. Requests on an API no longer switch
+  clients when a catalog refresh removes the provider's last model on it.
+- The chat gave no sign that earlier messages are gone after a compaction
+  while the session is open. A box at its top now says that they were
+  compacted into the summary below and that `/tree` shows the full history.
+- The thinking level selectors showed token budgets that most models do not
+  use; they describe the levels without token counts.
+- `Ctrl+G` in fullscreen mode left only the first line of the conversation
+  visible while the external editor was open. It now prints the full
+  transcript.
+- Fullscreen mode lost the scroll position when the terminal width changed.
+- Colors went stale after a theme change in an editor or dialog that was
+  hidden at the time, and when the theme file changed while a
+  `session_start` dialog was open.
+- The startup update check for git packages installed over ssh drew ssh's
+  passphrase prompt over the UI when no ssh agent holds the key. It runs ssh
+  with `BatchMode=yes` unless `GIT_SSH_COMMAND` is set.
+- Accepting an autocomplete item while its list was stale (a key typed
+  before the refreshed list arrived) replaced the wrong range of text.
+- Fuzzy model search ranked the wrong model for a model word followed by its
+  version: `opus55` found Claude Sonnet 5.5 before Claude Opus 5.5.
+- Moving the cursor and typing were slow in the editor with a long prompt:
+  every key wrapped the whole text again. Only lines that changed are
+  wrapped.
+- The undo history of the editor and of input fields grew without bound; it
+  keeps the last 1,000 steps.
+- Long transcripts cost work for unchanged messages on every frame: their
+  lines were compared, copied and measured again, and the footer walked the
+  whole session to find its name.
+- The diff preview of an `edit` call could be drawn half-updated for one
+  frame: the diff on the pending background, or the plain call line in its
+  place.
+
+### Not ported
+
+- Pi's spacing of streaming frames by their cost: pidrei draws frames on
+  their own loop, which has no throttle and always draws the latest state.
+- Opening a linked file with a click: Pi checks that the file exists while
+  it draws, which pidrei does not do. A Markdown link to a file path shows
+  its path and is not clickable.
+- Default models recommended by a provider (`getDefaultModelId`) and the
+  startup model selection that waits for them: no pidrei provider recommends
+  one.
+- The client token Pi adds to its User-Agent: it only goes to Pi's own
+  services.
+- Pi's Radius changes (its default model, the billing label and warning, the
+  sign-in changes, credentials bound to their gateway, and the
+  `catchRedirect` option for apps that catch a sign-in's redirect
+  themselves): pidrei has no Radius provider.
+- Pi's `powershell` telemetry switch and its cache of the shell found on
+  Windows: pidrei does not run on Windows.
+- Pi's fix for the Mermaid transformer's cost while streaming: pidrei does
+  not render Mermaid diagrams.
+- Pi's llama.cpp routing fix: pidrei has no llama.cpp extension.
+
 ## [1.10.0.0] - 2026-12-12
 
 Tracks [Pi 1.10.0](https://github.com/earendil-works/pi/releases/tag/v1.10.0).

@@ -1170,6 +1170,53 @@ DIVERGED: dict[str, tuple[tuple[str, str], ...]] = {
                 "in _create_tool_result_message (pi: message_start listener)"
             ),
         ),
+        (
+            "mutation-queue-levels",
+            (
+                "the parallel path calls every prepared tool's execute in source order on the loop's coroutine, "
+                "then spawns what the calls returned; a raise from the call becomes an error result"
+            ),
+        ),
+    ),
+    # File mutations and the model's order (1.11.0.0).
+    "packages/coding-agent/src/core/tools/file-mutation-queue.ts": (
+        (
+            "mutation-queue-levels",
+            (
+                "no global registration chain: a line per written path joined at call time, then a line per real "
+                "path joined inside that turn; two names of one file never overlap but are not ordered"
+            ),
+        ),
+    ),
+    "packages/coding-agent/src/core/tools/edit.ts": (
+        ("mutation-queue-levels", "execute is a plain function: the call itself takes the place in the queue"),
+    ),
+    "packages/coding-agent/src/core/tools/write.ts": (
+        ("mutation-queue-levels", "execute is a plain function: the call itself takes the place in the queue"),
+    ),
+    # Absence and probes of the file tools' path lookup (1.11.0.0).
+    "packages/coding-agent/src/core/tools/path-utils.ts": (
+        (
+            "path-lookup-absence",
+            (
+                "isAbsence is FileNotFoundError; probes are async-only, None means names nothing and False is an "
+                "answer; every local probe is pool work; error texts are Python's"
+            ),
+        ),
+    ),
+    # Links to files are never clickable (1.11.0.0): the check would be I/O inside render().
+    "packages/coding-agent/src/utils/paths.ts": (
+        ("markdown-link-targets", "resolveLinkUrl is not ported (existsSync inside render()); the rest ports 1:1"),
+    ),
+    # pi's chat API registry is in the dropped compat.ts (1.11.0.0).
+    "packages/coding-agent/src/core/provider-composer.ts": (
+        (
+            "builtin-chat-apis",
+            (
+                "getApiProvider is a lookup in the constant table _BUILTIN_CHAT_APIS; the image and classifier "
+                "registries are pi's, each with a conftest guard"
+            ),
+        ),
     ),
     "packages/coding-agent/src/core/nested-tool-calls.ts": (
         (
@@ -1238,6 +1285,13 @@ DIVERGED: dict[str, tuple[tuple[str, str], ...]] = {
                 "through with_nested_scope bound copies as producers"
             ),
         ),
+        (
+            "mutation-queue-levels",
+            (
+                "WrappedDefinitionTool.execute and create_tool_definition_from_agent_tool's execute are plain "
+                "functions that call the inner execute at call time"
+            ),
+        ),
     ),
     # State epochs: writes to agent.state.messages
     # are rebinds; identity WeakMap/WeakSet become a run-scoped strong id() table.
@@ -1256,7 +1310,8 @@ DIVERGED: dict[str, tuple[tuple[str, str], ...]] = {
             (
                 "_applyToolLoadout publishes (tools, hidden_declarations) as one "
                 "_ToolLoadoutEpoch under _tool_loadout_guard (sync RLock, also "
-                "around the registry rebind); readers pin one epoch"
+                "around the registry rebind); readers pin one epoch; "
+                "_direct_call_error builds its loadout at the call, in one hold"
             ),
         ),
         (
@@ -1474,6 +1529,10 @@ DIVERGED: dict[str, tuple[tuple[str, str], ...]] = {
             "no-extension-changelog",
             'no "Extension Updates" block at startup; the collapseChangelog setting keeps its current meaning',
         ),
+        (
+            "markdown-link-targets",
+            "the Markdown theme gets no resolveLink (pi: resolveLinkUrl), so file-path links are plain text",
+        ),
     ),
     "packages/coding-agent/src/modes/interactive/program-status-reporter.ts": (
         (
@@ -1589,8 +1648,25 @@ DIVERGED: dict[str, tuple[tuple[str, str], ...]] = {
             ),
         ),
         (
+            "config-epochs",
+            (
+                "retirement (1.11.0.0): retire() cancels the lifetime token, then pins the credential writes; "
+                "snapshot writes read the catalog before _availability_guard, and a scoped refresh's publish "
+                "bumps _availability_refresh_seq"
+            ),
+        ),
+        (
             "own-app-client",
             "the Google AI Ultra provider is registered with PIDREI_GOOGLE_AI_ULTRA_CLIENT (1.9.0.0), never pi's client",
+        ),
+    ),
+    "packages/coding-agent/src/core/agent-session-runtime.ts": (
+        (
+            "config-epochs",
+            (
+                "_apply sets the session, retires the old model runtime and records its credential writes, then sets "
+                "the services (pi retires last); the writes are one tuple of Events rebound under a thread lock"
+            ),
         ),
     ),
     "packages/ai/src/models.ts": (

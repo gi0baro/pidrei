@@ -99,16 +99,20 @@ Pi gets "first come, first served" from promise chains. PiDrei uses:
 - **An Event-tail chain** where taking a place in line and waiting for the
   turn are separate steps, which a lock cannot express: a newcomer reads the
   current tail and installs its own under a short thread lock, waits for the
-  old tail later, and sets its own when done. FIFO by construction (the two
-  `file_mutation_queue.py`: the place is taken at call time, or under a
-  registration lock). Unlike Pi's promise wait, a coroutine waiting for the
-  old tail can be cancelled, and a tail that is never set strands the queue,
-  while one set at cancel time lets the successor overlap the predecessor.
-  So the wait must not die with the caller: from the moment the place is
-  taken, with no suspension in between, the work runs detached
-  (`spawn.without_tracking`) and stores its outcome, and the caller only
-  waits for that outcome. The work runs in its turn whatever happens to the
-  caller, as in Pi.
+  old tail later, and sets its own when done. FIFO by construction. The file
+  mutation queue (`core/tools/file_mutation_queue.py`) chains two levels of
+  them: the first, keyed by the path as written, is joined synchronously at
+  call time, which keeps the call order; the second, keyed by real path, is
+  joined inside that turn, once a pool job has resolved the path, and keeps
+  two names of one file apart. A holder of the first waits only on the
+  second, and a holder of the second on nothing, so they cannot deadlock.
+  Unlike Pi's promise wait, a coroutine waiting for the old tail can be
+  cancelled, and a tail that is never set strands the queue, while one set at
+  cancel time lets the successor overlap the predecessor. So the wait must not
+  die with the caller: from the moment the place is taken, with no suspension
+  in between, the work runs detached (`spawn.without_tracking`) and stores its
+  outcome, and the caller only waits for that outcome. The work runs in its
+  turn whatever happens to the caller, as in Pi.
 - **Thread locks** (`threading.Lock`/`RLock`) for short synchronous critical
   sections only, never held across an `await`.
 

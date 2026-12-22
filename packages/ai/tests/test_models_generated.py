@@ -77,6 +77,25 @@ def test_includes_claude_sonnet_5_5_with_managed_effort_levels_and_official_pric
     assert get_supported_thinking_levels(model) == ["low", "medium", "high", "xhigh", "max"]
 
 
+@pytest.mark.parametrize(
+    ("model_id", "cost"),
+    [("claude-opus-5-6", (4, 20, 0.2, 5)), ("claude-sonnet-5-6", (2, 10, 0.1, 2.5))],
+)
+def test_includes_claude_5_6_with_always_on_managed_effort_levels_and_official_pricing(model_id, cost):
+    model = next(model for model in MODELS["anthropic"] if model.id == model_id)
+
+    assert (model.cost.input, model.cost.output, model.cost.cache_read, model.cost.cache_write) == cost
+    assert model.context_window == 1_000_000
+    assert model.max_tokens == 128_000
+    assert isinstance(model.compat, AnthropicMessagesCompat)
+    assert model.compat.force_adaptive_thinking is True
+    assert model.compat.supports_mid_convo_effort is True
+    assert model.compat.supports_mid_convo_system_messages is True
+    assert model.compat.supports_mid_convo_tool_changes is True
+    assert model.compat.supports_temperature is False
+    assert get_supported_thinking_levels(model) == ["low", "medium", "high", "xhigh", "max"]
+
+
 def test_includes_xhigh_but_not_off_or_max_for_xai_grok_46():
     grok = next(model for model in MODELS["xai"] if model.id == "grok-4.6")
 

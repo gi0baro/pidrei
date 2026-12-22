@@ -38,7 +38,7 @@ from pidrei_utils import clock
 # - `assets`: TypeSafe's `assets` map, `{"<image-1>": {type: "image", format, data_base64}}`,
 #   with the names placed before the state: `state: ["<image-1>", state]`. PNG and JPEG only.
 # - `images`: Clef's `images` list of data URLs, which the model reads before the state.
-#   PNG, JPEG, and WebP, at most four.
+#   PNG, JPEG, and WebP. The image count limit differs per model (`inputLimits.images.maxPerRequest`).
 # - `state-image-urls`: OpenRouter's form, data URL parts placed before the state:
 #   `state: [{type: "image_url", image_url: {url}}, state]`. OpenRouter accepts this for every
 #   model, and drops `assets` silently.
@@ -116,8 +116,6 @@ def _parse_answers(label: str, value: Any, context: ClassifierContext) -> dict[s
 
 _ASSET_FORMATS = {"image/png": "png", "image/jpeg": "jpeg"}
 _DATA_URL_TYPES = frozenset(("image/png", "image/jpeg", "image/webp"))
-# Clef accepts at most this many images per request.
-_MAX_DATA_URL_IMAGES = 4
 
 
 def _add_images(
@@ -128,11 +126,12 @@ def _add_images(
     request: dict[str, Any],
 ) -> None:
     """Adds the context images to `request` in the service's form."""
+    # Checked before sending: an image count the service rejects would still upload every image.
+    image_limits = model.input_limits.images if model.input_limits is not None else None
+    max_images = image_limits.max_per_request if image_limits is not None else None
+    if max_images is not None and len(images) > max_images:
+        raise RuntimeError(f"{label} accepts at most {max_images} images for {model.id}, got {len(images)}")
     if image_input == "images":
-        if len(images) > _MAX_DATA_URL_IMAGES:
-            raise RuntimeError(
-                f"{label} accepts at most {_MAX_DATA_URL_IMAGES} images for {model.id}, got {len(images)}"
-            )
         data_urls = []
         for image in images:
             if image.mime_type not in _DATA_URL_TYPES:
