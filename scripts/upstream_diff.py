@@ -928,6 +928,22 @@ DROPPED_PREFIXES += (
     # `c4c99adb`: the row reuse it measures is ported.
     ("packages/tui/test/main-screen-render-bench.ts", "manual render benchmark, not ported"),
 )
+# 1.11.0 additions (1.11.0 delta port).
+DROPPED_PREFIXES += (
+    # `f710a8ba`: the fix is the Windows shell lookup cache.
+    ("packages/coding-agent/test/shell-config-cache.test.ts", "win32 shell lookup cache, POSIX only"),
+    # `f187ebbd`: an esbuild bundle of the generator, checked for imports of
+    # other npm workspace packages.
+    (
+        "packages/ai/test/catalog-import-boundary.test.ts",
+        "npm workspace boundary of pi's catalog generator (esbuild), no pidrei counterpart",
+    ),
+    # `ad224e73`, `aaf8155f`: both cases are about the client token.
+    (
+        "packages/ai/test/bedrock-user-agent.test.ts",
+        "User-Agent client token not ported: it only goes to pi's own services (recipe no-telemetry)",
+    ),
+)
 #: The radius provider (pi's own gateway) is the documented provider drop;
 #: its files carry "radius" in the basename wherever they sit.
 DROPPED_BASENAME_RE = re.compile(r"radius")
@@ -1064,6 +1080,8 @@ RENAMES = {
     # 1.5.0 (`89c921d8`): pi consolidated its flows' copies of the http(s)
     # check into trustedHttpUrl; pidrei had already consolidated them there.
     "packages/ai/src/auth/oauth/trusted-url.ts": "packages/ai/pidrei_ai/auth/oauth/urls.py",
+    # 1.11.0: the mirror has carried the tools/ prefix since the initial port.
+    "packages/coding-agent/test/path-utils.test.ts": "packages/pidrei/tests/test_tools_path_utils.py",
 }
 
 #: pi's generated per-provider catalog stubs (`providers/<id>.models.ts`, one
@@ -2306,6 +2324,11 @@ TEST_HOMES = {
         "PARITY GAP: session_before_compact / session_compact extension flows unmirrored (pi's suite is "
         "live-gated; test_compaction_extensions_example.py covers the example extension only)"
     ),
+    # 1.11.0: one case on the detailed User-Agent form; its 1.11.0 change is
+    # the client token, which is not ported (recipe no-telemetry).
+    "packages/coding-agent/test/pi-user-agent.test.ts": (
+        "covered by packages/ai/tests/test_identity.py (the detailed User-Agent form get_pidrei_user_agent returns)"
+    ),
 }
 
 NOISE_BASENAMES = {
@@ -2322,6 +2345,10 @@ NOISE_BASENAMES = {
     "vitest.base.ts",
     "vitest.harness.config.ts",
     "vitest.benchmark.config.ts",
+    # 1.11.0 (`9f0e9641`, `5353d57c`): shared vitest workers and their hooks
+    "vitest.isolated.config.ts",
+    "vitest.shared-setup.ts",
+    "vitest.support-hooks.ts",
     "biome.json",
     "test.sh",
     "mini-test.sh",
