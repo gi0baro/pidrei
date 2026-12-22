@@ -162,6 +162,13 @@ Tracks [Pi 1.11.0](https://github.com/earendil-works/pi/releases/tag/v1.11.0).
   wrong prices.
 - `models.json` override `headers` lost to a header of the same name on an
   extension's model definition; they now apply last.
+- An extension provider registered with `"models": []`, or whose
+  `refreshModels` returned an empty list, kept the models of the provider it
+  overrides; it now has none.
+- A Markdown link to a `file:` URL showed as the raw Markdown text
+  (`[notes](file:///tmp/notes.md)`); it is now a link.
+- `ls` with custom operations checked every entry on the local disk and
+  listed a remote directory as `(empty directory)`.
 - A decision model with an API its provider does not implement was sent to
   the provider's classifier anyway; it now fails with
   `has no classifier implementation`. Requests on an API no longer switch
@@ -207,8 +214,6 @@ Tracks [Pi 1.11.0](https://github.com/earendil-works/pi/releases/tag/v1.11.0).
 - Default models recommended by a provider (`getDefaultModelId`) and the
   startup model selection that waits for them: no pidrei provider recommends
   one.
-- The client token Pi adds to its User-Agent: it only goes to Pi's own
-  services.
 - Pi's Radius changes (its default model, the billing label and warning, the
   sign-in changes, credentials bound to their gateway, and the
   `catchRedirect` option for apps that catch a sign-in's redirect

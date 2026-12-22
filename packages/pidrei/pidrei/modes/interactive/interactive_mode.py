@@ -4993,10 +4993,10 @@ class InteractiveMode:
         on its own task, so the agent keeps running meanwhile, as in pi
         (spec/ui-island.md)."""
         editor_cmd = self.settings_manager.get_external_editor_command()
-        get_expanded = getattr(self.editor, "get_expanded_text", None)
-        content = get_expanded() if get_expanded is not None else self.editor.get_text()
-        # The fullscreen transcript dump replaces the main screen saved when switching modes.
         with self.ui.state_lock:
+            get_expanded = getattr(self.editor, "get_expanded_text", None)
+            content = get_expanded() if get_expanded is not None else self.editor.get_text()
+            # The fullscreen transcript dump replaces the main screen saved when switching modes.
             if self.ui.mode == "fullscreen":
                 self._main_screen_render_state = None
         await stop_for_external_editor(self.ui)

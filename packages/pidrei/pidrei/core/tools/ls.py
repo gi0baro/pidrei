@@ -103,7 +103,7 @@ def create_ls_tool_definition(cwd: str, *, operations: Any = None) -> ToolDefini
             full_path = os.path.join(dir_path, entry)
             try:
                 suffix = "/" if await ops.is_directory(full_path) else ""
-                if not await fs.Path(full_path).exists():
+                if not await ops.exists(full_path):
                     return None  # Skip entries we cannot stat (broken symlinks).
             except Exception:
                 return None  # Skip entries we cannot stat.

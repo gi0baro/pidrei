@@ -579,7 +579,8 @@ def apply_extension(
 ) -> list[AnyModel]:
     if not config:
         return list(models)
-    if not config.get("models"):
+    # pi: `!config.models`. An empty list is a list: the provider then has no models.
+    if config.get("models") is None:
         if config.get("baseUrl"):
             return [replace(model, base_url=config["baseUrl"]) for model in models]
         return list(models)

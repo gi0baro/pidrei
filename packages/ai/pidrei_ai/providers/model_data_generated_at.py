@@ -13,7 +13,7 @@ from importlib import resources
 import tonio.colored as tonio
 
 
-def _read_generated_at() -> int | None:
+def _read_generated_at_blocking() -> int | None:
     manifest_path = resources.files("pidrei_ai.providers") / "data" / "_manifest.json"
     try:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -32,4 +32,4 @@ def get_builtin_model_data_generated_at() -> Awaitable[int | None]:
     Sync, returning the awaitable: `async def ...: return await ...` would add
     a coroutine frame for nothing.
     """
-    return tonio.spawn_blocking(_read_generated_at)
+    return tonio.spawn_blocking(_read_generated_at_blocking)

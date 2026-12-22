@@ -3321,10 +3321,11 @@ async def extension(pi):
     )
 ```
 
-`ToolDefinition` takes keyword arguments only. `execute` is an `async def`
-that receives `(tool_call_id, params, cancel, on_update, ctx)`: the call id,
-the validated arguments, a cancel token, a streaming-update callback, and the
-extension context.
+`ToolDefinition` takes keyword arguments only. `execute` is an `async def`,
+or a plain function that returns an awaitable (as in the file mutation queue
+example above). It receives `(tool_call_id, params, cancel, on_update, ctx)`:
+the call id, the validated arguments, a cancel token, a streaming-update
+callback, and the extension context.
 
 - `cancel` is a `CancelToken` (from `pidrei_utils.cancel`), pidrei's
   counterpart of an abort signal: read `cancel.cancelled`, call

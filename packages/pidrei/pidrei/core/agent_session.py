@@ -960,7 +960,11 @@ class AgentSession:
         with the loadout as it is now. None: the loop's `Tool <name> not found`.
 
         One hold of the guard: the active tools, the registry and the loadout
-        are read as one state, while other calls of the batch may change them."""
+        are read as one state, while other calls of the batch may change them.
+        A hook's error is reported after the hold: the UI's listener takes the
+        UI state lock, and the input path takes that lock before this guard."""
+        answer: str | None = None
+        errors: list[ExtensionError] = []
         with self._tool_loadout_guard:
             # The registered tools: the agent's carry the descriptions `prepare_loadout` replaced.
             tools = [
@@ -976,11 +980,11 @@ class AgentSession:
                 if loadout is None:
                     loadout = self._create_tool_loadout(tools)
                 try:
-                    error = entry.definition.direct_call_error(name, loadout)
-                    if error is not None:
-                        return error
+                    answer = entry.definition.direct_call_error(name, loadout)
+                    if answer is not None:
+                        break
                 except Exception as err:
-                    self._extension_runner.emit_error(
+                    errors.append(
                         ExtensionError(
                             extension_path=entry.source_info.path,
                             event="direct_call_error",
@@ -988,7 +992,9 @@ class AgentSession:
                             stack=traceback.format_exc(),
                         )
                     )
-        return None
+        for error in errors:
+            self._extension_runner.emit_error(error)
+        return answer
 
     async def _before_tool_call(
         self, ctx: BeforeToolCallContext, _cancel: CancelToken | None = None, parent_tool_call_id: str | None = None

@@ -148,8 +148,9 @@ authentication, or code shared with other extension features.
 ### Register mixed-operation models
 
 An omitted `type` means `"chat"`; image and classifier models need an
-explicit `type` and implementations keyed by their `api` in `images` and
-`classifiers`. A mixed-operation provider registers them together:
+explicit `type`, and an implementation keyed by their `api` in `images` and
+`classifiers` unless the API is a built-in one. A mixed-operation provider
+registers them together:
 
 ```python
 async def generate_images(model, context, options=None): ...

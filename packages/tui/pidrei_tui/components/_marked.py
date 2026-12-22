@@ -70,6 +70,10 @@ _md.disable("text_join")
 # non-ASCII URL reaches the OSC 8 hyperlink and the screen unchanged, as in pi.
 _md.normalizeLink = lambda url: url
 _md.normalizeLinkText = lambda url: url
+# marked takes any link destination; markdown-it refuses `file:`, `javascript:`, `vbscript:` and most
+# `data:` ones and leaves the link as literal text. Whether a link can be clicked is the renderer's call
+# (`resolveLink`), which passes `file:` URLs.
+_md.validateLink = lambda url: True
 
 
 def _marked_links_it(match) -> bool:
