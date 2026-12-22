@@ -2150,7 +2150,8 @@ TEST_HOMES = {
     ),
     "packages/coding-agent/test/model-runtime-modify-models-compat.test.ts": (
         "partial mirror: test_model_runtime_modify_models_compat.py holds the 1.0.0 native-provider "
-        "registration case (#9962); the rest of the modifyModels compat suite is a PARITY GAP"
+        "registration case (#9962) and the 1.11.0 cancelled scoped refresh case; the rest of the modifyModels "
+        "compat suite is a PARITY GAP"
     ),
     "packages/coding-agent/test/suite/agent-session-prompt.test.ts": (
         "partial mirror: test_agent_session_prompt.py holds the 0.87.0 image-normalization case; the rest of "

@@ -157,6 +157,26 @@ def _cancelled(options: ProviderRequestOptions | None) -> bool:
     return options is not None and options.cancel is not None and options.cancel.cancelled
 
 
+def _filter_catalog(all_models: list[Model], approved: list[Model]) -> list[Model]:
+    """The models of the catalog ``all_models`` whose provider and id are in
+    ``approved`` (pi: `filteredCatalog`).
+
+    Both models.json and a provider refresh can change the catalog before an
+    availability check runs. Cancellation does not roll those changes back.
+    Keep eligibility by provider and id, not by model object: a removed id
+    disappears, a retained id uses its current definition, and a new id waits
+    for approval. Unlike `_update_model_snapshot()`, this never infers
+    eligibility from configured auth.
+
+    The caller reads the catalog before it takes `_availability_guard`, as
+    every snapshot write does: reading it can run extension code
+    (`modify_models`, a native provider's `get_models`), which must not run
+    under that lock.
+    """
+    ids = {(model.provider, model.id) for model in approved}
+    return [model for model in all_models if (model.provider, model.id) in ids]
+
+
 def _unwrap_spawn_error(error: Exception) -> Exception:
     """tonio surfaces child failures as ExceptionGroup('SpawnExceptionGroup');
     pi's contract exposes the underlying error — unwrap single-child groups."""
@@ -536,13 +556,13 @@ class ModelRuntime:
             auth = dict(checks)
             configured_providers = {provider_id for provider_id, check in checks if check is not None}
             stored_providers = {entry.provider_id for entry in credentials}
-            available_models = list(available)
             inflight = frozenset(self._provider_availability_inflight)
             if inflight:
                 # These providers belong to a credential-driven pass that has
                 # not published yet; carry their current state through
                 # untouched rather than overwrite it with this pass's reading
-                # (see the note on `_provider_availability_inflight`).
+                # (see the note on `_provider_availability_inflight`). Their
+                # models are carried by id, with the current definitions.
                 previous = self._snapshot
                 for provider_id in inflight:
                     auth.pop(provider_id, None)
@@ -554,18 +574,15 @@ class ModelRuntime:
                         configured_providers.add(provider_id)
                     if provider_id in previous.stored_providers:
                         stored_providers.add(provider_id)
-                available_by_id = {
-                    (model.provider, model.id): model
-                    for model in [
-                        *[model for model in available_models if model.provider not in inflight],
+                available_models = _filter_catalog(
+                    all_models,
+                    [
+                        *[model for model in available if model.provider not in inflight],
                         *[model for model in previous.available if model.provider in inflight],
-                    ]
-                }
-                available_models = [
-                    available_by_id[(model.provider, model.id)]
-                    for model in all_models
-                    if (model.provider, model.id) in available_by_id
-                ]
+                    ],
+                )
+            else:
+                available_models = list(available)
             self._snapshot = _Snapshot(
                 all=all_models,
                 available=available_models,
@@ -599,7 +616,8 @@ class ModelRuntime:
             raise unwrapped from error
 
     async def _refresh_provider_availability(self, provider_id: str, cancel: CancelToken) -> None:
-        """One credential-driven availability pass for ``provider_id``.
+        """One credential-driven availability pass for ``provider_id``. It can
+        change eligibility only for that provider.
 
         pi drops the older of two overlapping passes by provider seq. That is
         safe on one loop: the pass that bumps last is always the one that
@@ -651,20 +669,10 @@ class ModelRuntime:
                     stored_providers.add(provider_id)
                 else:
                     stored_providers.discard(provider_id)
-                available_by_id = {
-                    (model.provider, model.id): model
-                    for model in [
-                        *[model for model in self._snapshot.available if model.provider != provider_id],
-                        *available,
-                    ]
-                }
+                others = [model for model in self._snapshot.available if model.provider != provider_id]
                 self._snapshot = _Snapshot(
                     all=all_models,
-                    available=[
-                        available_by_id[(model.provider, model.id)]
-                        for model in all_models
-                        if (model.provider, model.id) in available_by_id
-                    ],
+                    available=_filter_catalog(all_models, [*others, *available]),
                     configured_providers=configured_providers,
                     stored_providers=stored_providers,
                     auth=auth_by_provider,
@@ -936,7 +944,6 @@ class ModelRuntime:
             refresh_error = result.errors.get(provider_id)
             if refresh_error is not None:
                 raise refresh_error
-            self._update_model_snapshot()
             await self._refresh_provider_availability(provider_id, cancel)
         except Exception as cause:
             raise CredentialSynchronizationError(provider_id, operation, credential, cause=cause)
@@ -1243,11 +1250,23 @@ class ModelRuntime:
                 self._publish_composition()
                 for provider_id in dict.fromkeys(options.providers):
                     self._recompose_provider(provider_id)
-                self._update_model_snapshot()
             result = await self._models.refresh(options)
             errors = dict(result.errors)
+            # The catalog is read under the composition guard, as the snapshot
+            # update this replaces was, and before the availability guard.
             with self._composition_guard:
-                self._update_model_snapshot()
+                all_models = list(self._models.get_models())
+                with self._availability_guard:
+                    if options.providers:
+                        # pi's checks below supersede an older full pass in the same
+                        # synchronous run as this publish. Here they start later, and
+                        # that pass could put the old models back in between.
+                        self._availability_refresh_seq += 1
+                    self._snapshot = replace(
+                        self._snapshot,
+                        all=all_models,
+                        available=_filter_catalog(all_models, self._snapshot.available),
+                    )
         else:
             # One full refresh at a time: rebuild, registry refresh and snapshot
             # must see one provider generation (see `_refresh_serial` in __init__).
