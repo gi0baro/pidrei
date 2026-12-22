@@ -96,10 +96,6 @@ def _correct_upstream(model: ChatModel, _source: ModelsDevModel) -> ChatModel:
     if model["id"] in LONG_CONTEXT_PRICING_MODEL_IDS:
         standard_cost = OPENAI_STANDARD_COSTS.get(model["id"])
         model["cost"] = with_openai_long_context_pricing(model["cost"] if standard_cost is None else standard_cost)
-    # models.dev reports gpt-5-pro output as 272000 (a duplicate of the input sub-limit);
-    # the actual max output is 128000. Also propagates to the derived Azure clone.
-    if model["id"] == "gpt-5-pro":
-        model["maxTokens"] = 128000
     return model
 
 

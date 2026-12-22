@@ -7,7 +7,17 @@ from catalog.define import ChatModel, ProviderContext, ProviderDefinition, with_
 
 # Google AI Ultra plan models, served by the Interactions API on the user's plan quota. The plan has no
 # model list endpoint, so the partner docs require this fixed list. Usage is covered by the plan: no cost.
-# Thinking levels per the partner docs: Neon and Hydrogen low..xhigh, Carbon low..high, Flash-Lite minimal..high.
+# Thinking levels per the partner docs: Helium minimal..xhigh, Neon and Hydrogen low..xhigh, Carbon low..high,
+# Flash-Lite minimal..high.
+_MINIMAL_TO_XHIGH: dict[str, str | None] = {
+    "off": None,
+    "minimal": "minimal",
+    "low": "low",
+    "medium": "medium",
+    "high": "high",
+    "xhigh": "xhigh",
+    "max": None,
+}
 _GEMINI_4_XHIGH: dict[str, str | None] = {
     "off": None,
     "minimal": None,
@@ -37,9 +47,10 @@ _FLASH_LITE: dict[str, str | None] = {
 }
 
 _MODELS: list[tuple[str, str, dict[str, str | None]]] = [
-    ("gemini-4-hydrogen", "Gemini 4 Hydrogen", _GEMINI_4_XHIGH),
-    ("gemini-4-neon", "Gemini 4 Neon", _GEMINI_4_XHIGH),
-    ("gemini-4-carbon", "Gemini 4 Carbon", _GEMINI_4),
+    ("gemini-helium", "Gemini Helium", _MINIMAL_TO_XHIGH),
+    ("gemini-4-hydrogen", "Gemini Hydrogen", _GEMINI_4_XHIGH),
+    ("gemini-4-neon", "Gemini Neon", _GEMINI_4_XHIGH),
+    ("gemini-4-carbon", "Gemini Carbon", _GEMINI_4),
     ("gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite", _FLASH_LITE),
 ]
 

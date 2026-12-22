@@ -9,7 +9,7 @@ import json
 import pytest
 
 from pidrei_ai.auth.types import ApiKeyCredential
-from pidrei_ai.providers.openrouter import personalize_openrouter_catalog
+from pidrei_ai.providers.openrouter_user_models import personalize_openrouter_catalog
 from pidrei_ai.registry import RefreshModelsContext
 from pidrei_ai.types import ClassifierModel, ImageModel, Model, ModelCost
 from pidrei_http import http

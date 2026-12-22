@@ -55,13 +55,12 @@ def test_combines_upstream_effort_and_toggle_metadata_with_narrow_corrections(ca
         {
             "deepseek-v4-flash-0731": [{"type": "toggle"}, {"type": "effort", "values": ["low", "high", "max"]}],
             "deepseek-v4-flash-vision-exp": [{"type": "toggle"}, {"type": "effort", "values": ["low", "high", "max"]}],
-            "deepseek-v4-pro-0813": [{"type": "toggle"}, {"type": "effort", "values": ["high", "max"]}],
             "qwen3p8-max": [{"type": "toggle"}],
             "qwen3p8-2p4t-a95b": [{"type": "effort", "values": ["low", "medium", "xhigh"]}],
             "kimi-k2p6": [{"type": "toggle"}],
         },
     )
-    for model_id in ("deepseek-v4-flash-0731", "deepseek-v4-flash-vision-exp", "deepseek-v4-pro-0813"):
+    for model_id in ("deepseek-v4-flash-0731", "deepseek-v4-flash-vision-exp"):
         assert models[f"accounts/fireworks/models/{model_id}"]["thinkingLevelMap"] == {
             "off": "none",
             "minimal": None,

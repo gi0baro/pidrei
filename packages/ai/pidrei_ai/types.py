@@ -652,9 +652,17 @@ class MistralConversationsCompat:
 class GoogleCompat:
     """Compatibility settings for the Google Generative AI and Vertex APIs."""
 
+    # The built-in catalog sets all three; the defaults below apply when one is omitted.
     # Whether the model enforces strict tools through Gemini's VALIDATED function-calling mode.
     # Default: True for model ids containing gemini-3 or a later version, False otherwise.
     supports_strict_mode: bool | None = None
+    # How the model takes its thinking setting: "level" sends `thinkingConfig.thinkingLevel` (Gemini 3
+    # and later, Gemma 4), "budget" sends `thinkingConfig.thinkingBudget` in tokens (Gemini 2.5).
+    # Default: from the model id (`api/google_model_id.py`).
+    thinking_config: Literal["level", "budget"] | None = None
+    # Whether function calls and responses must carry the tool call id. Default: True for model ids
+    # containing gemini-3 or a later version and for claude-* and gpt-oss-* models, False otherwise.
+    requires_tool_call_id: bool | None = None
 
 
 # How a System One service takes classifier images (see `api/system_one_shared.py`).

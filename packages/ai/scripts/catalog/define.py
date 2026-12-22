@@ -149,11 +149,15 @@ def models_dev_classifiers(
     *,
     api: str,
     protocol: str,
+    base_url: str | None = None,
     compat: dict[str, Any] | None = None,
+    map_model: Callable[[dict[str, Any], ModelsDevModel], dict[str, Any] | None] | None = None,
 ) -> list[dict[str, Any]]:
     """Map one models.dev provider's decision models served on `protocol` onto PiDrei classifier models.
 
     `protocol` is the models.dev API protocol PiDrei's `api` speaks (e.g. "systemone"); its base URL is used.
+    `base_url` replaces the base URL models.dev lists for `protocol`, for APIs that build the request URL
+    from another base; `map_model` (pi's `map`) adjusts or replaces the mapped model, None skips it.
     """
     models: list[dict[str, Any]] = []
     for source in models_dev_models_of_type(ctx.sources.models_dev, source_provider, "decision"):
@@ -163,18 +167,19 @@ def models_dev_classifiers(
         # Some models.dev entries list no limit; a classifier without one cannot be sized.
         if served is None or not context_window:
             continue
-        models.append(
-            {
-                "type": "classifier",
-                "id": source.id,
-                "name": source.name or source.id,
-                "api": api,
-                "provider": ctx.provider_id,
-                "baseUrl": served.base_url,
-                "input": ["text", "image"] if source.image_input else ["text"],
-                "cost": models_dev_cost(source.cost),
-                "contextWindow": context_window,
-                **({"compat": dict(compat)} if compat is not None else {}),
-            }
-        )
+        base: dict[str, Any] = {
+            "type": "classifier",
+            "id": source.id,
+            "name": source.name or source.id,
+            "api": api,
+            "provider": ctx.provider_id,
+            "baseUrl": served.base_url if base_url is None else base_url,
+            "input": ["text", "image"] if source.image_input else ["text"],
+            "cost": models_dev_cost(source.cost),
+            "contextWindow": context_window,
+            **({"compat": dict(compat)} if compat is not None else {}),
+        }
+        model = map_model(base, source) if map_model is not None else base
+        if model is not None:
+            models.append(model)
     return models

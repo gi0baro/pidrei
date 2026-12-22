@@ -3,17 +3,8 @@
 from catalog.define import ChatModel, ProviderContext, ProviderDefinition, merge_thinking, models_dev_models
 
 
-# Retired or unsuitable for PiDrei's built-in catalog.
-_EXCLUDED_MODEL_IDS = frozenset(
-    {
-        "grok-3",
-        "grok-3-fast",
-        "grok-4.20-0309-non-reasoning",
-        "grok-4.20-0309-reasoning",
-        "grok-build-0.1",
-        "grok-code-fast-1",
-    }
-)
+# Redundant variants, left out of PiDrei's built-in catalog.
+_EXCLUDED_MODEL_IDS = frozenset({"grok-4.20-0309-non-reasoning", "grok-4.20-0309-reasoning"})
 
 
 def _models(ctx: ProviderContext) -> list[ChatModel]:

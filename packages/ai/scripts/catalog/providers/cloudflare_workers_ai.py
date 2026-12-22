@@ -3,12 +3,16 @@
 import copy
 from typing import Any
 
-from catalog.define import ChatModel, ProviderContext, ProviderDefinition, models_dev_models
+from catalog.define import ChatModel, ProviderContext, ProviderDefinition, models_dev_classifiers, models_dev_models
 from catalog.sources.models_dev import ModelsDevModel
 from pidrei_ai.api.cloudflare import CLOUDFLARE_WORKERS_AI_BASE_URL, CLOUDFLARE_WORKERS_AI_REST_BASE_URL
 
 
-def _classifier(model_id: str, name: str, input_cost: float, context_window: int, image_input: str) -> dict[str, Any]:
+# TypeSafe's Jev models on Workers AI, which models.dev does not list: Workers AI has no unauthenticated
+# catalog, so they come from Cloudflare's model pages. They take PNG and JPEG images as System One assets.
+# https://developers.cloudflare.com/ai/models/typesafe/jev/ (jev-latest)
+# and https://developers.cloudflare.com/ai/models/typesafe/jev-1.14.0/
+def _jev(model_id: str, name: str) -> dict[str, Any]:
     return {
         "type": "classifier",
         "id": model_id,
@@ -17,29 +21,55 @@ def _classifier(model_id: str, name: str, input_cost: float, context_window: int
         "provider": "cloudflare-workers-ai",
         "baseUrl": CLOUDFLARE_WORKERS_AI_REST_BASE_URL,
         "input": ["text", "image"],
-        "cost": {"input": input_cost, "output": 0, "cacheRead": 0, "cacheWrite": 0},
-        "contextWindow": context_window,
-        "compat": {"imageInput": image_input},
+        "cost": {"input": 0.042, "output": 0, "cacheRead": 0, "cacheWrite": 0},
+        "contextWindow": 32000,
+        "compat": {"imageInput": "assets"},
     }
 
 
-# Workers AI has no unauthenticated catalog, so its System One models are listed here from
-# Cloudflare's model pages.
-_CLASSIFIER_MODELS = [
-    # Cloudflare-hosted Clef decision models. They take up to four PNG, JPEG, or WebP images as data URLs.
-    # Clef Omni also takes audio and video, which classifier contexts do not carry.
-    # Pricing and context: https://developers.cloudflare.com/workers-ai/models/clef/,
-    # https://developers.cloudflare.com/workers-ai/models/clef-flash/,
-    # and https://developers.cloudflare.com/workers-ai/models/clef-omni/
-    _classifier("@cf/cloudflare/clef", "Clef", 0.24, 65536, "images"),
-    _classifier("@cf/cloudflare/clef-flash", "Clef Flash", 0.038, 24576, "images"),
-    _classifier("@cf/cloudflare/clef-omni", "Clef Omni", 0.15, 64000, "images"),
-    # TypeSafe's Jev models take PNG and JPEG images as System One assets.
-    # https://developers.cloudflare.com/ai/models/typesafe/jev/ (jev-latest)
-    # and https://developers.cloudflare.com/ai/models/typesafe/jev-1.14.0/
-    _classifier("typesafe/jev", "Jev", 0.042, 32000, "assets"),
-    _classifier("typesafe/jev-1.14.0", "Jev 1.14", 0.042, 32000, "assets"),
+_JEV_MODELS = [
+    _jev("typesafe/jev", "Jev"),
+    _jev("typesafe/jev-1.14.0", "Jev 1.14"),
 ]
+
+# Images per request each Clef model accepts, which models.dev does not carry: `images.maxItems` in the
+# model pages' input schema. Clef Omni also takes audio and video, which classifier contexts do not carry.
+# https://developers.cloudflare.com/workers-ai/models/clef-2/, https://developers.cloudflare.com/workers-ai/models/clef/,
+# https://developers.cloudflare.com/workers-ai/models/clef-flash/, https://developers.cloudflare.com/workers-ai/models/clef-omni/
+_CLEF_MAX_IMAGES: dict[str, int] = {
+    "@cf/cloudflare/clef-2": 32,
+    "@cf/cloudflare/clef": 4,
+    "@cf/cloudflare/clef-flash": 4,
+    "@cf/cloudflare/clef-omni": 4,
+}
+
+
+def _map_clef(model: dict[str, Any], _source: ModelsDevModel) -> dict[str, Any] | None:
+    # Other decision models on Workers AI may take images in another form.
+    if not model["id"].startswith("@cf/cloudflare/clef"):
+        return None
+    # models.dev lists 65,536; Cloudflare's page lists 64,000.
+    if model["id"] == "@cf/cloudflare/clef-omni":
+        model["contextWindow"] = 64000
+    max_per_request = _CLEF_MAX_IMAGES.get(model["id"])
+    if max_per_request:
+        model["inputLimits"] = {"images": {"maxPerRequest": max_per_request}}
+    return model
+
+
+def _clef_models(ctx: ProviderContext) -> list[dict[str, Any]]:
+    """Clef models from models.dev. They take PNG, JPEG, or WebP images as an `images` list of data URLs."""
+    return models_dev_classifiers(
+        ctx,
+        "cloudflare-workers-ai",
+        api="cloudflare-workers-ai-system-one",
+        protocol="workers-ai-run",
+        # models.dev lists the full /ai/run URL; the API appends "run" itself.
+        base_url=CLOUDFLARE_WORKERS_AI_REST_BASE_URL,
+        compat={"imageInput": "images"},
+        map_model=_map_clef,
+    )
+
 
 # These models reject null content when an assistant message contains only tool calls.
 _NON_NULL_ASSISTANT_CONTENT_MODELS = frozenset(
@@ -69,8 +99,8 @@ def _models(ctx: ProviderContext) -> list[ChatModel]:
     )
 
 
-def _classifiers(_ctx: ProviderContext) -> list[dict[str, Any]]:
-    return copy.deepcopy(_CLASSIFIER_MODELS)
+def _classifiers(ctx: ProviderContext) -> list[dict[str, Any]]:
+    return [*_clef_models(ctx), *copy.deepcopy(_JEV_MODELS)]
 
 
 PROVIDER = ProviderDefinition(

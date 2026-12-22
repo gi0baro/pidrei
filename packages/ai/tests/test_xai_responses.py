@@ -66,16 +66,9 @@ async def capture_request(model: Model, context: Context, options: OpenAIRespons
     return client.requests[0]
 
 
-def test_excludes_retired_and_redundant_models_from_the_builtin_catalog():
+def test_excludes_redundant_models_from_the_builtin_catalog():
     ids = [model.id for model in get_builtin_models("xai")]
-    for model_id in (
-        "grok-3",
-        "grok-3-fast",
-        "grok-4.20-0309-non-reasoning",
-        "grok-4.20-0309-reasoning",
-        "grok-build-0.1",
-        "grok-code-fast-1",
-    ):
+    for model_id in ("grok-4.20-0309-non-reasoning", "grok-4.20-0309-reasoning"):
         assert model_id not in ids
 
 

@@ -14,6 +14,11 @@ from collections.abc import Awaitable, Callable
 from typing import Any, Literal
 
 from pidrei_ai.api.constrained_sampling import get_json_schema_tool_parameters, resolve_json_schema_strict_sampling
+from pidrei_ai.api.google_model_id import (
+    get_gemini_major_version,
+    is_gemini_3_or_later_by_id,
+    uses_thinking_level_by_id,
+)
 from pidrei_ai.api.transform_messages import transform_messages
 from pidrei_ai.registry import clamp_thinking_level
 from pidrei_ai.types import (
@@ -56,26 +61,14 @@ def resolve_google_thinking_level(model: Model, level: ThinkingLevel) -> Resolve
     )
 
 
-_GEMINI_3_THINKING_LEVEL = re.compile(r"gemini-3(?:\.\d+)?-(?:pro|flash)")
-_GEMMA_4 = re.compile(r"gemma-?4")
-
-
 def uses_google_thinking_level(model: Model) -> bool:
     """Whether this model uses Gemini's discrete `thinkingLevel` control instead of
-    the token-based `thinkingBudget` control. Supported levels come from the
-    model's `thinking_level_map`; this only selects the Google wire format."""
-    id = model.id.lower()
-    return (
-        # Match Gemini 3 Pro/Flash IDs with or without a minor version, such as
-        # gemini-3-flash-preview, gemini-3.1-pro-preview, and gemini-3.8-flash.
-        _GEMINI_3_THINKING_LEVEL.search(id) is not None
-        # Match Gemini 4 and later, such as gemini-4-argon (#10890).
-        or (_get_gemini_major_version(id) or 0) >= 4
-        or id == "gemini-flash-latest"
-        or id == "gemini-flash-lite-latest"
-        # Match both hosted Gemma 4 naming forms: gemma-4-* and gemma4-*.
-        or _GEMMA_4.search(id) is not None
-    )
+    the token-based `thinkingBudget` control: `compat.thinking_config`, else the model ID.
+    Supported levels come from the model's `thinking_level_map`; this only selects the Google wire format."""
+    compat = model.compat if isinstance(model.compat, GoogleCompat) else None
+    if compat is not None and compat.thinking_config is not None:
+        return compat.thinking_config == "level"
+    return uses_thinking_level_by_id(model.id)
 
 
 def to_google_thinking_level(level: ResolvedGoogleThinkingLevel) -> GoogleApiThinkingLevel:
@@ -176,27 +169,17 @@ def _resolve_thought_signature(is_same_provider_and_model: bool, signature: str 
     return signature if is_same_provider_and_model and _is_valid_thought_signature(signature) else None
 
 
-def requires_tool_call_id(model_id: str) -> bool:
-    """Models via Google APIs that require explicit tool call IDs in function calls/responses."""
-    gemini_major_version = _get_gemini_major_version(model_id)
-    return model_id.startswith(("claude-", "gpt-oss-")) or (
-        gemini_major_version is not None and gemini_major_version >= 3
-    )
-
-
-# Unanchored like uses_google_thinking_level: some hosts prefix the ID, e.g. randomprefix-gemini-4-argon (#12321).
-_GEMINI_MAJOR_VERSION = re.compile(r"gemini(?:-live)?-(\d+)")
-
-
-def _get_gemini_major_version(model_id: str) -> int | None:
-    match = _GEMINI_MAJOR_VERSION.search(model_id.lower())
-    if not match:
-        return None
-    return int(match.group(1), 10)
+def requires_tool_call_id(model: Model) -> bool:
+    """Whether function calls and responses must carry the tool call ID: `compat.requires_tool_call_id`, else the
+    model ID."""
+    compat = model.compat if isinstance(model.compat, GoogleCompat) else None
+    if compat is not None and compat.requires_tool_call_id is not None:
+        return compat.requires_tool_call_id
+    return model.id.startswith(("claude-", "gpt-oss-")) or is_gemini_3_or_later_by_id(model.id)
 
 
 def _supports_multimodal_function_response(model_id: str) -> bool:
-    gemini_major_version = _get_gemini_major_version(model_id)
+    gemini_major_version = get_gemini_major_version(model_id)
     if gemini_major_version is not None:
         return gemini_major_version >= 3
     return True
@@ -212,7 +195,7 @@ def convert_messages(model: Model, context: TranscriptContext) -> list[dict[str,
     contents: list[dict[str, Any]] = []
 
     def normalize_tool_call_id(id: str, _target_model: Model, _source: AssistantMessage) -> str:
-        if not requires_tool_call_id(model.id):
+        if not requires_tool_call_id(model):
             return id
         return _TOOL_CALL_ID_DISALLOWED.sub("_", id)[:64]
 
@@ -282,7 +265,7 @@ def convert_messages(model: Model, context: TranscriptContext) -> list[dict[str,
                             "functionCall": {
                                 "name": block.name,
                                 "args": block.arguments if block.arguments is not None else {},
-                                **({"id": block.id} if requires_tool_call_id(model.id) else {}),
+                                **({"id": block.id} if requires_tool_call_id(model) else {}),
                             },
                             **({"thoughtSignature": thought_signature} if thought_signature else {}),
                         }
@@ -315,7 +298,7 @@ def convert_messages(model: Model, context: TranscriptContext) -> list[dict[str,
                 for image_block in image_content
             ]
 
-            include_id = requires_tool_call_id(model.id)
+            include_id = requires_tool_call_id(model)
             function_response_part: dict[str, Any] = {
                 "functionResponse": {
                     "name": msg.tool_name,
@@ -456,14 +439,12 @@ def convert_tools(
 
 
 def supports_google_strict_tool_sampling(model: Model) -> bool:
-    """Gemini 3+ enforces required function parameters in validated tool-calling modes.
-    `compat.supports_strict_mode` overrides the model ID detection, e.g. for Gemini models served under IDs without
-    the version."""
-    major_version = _get_gemini_major_version(model.id)
+    """Gemini 3+ enforces required function parameters in validated tool-calling modes:
+    `compat.supports_strict_mode`, else the model ID."""
     compat = model.compat if isinstance(model.compat, GoogleCompat) else None
     if compat is not None and compat.supports_strict_mode is not None:
         return compat.supports_strict_mode
-    return major_version is not None and major_version >= 3
+    return is_gemini_3_or_later_by_id(model.id)
 
 
 def map_tool_choice(choice: str) -> str:

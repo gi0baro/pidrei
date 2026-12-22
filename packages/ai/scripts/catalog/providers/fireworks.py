@@ -42,9 +42,6 @@ _KIMI_K3_COMPAT: dict[str, Any] = {
 # not an allowlist. Any Fireworks Messages model advertising effort uses adaptive thinking.
 _ADAPTIVE_THINKING_FALLBACK_MODELS = frozenset(
     {
-        "accounts/fireworks/models/deepseek-v4-flash-0731",
-        "accounts/fireworks/models/deepseek-v4-flash-vision-exp",
-        "accounts/fireworks/models/deepseek-v4-pro-0813",
         "accounts/fireworks/models/qwen3p8-max",
         "accounts/fireworks/models/qwen3p8-2p4t-a95b",
     }
@@ -94,8 +91,6 @@ def _finalize(model: ChatModel, ctx: ProviderContext) -> None:
             or model["id"] == "accounts/fireworks/models/qwen3p8-2p4t-a95b"
         ):
             merge_thinking(model, {"off": "none"})
-        if model["id"] == "accounts/fireworks/models/deepseek-v4-pro-0813":
-            merge_thinking(model, {"low": "low"})
     if "glm-5p2" in model["id"]:
         # GLM 5.2 and its fast router support off/high/max. Fireworks maps low
         # and medium to high, so do not expose those aliases as distinct levels.

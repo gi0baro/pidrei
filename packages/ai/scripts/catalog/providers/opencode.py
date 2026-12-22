@@ -28,7 +28,6 @@ from catalog.sources.models_dev import ModelsDevModel
 # OpenAI-compatible endpoints reject the long prompt-cache retention parameter for these models.
 LONG_CACHE_RETENTION_UNSUPPORTED_MODELS = frozenset(
     {
-        "opencode:deepseek-v4-flash",
         "opencode:deepseek-v4.1-flash",
         "opencode:deepseek-v4-pro",
         "opencode:minimax-m2.7",
@@ -40,7 +39,6 @@ LONG_CACHE_RETENTION_UNSUPPORTED_MODELS = frozenset(
 OPENCODE_PROTOCOLS = ("responses", "messages", "generate-content", "chat-completions")
 
 _V1_SUFFIX_RE = re.compile(r"/v1/?$")
-_ANTHROPIC_SUFFIX_RE = re.compile(r"/anthropic$")
 
 
 def _opencode_api(ctx: ProviderContext, source: ModelsDevModel) -> dict[str, Any] | None:
@@ -99,17 +97,6 @@ def opencode_models(ctx: ProviderContext) -> list[ChatModel]:
         compat = served.get("compat")
         if provider == "opencode" and model["id"] == "grok-build-0.1":
             compat = {**(compat or {}), "supportsReasoningEffort": False}
-        # models.dev reports these as @ai-sdk/anthropic, but OpenCode Go serves
-        # them through the OpenAI-compatible /openai/v1/chat/completions path.
-        if (
-            provider == "opencode-go"
-            and api == "anthropic-messages"
-            and (model["id"] == "qwen3.5-plus" or model["id"] == "qwen3.6-plus")
-        ):
-            api = "openai-completions"
-            base_url = _ANTHROPIC_SUFFIX_RE.sub("/openai/v1", base_url, count=1)
-            # Qwen/DashScope uses enable_thinking at the top level.
-            compat = {**(compat or {}), "thinkingFormat": "qwen"}
         if api == "openai-completions":
             compat = {
                 **(compat or {}),
@@ -136,10 +123,7 @@ def opencode_models(ctx: ProviderContext) -> list[ChatModel]:
         }
         if compat is not None:
             result["compat"] = compat
-        # OpenCode variants list Claude Sonnet 4/4.5 with 1M context, actual limit is 200K.
-        if model["id"] == "claude-sonnet-4-5" or model["id"] == "claude-sonnet-4":
-            result["contextWindow"] = 200000
-        if model["id"] in ("claude-opus-4-6", "claude-sonnet-4-6", "claude-opus-4.6", "claude-sonnet-4.6"):
+        if model["id"] in ("claude-opus-4-6", "claude-sonnet-4-6"):
             result["contextWindow"] = 1000000
         if model["id"] == "gpt-5.4":
             result["contextWindow"] = 272000
@@ -167,8 +151,6 @@ OPENCODE_COMPLETIONS_COMPAT: dict[str, Any] = {
 
 def finalize_opencode_model(model: ChatModel, _ctx: ProviderContext) -> None:
     """Behavior shared by OpenCode Zen and Go."""
-    if model["provider"] == "opencode-go" and model["id"] == "glm-5.2":
-        merge_thinking(model, {"off": None, "minimal": None, "low": None, "medium": None, "high": "high", "max": "max"})
     if model["provider"] == "opencode" and model["id"] == "grok-build-0.1":
         # OpenCode Zen Grok Build reasons by default but rejects explicit reasoningEffort.
         merge_thinking(model, {"off": None, "minimal": None, "low": None, "medium": None})

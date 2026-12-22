@@ -29,7 +29,7 @@ _FALLBACK_THINKING_LEVELS: dict[str, str | None] = {
     "xhigh": None,
     "max": "max",
 }
-_REASONING_EFFORT_FALLBACK_MODEL_IDS = frozenset({"glm-5", "glm-5.1"})
+_REASONING_EFFORT_FALLBACK_MODEL_IDS = frozenset({"glm-5.1"})
 
 
 def qwen_token_plan_models(

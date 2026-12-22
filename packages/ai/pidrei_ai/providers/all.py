@@ -5,13 +5,6 @@ Provider factories join `builtin_providers()` as their adapters land
 every provider present in the vendored data regardless.
 """
 
-import json
-from collections.abc import Awaitable
-from datetime import datetime
-from importlib import resources
-
-import tonio.colored as tonio
-
 from pidrei_ai.models_generated import CLASSIFIER_MODELS, IMAGE_MODELS, MODELS
 from pidrei_ai.providers.amazon_bedrock import amazon_bedrock_provider
 from pidrei_ai.providers.ant_ling import ant_ling_provider
@@ -34,6 +27,9 @@ from pidrei_ai.providers.meta import meta_provider
 from pidrei_ai.providers.minimax import minimax_provider
 from pidrei_ai.providers.minimax_cn import minimax_cn_provider
 from pidrei_ai.providers.mistral import mistral_provider
+from pidrei_ai.providers.model_data_generated_at import (
+    get_builtin_model_data_generated_at,  # noqa: F401 - re-exported, as pi's all.ts
+)
 from pidrei_ai.providers.moonshotai import moonshotai_provider
 from pidrei_ai.providers.moonshotai_cn import moonshotai_cn_provider
 from pidrei_ai.providers.nvidia import nvidia_provider
@@ -104,28 +100,6 @@ def get_all_builtin_models(provider: str) -> list[AnyModel]:
 
 def get_builtin_providers() -> list[str]:
     return list(MODELS.keys())
-
-
-def _read_generated_at() -> int | None:
-    manifest_path = resources.files("pidrei_ai.providers") / "data" / "_manifest.json"
-    try:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        return int(datetime.fromisoformat(manifest["generatedAt"]).timestamp() * 1000)
-    except Exception:
-        return None
-
-
-def get_builtin_model_data_generated_at() -> Awaitable[int | None]:
-    """Generation timestamp (ms) shared by all built-in provider catalogs.
-
-    A `Traversable` cannot be awaited, so the read is gated with
-    `spawn_blocking` rather than routed through `fs`. Unlike the catalog
-    modules, which load at import, this runs on every `await ModelRuntime()`.
-
-    Sync, returning the awaitable: `async def ...: return await ...` would add
-    a coroutine frame for nothing.
-    """
-    return tonio.spawn_blocking(_read_generated_at)
 
 
 def builtin_providers() -> list[Provider]:
