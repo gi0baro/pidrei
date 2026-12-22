@@ -8,6 +8,7 @@ from collections.abc import Awaitable
 import pytest
 import tonio.colored as tonio
 
+import pidrei_tui.components.editor as editor_module
 from pidrei_tui.autocomplete import CombinedAutocompleteProvider
 from pidrei_tui.components.editor import Editor, word_wrap_line
 from pidrei_tui.tui import FAKE_CURSOR_START, render_fake_cursor
@@ -2518,6 +2519,277 @@ async def test_re_triggers_cjk_path_completion_after_accepting_directories_and_d
         assert editor.get_cursor() == {"line": 0, "col": len(editor.get_text())}
 
 
+# #12758: models copy a leading `@` into tool paths, so the editor keeps an item's trigger out of the text
+@pytest.mark.tonio
+async def test_removes_an_items_trigger_and_continues_the_completion_inside_an_accepted_directory(monkeypatch):
+    timers = ManualTimers(monkeypatch)
+    provider = CombinedAutocompleteProvider([], os.getcwd())
+    for initial, directory, file in [("@sr", "src/", "main.ts"), ("@ty", "@types/", "global.d.ts")]:
+        editor = Editor(create_test_tui(), default_editor_theme)
+        requests: list[str] = []
+
+        async def get_suggestions(
+            lines,
+            cursor_line,
+            cursor_col,
+            options,
+            requests=requests,
+            initial=initial,
+            directory=directory,
+            file=file,
+        ):
+            before = lines[cursor_line][:cursor_col]
+            requests.append(before)
+            prefix = before[before.index("@") :]
+            if prefix == initial:
+                return {"prefix": prefix, "items": [{"value": f"@{directory}", "label": directory, "trigger": "@"}]}
+            if prefix == f"@{directory}{file[0]}":
+                return {"prefix": prefix, "items": [{"value": f"@{directory}{file}", "label": file, "trigger": "@"}]}
+            return None
+
+        editor.set_autocomplete_provider(MockProvider(get_suggestions, provider.apply_completion))
+        editor.set_text(f"see {initial}")
+        editor.handle_input("\t")
+        await flush_autocomplete(editor)
+        assert editor.get_text() == f"see {directory}"
+
+        editor.handle_input(file[0])
+        await timers.tick(20)
+        await flush_autocomplete(editor)
+        assert requests[-1] == f"see @{directory}{file[0]}", "the provider sees the trigger again"
+        assert editor.is_showing_autocomplete() is True
+        editor.handle_input("\r")
+        assert editor.get_text() == f"see {directory}{file} "
+
+        # A backspace back into the accepted file continues the completion, as with the trigger in the text.
+        editor.handle_input("\x7f")
+        await timers.tick(20)
+        await flush_autocomplete(editor)
+        assert requests[-1] == f"see @{directory}{file}"
+
+
+# #12758: a provider replacing less than the whole token must not leave the editor's own `@` in the text
+@pytest.mark.tonio
+async def test_removes_a_trigger_put_back_for_the_provider_when_the_provider_replaced_only_part_of_the_token(
+    monkeypatch,
+):
+    timers = ManualTimers(monkeypatch)
+    provider = CombinedAutocompleteProvider([], os.getcwd())
+    editor = Editor(create_test_tui(), default_editor_theme)
+
+    async def get_suggestions(lines, cursor_line, cursor_col, options):
+        before = lines[cursor_line][:cursor_col]
+        if before == "see @sr":
+            return {"prefix": "@sr", "items": [{"value": "@src/", "label": "src/", "trigger": "@"}]}
+        if before.endswith("=ma"):
+            return {"prefix": "ma", "items": [{"value": "main.ts", "label": "main.ts"}]}
+        return None
+
+    editor.set_autocomplete_provider(MockProvider(get_suggestions, provider.apply_completion))
+    editor.set_text("see @sr")
+    editor.handle_input("\t")
+    await flush_autocomplete(editor)
+    assert editor.get_text() == "see src/"
+    for char in "=ma":
+        editor.handle_input(char)
+    await timers.tick(20)
+    await flush_autocomplete(editor)
+    assert editor.is_showing_autocomplete() is True
+    editor.handle_input("\r")
+    assert editor.get_text() == "see src/=main.ts"
+
+
+# #12758: a key typed before the refreshed list arrives must not apply the item with the old prefix
+@pytest.mark.tonio
+async def test_applies_an_item_of_a_stale_list_to_the_token_as_it_is_now_or_not_at_all(monkeypatch):
+    timers = ManualTimers(monkeypatch)
+    provider = CombinedAutocompleteProvider([], os.getcwd())
+
+    async def get_suggestions(lines, cursor_line, cursor_col, options):
+        prefix = lines[cursor_line][4:cursor_col]
+        if prefix == "@sr":
+            return {"prefix": prefix, "items": [{"value": "@src/", "label": "src/", "trigger": "@"}]}
+        if prefix.startswith("@src/m"):
+            return {"prefix": prefix, "items": [{"value": "@src/main.ts", "label": "main.ts", "trigger": "@"}]}
+        return None
+
+    def create() -> Editor:
+        editor = Editor(create_test_tui(), default_editor_theme)
+        editor.set_autocomplete_provider(MockProvider(get_suggestions, provider.apply_completion))
+        return editor
+
+    async def open_list(editor: Editor) -> None:
+        editor.set_text("see @sr")
+        editor.handle_input("\t")
+        await flush_autocomplete(editor)
+        editor.handle_input("m")
+        await timers.tick(20)
+        await flush_autocomplete(editor)
+        assert editor.is_showing_autocomplete() is True
+
+    # A key typed, Enter before the refreshed list: the item replaces `@src/ma`, not `@src/m`.
+    editor = create()
+    await open_list(editor)
+    editor.handle_input("a")
+    editor.handle_input("\r")
+    assert editor.get_text() == "see src/main.ts "
+
+    # The cursor left the token: the list closes without a change and Enter does not submit.
+    editor = create()
+    submitted: list[str] = []
+    editor.on_submit = submitted.append
+    await open_list(editor)
+    editor.handle_input("\x01")
+    editor.handle_input("\r")
+    assert editor.get_text() == "see src/m"
+    assert submitted == []
+    assert editor.is_showing_autocomplete() is False
+
+
+# #12758: every completion decision reads the text as the provider sees it
+@pytest.mark.tonio
+async def test_decides_on_triggers_and_tab_with_a_removed_trigger_back_in_place(monkeypatch):
+    timers = ManualTimers(monkeypatch)
+    provider = CombinedAutocompleteProvider([], os.getcwd())
+    editor = Editor(create_test_tui(), default_editor_theme)
+    requests: list[dict] = []
+    checked: list[str] = []
+
+    async def get_suggestions(lines, cursor_line, cursor_col, options):
+        text = lines[cursor_line][:cursor_col]
+        requests.append({"text": text, "force": options.get("force")})
+        if text == "@pack":
+            return {"prefix": text, "items": [{"value": "@packages/", "label": "packages/", "trigger": "@"}]}
+        if text == "@/tm":
+            return {"prefix": text, "items": [{"value": "@/tmp/", "label": "tmp/", "trigger": "@"}]}
+        return None
+
+    def should_trigger_file_completion(lines, cursor_line, cursor_col) -> bool:
+        text = lines[cursor_line][:cursor_col]
+        checked.append(text)
+        return text.startswith("@")
+
+    mock_provider = MockProvider(get_suggestions, provider.apply_completion)
+    mock_provider.should_trigger_file_completion = should_trigger_file_completion
+    editor.set_autocomplete_provider(mock_provider)
+
+    # Typing a trigger character inside an accepted directory opens completion as before.
+    editor.set_text("@pack")
+    editor.handle_input("\t")
+    await flush_autocomplete(editor)
+    assert editor.get_text() == "packages/"
+    editor.handle_input("@")
+    await timers.tick(20)
+    await flush_autocomplete(editor)
+    assert requests[-1] == {"text": "@packages/@", "force": False}
+
+    # An accepted absolute directory at the start of the prompt is a path for Tab, not a slash command name.
+    editor.set_text("@/tm")
+    editor.handle_input("\t")
+    await flush_autocomplete(editor)
+    assert editor.get_text() == "/tmp/"
+    editor.handle_input("\t")
+    await flush_autocomplete(editor)
+    assert checked[-1] == "@/tmp/"
+    assert requests[-1] == {"text": "@/tmp/", "force": True}
+
+
+# #12758: text that only matches an earlier completion must not revive its removed trigger
+@pytest.mark.tonio
+async def test_forgets_a_removed_trigger_on_submit_replaced_text_history_and_undo(monkeypatch):
+    timers = ManualTimers(monkeypatch)
+    provider = CombinedAutocompleteProvider([], os.getcwd())
+
+    def create() -> tuple[Editor, list[str]]:
+        editor = Editor(create_test_tui(), default_editor_theme)
+        requests: list[str] = []
+
+        async def get_suggestions(lines, cursor_line, cursor_col, options):
+            before = lines[cursor_line][:cursor_col]
+            requests.append(before)
+            if before == "@sr":
+                return {"prefix": "@sr", "items": [{"value": "@src/", "label": "src/", "trigger": "@"}]}
+            return None
+
+        editor.set_autocomplete_provider(MockProvider(get_suggestions, provider.apply_completion))
+        return editor, requests
+
+    async def accept(editor: Editor) -> None:
+        editor.set_text("@sr")
+        editor.handle_input("\t")
+        await flush_autocomplete(editor)
+        assert editor.get_text() == "src/"
+
+    async def type_x(editor: Editor) -> None:
+        editor.handle_input("x")
+        await timers.tick(20)
+        await flush_autocomplete(editor)
+
+    # Submit, then a new prompt starting with the same path.
+    def submit(editor: Editor) -> None:
+        editor.handle_input("\r")
+        for char in "src/":
+            editor.handle_input(char)
+
+    # Text replaced from outside (Ctrl+G, a dialog restoring the draft).
+    def replace_text(editor: Editor) -> None:
+        editor.set_text("src/")
+
+    # History: the same prompt recalled.
+    def recall(editor: Editor) -> None:
+        editor.add_to_history("src/")
+        editor.handle_input("\x1b[A")
+
+    for leave in [submit, replace_text, recall]:
+        editor, requests = create()
+        await accept(editor)
+        leave(editor)
+        await type_x(editor)
+        assert requests == ["@sr"], leave.__name__
+
+    # Undo back to the accepted directory: completion inside it stops, the text stays plain.
+    editor, requests = create()
+    await accept(editor)
+    editor.handle_input("a")
+    await timers.tick(20)
+    await flush_autocomplete(editor)
+    assert requests == ["@sr", "@src/a"]
+    editor.handle_input("\x1f")
+    assert editor.get_text() == "src/"
+    await type_x(editor)
+    assert requests == ["@sr", "@src/a"]
+
+
+@pytest.mark.tonio
+async def test_forgets_a_removed_trigger_once_the_text_before_its_token_changes(monkeypatch):
+    timers = ManualTimers(monkeypatch)
+    provider = CombinedAutocompleteProvider([], os.getcwd())
+    editor = Editor(create_test_tui(), default_editor_theme)
+    requests: list[str] = []
+
+    async def get_suggestions(lines, cursor_line, cursor_col, options):
+        before = lines[cursor_line][:cursor_col]
+        requests.append(before)
+        if before == "see @sr":
+            return {"prefix": "@sr", "items": [{"value": "@src/", "label": "src/", "trigger": "@"}]}
+        return None
+
+    editor.set_autocomplete_provider(MockProvider(get_suggestions, provider.apply_completion))
+    editor.set_text("see @sr")
+    editor.handle_input("\t")
+    await flush_autocomplete(editor)
+    assert editor.get_text() == "see src/"
+
+    editor.handle_input("\x01")
+    editor.handle_input("I")
+    editor.handle_input("\x05")
+    editor.handle_input("m")
+    await timers.tick(20)
+    await flush_autocomplete(editor)
+    assert requests == ["see @sr"]
+    assert editor.get_text() == "Isee src/m"
+
+
 @pytest.mark.tonio
 async def test_auto_applies_single_force_file_suggestion_without_showing_menu():
     editor = Editor(create_test_tui(), default_editor_theme)
@@ -4508,3 +4780,121 @@ async def test_submits_large_pasted_content_literally():
     editor.handle_input("\r")
 
     assert submitted == [pasted_text]
+
+
+# Layout cache
+
+
+# Regression test for #8029: every key wrapped the whole text several times, so one Up press in a 7,000-line prompt
+# took over two seconds. Pi bounds the elapsed time of 200 presses in a 5,000-line prompt; the mirror counts the
+# wrapped lines instead, which needs no large prompt.
+@pytest.mark.tonio
+async def test_moves_the_cursor_through_a_large_prompt_without_wrapping_every_line_again(monkeypatch):
+    wrapped: list[str] = []
+
+    def counting_word_wrap_line(line, max_width, pre_segmented=None):
+        wrapped.append(line)
+        return word_wrap_line(line, max_width, pre_segmented)
+
+    monkeypatch.setattr(editor_module, "word_wrap_line", counting_word_wrap_line)
+    editor = Editor(create_test_tui(), default_editor_theme)
+    line = "The quick brown fox jumps over the lazy dog and keeps running across the field. "
+    editor.set_text("\n".join(f"{i} {line}{line}" for i in range(100)))
+    editor.render(80)
+    assert len(wrapped) == 100
+
+    wrapped.clear()
+    for _ in range(200):
+        editor.handle_input("\x1b[A")
+        editor.render(80)
+
+    # Each line wraps to 3 rows at width 79, so 200 rows up from the end is line 33.
+    assert editor.get_cursor()["line"] == 33
+    assert wrapped == []
+
+    # An edit wraps the edited line only.
+    editor.handle_input("x")
+    editor.render(80)
+    assert wrapped == [editor.get_lines()[33]]
+
+
+@pytest.mark.tonio
+async def test_wraps_an_edited_line_again():
+    editor = Editor(create_test_tui(), default_editor_theme)
+    editor.set_text("short\nlast")
+    editor.render(20)
+    editor.handle_input("\x1b[A")
+    editor.handle_input("\x05")  # Ctrl+E
+    editor.handle_input(" and now long enough to wrap")
+    editor.render(20)
+
+    # Line 0 now wraps; Down from its first row stays on line 0.
+    editor.handle_input("\x01")  # Ctrl+A
+    editor.handle_input("\x1b[B")
+    assert editor.get_cursor()["line"] == 0
+    editor.handle_input("\x1b[B")
+    editor.handle_input("\x1b[B")
+    assert editor.get_cursor()["line"] == 1
+
+
+@pytest.mark.tonio
+async def test_wraps_again_when_paste_ids_change_but_the_text_does_not():
+    editor = Editor(create_test_tui(), default_editor_theme)
+    editor.handle_input("A")
+    pasted = ("line\n" * 20).rstrip()
+    editor.handle_input(f"\x1b[200~{pasted}\x1b[201~")
+    marker = editor.get_text()[1:]
+    assert marker == "[paste #1 +20 lines]"
+
+    # Width 21 leaves 20 columns: a valid marker does not fit after "A" and wraps whole.
+    def rows(lines: list[str]) -> list[str]:
+        return [strip_terminal_sequences(line).strip() for line in lines[1:-1]]
+
+    assert rows(editor.render(21))[:2] == ["A", marker]
+
+    # set_text clears the paste registry: the same text is now ordinary words and wraps at its spaces.
+    editor.set_text(editor.get_text())
+    assert rows(editor.render(21))[:2] == ["A[paste #1 +20", "lines]"]
+
+
+@pytest.mark.tonio
+async def test_draws_a_cursor_past_the_line_end_on_that_line():
+    editor = Editor(create_test_tui(), default_editor_theme)
+    editor.set_text("ab\nsecond\nthird")
+
+    async def get_suggestions(lines, cursor_line, cursor_col, options):
+        if lines[cursor_line][:cursor_col] == "ab":
+            return {"items": [{"value": "abc", "label": "abc"}], "prefix": "ab"}
+        return None
+
+    # A provider may return any column; this one points past the end of "abc".
+    def apply(lines, cursor_line, cursor_col, item, prefix):
+        return {"lines": ["abc", *lines[1:]], "cursorLine": cursor_line, "cursorCol": 9}
+
+    editor.set_autocomplete_provider(MockProvider(get_suggestions, apply))
+    editor.handle_input("\x1b[A")
+    editor.handle_input("\x1b[A")
+    editor.handle_input("\x05")  # Ctrl+E
+    editor.handle_input("\t")
+    await flush_autocomplete(editor)
+    assert editor.get_cursor() == {"line": 0, "col": 9}
+
+    # The fake cursor is drawn at the end of "abc", not on the last line.
+    lines = editor.render(40)[1:4]
+    assert FAKE_CURSOR_START in lines[0], f"cursor not on line 0: {lines}"
+    assert FAKE_CURSOR_START not in lines[2], "cursor drawn on the last line"
+
+
+@pytest.mark.tonio
+async def test_wraps_again_when_the_width_changes():
+    editor = Editor(create_test_tui(), default_editor_theme)
+    editor.set_text("aaaa bbbb cccc dddd eeee\nlast")
+    editor.render(40)
+    editor.handle_input("\x1b[A")
+    assert editor.get_cursor() == {"line": 0, "col": 4}
+
+    editor.handle_input("\x1b[B")
+    editor.render(10)
+    editor.handle_input("\x1b[A")
+    # At width 9 line 0 wraps to several rows; Up from col 4 of line 1 lands on col 4 of the last one, "dddd eeee".
+    assert editor.get_cursor() == {"line": 0, "col": 19}

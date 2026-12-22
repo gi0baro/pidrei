@@ -4531,9 +4531,9 @@ A provider is any object with:
 
 - `async get_suggestions(lines, cursor_line, cursor_col, options)`: returns
   `{"items": [...], "prefix": ...}`, or `None` for no suggestions. Items are
-  dicts with `value`, `label` and an optional `description`.
-  `options["signal"]` is a `CancelToken`, cancelled when the request is
-  superseded.
+  dicts with `value`, `label` and an optional `description` and `trigger`
+  (below). `options["signal"]` is a `CancelToken`, cancelled when the request
+  is superseded.
 - `apply_completion(lines, cursor_line, cursor_col, item, prefix)`
   (synchronous): returns `{"lines", "cursorLine", "cursorCol"}`.
 - optionally `should_trigger_file_completion(lines, cursor_line, cursor_col)`
@@ -4544,6 +4544,19 @@ The usual pattern: inspect the text before the cursor, return your own
 suggestions when your extension's syntax matches, delegate to
 `current.get_suggestions(...)` otherwise, and delegate `apply_completion(...)`
 unless you need custom insertion.
+
+An item's optional `trigger` names leading characters of its `value` that only
+opened the completion. The editor removes them from the text when the item is
+applied, and puts them back in the `lines` it passes to `get_suggestions`,
+`apply_completion` and `should_trigger_file_completion` while the cursor stays
+in the inserted token, so your provider sees the text it completed and can
+continue there. `apply_completion` must replace only the `prefix` before the
+cursor and keep the rest of the line; the editor relies on that to map the
+result back to its text. The built-in `@` file items set `"trigger": "@"`: the
+prompt gets `src/main.py`, and after accepting a directory the search continues
+inside it. Items without `trigger` are inserted as they are. A wrapper that
+changes items should keep `trigger` (`{**item, "label": label}`); rebuilding
+items without it inserts the `@`.
 
 ```python
 import re
