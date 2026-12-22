@@ -49,3 +49,19 @@ def get_images_api_provider(api: ImageApi) -> ImagesApiProvider | None:
     with _registry_guard:
         entry = _registry.get(api)
     return entry.provider if entry is not None else None
+
+
+def snapshot_images_api_registry() -> dict[str, _Registered]:
+    """The registered providers, for `reset_images_api_registry`."""
+    with _registry_guard:
+        return dict(_registry)
+
+
+def reset_images_api_registry(snapshot: dict[str, _Registered]) -> bool:
+    """Put the registry back to `snapshot`; whether it had changed."""
+    with _registry_guard:
+        if _registry == snapshot:
+            return False
+        _registry.clear()
+        _registry.update(snapshot)
+        return True

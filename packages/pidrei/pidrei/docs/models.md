@@ -54,13 +54,14 @@ model. [Models configuration](models-configuration.md) lists every field.
 |-------|---------|
 | `name` | Display name |
 | `baseUrl` | API root |
-| `api` | Wire protocol to speak (see below) |
+| `api` | Wire protocol its chat models speak (see below) |
 | `apiKey` | Key, `$NAME` reference or `!command` (see below) |
 | `headers` | Extra headers on every request; values resolve like `apiKey` |
 | `authHeader` | Send the key as `Authorization` rather than the API's default |
 | `compat` | Compatibility switches for near-compliant endpoints |
 | `models` | Model definitions |
-| `modelOverrides` | Patch fields on models that already exist |
+| `modelOverrides` | Patch fields on chat models that already exist |
+| `imageModelOverrides`, `classifierModelOverrides` | The same for image and decision models |
 
 `api` picks the wire format, not the vendor: `openai-completions`,
 `openai-responses`, `anthropic-messages`, `google-generative-ai` and the other
@@ -97,6 +98,7 @@ environment variables or ambient cloud credentials.
 
 | Field | Meaning |
 |-------|---------|
+| `type` | `chat` (default), `classifier` or `image` (see [Declare decision and image models](#declare-decision-and-image-models)) |
 | `id` | Model id sent to the API — **required** |
 | `name` | Display name |
 | `reasoning` | Whether the model supports reasoning |
@@ -205,10 +207,13 @@ with the base model. These fields apply only to `openai-completions`,
 
 ## Overriding a built-in model
 
-A `models` entry whose `id` matches an existing model on that provider replaces
-it; a new `id` is added alongside the built-in list. To change a few fields
-instead, `modelOverrides` patches without redefining. It applies to built-in,
-custom and extension-registered models; unknown ids are ignored.
+A `models` entry whose type and `id` match an existing model on that provider
+replaces it; a new one is added alongside the built-in list. To change a few
+fields instead, `modelOverrides` patches chat models without redefining them,
+and `imageModelOverrides` and `classifierModelOverrides` patch
+[image and decision models](#declare-decision-and-image-models). They apply to
+built-in, custom and extension-registered models; unknown ids are ignored.
+Override `headers` win over those of the model.
 
 ```jsonc
 {
@@ -382,6 +387,64 @@ full API.
 Extensions generate images through
 `ctx.model_registry.generate_images(model, ImagesContext(input=...))`, without
 codemode.
+
+## Declare decision and image models
+
+A `models` entry with `"type": "classifier"` declares a decision model, and one
+with `"type": "image"` an image model. Such an entry needs its own `api` (the
+provider-level `api` applies to chat models) and a base URL, its own or the
+provider's. An entry that replaces the provider's model of the same type and
+`id` keeps that model's `api` and base URL when it sets none. A chat model and a
+decision model may share an `id`, as when one server serves the same weights for
+both:
+
+```jsonc
+{
+  "providers": {
+    "home": {
+      "baseUrl": "http://localhost:4000/v1",
+      "api": "openai-completions",
+      "apiKey": "home",
+      "models": [
+        { "id": "gemma4" },
+        { "type": "classifier", "id": "gemma4", "api": "typesafe-system-one", "contextWindow": 32768 }
+      ]
+    }
+  }
+}
+```
+
+pidrei versions before 1.11.0.0 ignore `type`: they read the second entry as a
+chat model, which replaces the first one.
+
+Every built-in decision and image API works on any provider:
+
+| Type | Built-in APIs |
+|---|---|
+| `classifier` | `typesafe-system-one`, `cloudflare-workers-ai-system-one`, `openai-decisions` |
+| `image` | `openrouter-images`, `openrouter-chat-images` |
+
+A provider's own implementation of an API takes precedence, such as
+Cloudflare's, which fills in the account ID. An entry on a built-in API of
+another model type is rejected, such as an entry without `type` on
+`typesafe-system-one`.
+
+`modelOverrides` changes chat models only. `imageModelOverrides` and
+`classifierModelOverrides` change image and decision models, so a chat model and
+an image model with the same `id`, such as OpenRouter's
+`google/gemini-3-pro-image`, can each be changed:
+
+```jsonc
+{
+  "providers": {
+    "typesafe": {
+      "classifierModelOverrides": {
+        "jev-latest": { "name": "Jev", "inputLimits": { "images": { "maxPerRequest": 2 } } }
+      }
+    }
+  }
+}
+```
 
 ## Validating
 

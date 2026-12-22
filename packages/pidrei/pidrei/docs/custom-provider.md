@@ -84,7 +84,11 @@ anything beyond static endpoint and model metadata; `models.json` overrides
 still compose on top of either form. A by-name registration with only
 `baseUrl` or `headers` keeps the provider's built-in models of every
 operation; one with `models` replaces the provider's models across chat,
-image and classifier operations.
+image and classifier operations. A definition without `type` is a chat model;
+image and classifier models name theirs. Their implementations come from
+`images` and `classifiers`, keyed by `api`; a model on a built-in image or
+classifier API, such as `typesafe-system-one`, works without one. A model on a
+built-in API of another type is rejected.
 
 ### Redirect an existing provider
 

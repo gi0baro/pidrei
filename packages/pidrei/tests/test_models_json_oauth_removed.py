@@ -64,6 +64,7 @@ def test_base_url_comes_from_the_config_even_when_oauth_is_present():
         "custom",
         [base],
         {"oauth": "radius", "baseUrl": "https://gw.test/v1"},
+        None,
     )
 
     assert models[0].base_url == "https://gw.test/v1"
@@ -73,4 +74,4 @@ def test_oauth_alone_no_longer_satisfies_the_must_specify_check():
     """pi raised a bespoke "baseUrl is required when oauth is set"; a config
     carrying only a meaningless key now falls to the general error instead."""
     with pytest.raises(Exception, match='must specify "baseUrl"'):
-        apply_models_json("custom", [make_model("custom", "m")], {"oauth": "radius"})
+        apply_models_json("custom", [make_model("custom", "m")], {"oauth": "radius"}, None)

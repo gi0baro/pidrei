@@ -654,10 +654,11 @@ SYSTEM_ONE_COMPAT_SCHEMA: dict[str, Any] = {
             description=(
                 'How the service takes classifier images. "assets" sends TypeSafe\'s assets map (PNG and JPEG) and '
                 'references the images from the state, as TypeSafe and Jev on Workers AI expect. "images" sends '
-                "Clef's images list of data URLs (PNG, JPEG, and WebP, at most four), as Clef on Workers AI expects. "
-                '"state-image-urls" places image_url parts before the state, as OpenRouter expects; OpenRouter drops '
-                "assets without an error. Auto-detected from the provider, baseUrl, and model ID. Classifier models "
-                "read it from the provider-level compat; models and modelOverrides entries apply to chat models only."
+                "Clef's images list of data URLs (PNG, JPEG, and WebP; the model's inputLimits.images.maxPerRequest "
+                'caps the count), as Clef on Workers AI expects. "state-image-urls" places image_url parts before the '
+                "state, as OpenRouter expects; OpenRouter drops assets without an error. Auto-detected from the "
+                "provider, baseUrl, and model ID. Classifier models read it from the provider-level compat, their "
+                "models entry, and their classifierModelOverrides entry."
             ),
         ),
         "sendImageOptInHeader": _boolean(

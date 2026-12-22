@@ -176,6 +176,7 @@ class DynamicTestProvider:
         self.headers = None
         self.auth = auth if auth is not None else ProviderAuth(api_key=static_auth())
         self.filter_models = None
+        self.chat_apis = self.image_apis = self.classifier_apis = None
         self.refresh_models_auth = refresh_models_auth
         self._refresh_models = refresh_models
         self._models = models if models is not None else []

@@ -438,7 +438,8 @@ DROPPED_PREFIXES += (
         "packages/ai/src/compat.ts",
         (
             "deprecated global pi-ai API shim, never ported (initial port); its dispatch deltas land "
-            "through models.ts → registry.py Models.stream"
+            "through models.ts → registry.py Models.stream, and a change to its BUILTIN_APIS lands in "
+            "_BUILTIN_CHAT_APIS (pidrei/core/provider_composer.py)"
         ),
     ),
     (

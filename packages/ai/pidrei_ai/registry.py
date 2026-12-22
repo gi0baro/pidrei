@@ -11,8 +11,9 @@ return one model type, and `get_all_models`/`get_all_available` return every
 type.
 
 pi's optional provider members (`getAllModels?`, `filterAllModels?`,
-`generateImages?`, `classify?`) are attributes here that are None when
-absent, the way `filter_models` already is.
+`chatApis?`, `imageApis?`, `generateImages?`, `classifierApis?`, `classify?`)
+are attributes here that are None when absent, the way `filter_models`
+already is.
 """
 
 import copy
@@ -211,6 +212,18 @@ class Provider:
         self.auth = auth
         self.filter_models = filter_models
         self.filter_all_models = filter_all_models
+        # The APIs the provider implements per model type, also before it lists a model on them; None
+        # without any. Callers also treat an api as implemented when the provider lists a model of that
+        # type on it, so None changes nothing. A single chat implementation carries no api name: it
+        # serves the apis of the models it was created with.
+        chat_apis = (
+            dict.fromkeys(model.api for model in _chat_models_of(models))
+            if self._single is not None
+            else [key for key, value in (self._by_api or {}).items() if value is not None]
+        )
+        self.chat_apis: tuple[str, ...] | None = tuple(chat_apis) or None
+        self.image_apis: tuple[str, ...] | None = tuple(self._images) or None
+        self.classifier_apis: tuple[str, ...] | None = tuple(self._classifiers) or None
         # Present when the provider supports dedicated image models / structured
         # classifier models. Never raise.
         self.generate_images = self._generate_images if self._images else None

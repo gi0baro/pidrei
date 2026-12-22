@@ -452,6 +452,33 @@ async def _unused_fetch(_url, _headers, _cancel):
     raise AssertionError("not used offline")
 
 
+# pidrei-only: pi's wrappers spread the wrapped provider; these copy its members one by one, and a
+# list left out would send a models.json model to the generic implementation of its api.
+@pytest.mark.parametrize(
+    "wrap",
+    [
+        lambda provider: with_remote_catalog(provider, fetch=_unused_fetch),
+        lambda provider: with_personalized_catalog(provider, _unused_personalize, fetch=_unused_fetch),
+    ],
+    ids=["remote", "personalized"],
+)
+def test_passes_the_wrapped_providers_api_lists_through(wrap):
+    provider = create_provider(
+        id="test-provider",
+        auth=ProviderAuth(),
+        models=[],
+        api={"test-chat": UnusedStreams()},
+        images={"test-images": object()},
+        classifiers={"test-classifier": object()},
+    )
+    wrapped = wrap(provider)
+    assert (wrapped.chat_apis, wrapped.image_apis, wrapped.classifier_apis) == (
+        ("test-chat",),
+        ("test-images",),
+        ("test-classifier",),
+    )
+
+
 @pytest.mark.tonio
 async def test_restores_image_models_saved_by_pidrei_1_7_0_with_the_chat_completions_image_api():
     # pidrei 1.7.0.x saved chat completions image models as openrouter-images, which now means POST /images.

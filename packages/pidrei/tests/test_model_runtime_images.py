@@ -5,6 +5,7 @@ pidrei's provider composer; `images`/`classifiers` implementations are
 objects with `generate_images`/`classify`.
 """
 
+import contextlib
 import json
 from types import SimpleNamespace
 
@@ -12,9 +13,10 @@ import pytest
 
 from pidrei.core.auth_storage import AuthStorage
 from pidrei.core.model_runtime import ModelRuntime
+from pidrei_ai.api import json_request
 from pidrei_ai.auth.types import ApiKeyAuth, AuthResult, ModelAuth, ProviderAuth
 from pidrei_ai.models_store import InMemoryModelsStore
-from pidrei_ai.registry import create_provider, get_model_type, is_model_type
+from pidrei_ai.registry import ModelsRefreshOptions, create_provider, get_model_type, is_model_type
 from pidrei_ai.types import (
     AssistantImages,
     ClassifierBoolAnswer,
@@ -30,6 +32,7 @@ from pidrei_ai.types import (
     ImagesOptions,
     Model,
     ModelCost,
+    ProviderResponse,
     TextContent,
 )
 from pidrei_utils.cancel import CancelToken
@@ -422,3 +425,140 @@ async def test_does_not_add_image_generation_or_classification_to_composed_chat_
     assert provider.classify is None
     assert runtime.get_provider("openrouter").generate_images is not None
     assert runtime.get_provider("typesafe").classify is not None
+
+
+@contextlib.contextmanager
+def _stub_image_posts():
+    """Answers every image POST with one PNG and records its url (pi passes `options.fetch`)."""
+    urls: list[str] = []
+
+    class _StubClient:
+        def __init__(self, env=None, fetch=None):
+            pass
+
+        async def post(self, url, _payload, _headers, _cancel, on_response):
+            urls.append(url)
+            await on_response(ProviderResponse(status=200, headers={}))
+            return 200, {}, json.dumps({"data": [{"b64_json": "aGk=", "media_type": "image/png"}]})
+
+    original = json_request._JsonRequestClient
+    json_request._JsonRequestClient = _StubClient
+    try:
+        yield urls
+    finally:
+        json_request._JsonRequestClient = original
+
+
+def _studio(model: dict) -> dict:
+    return {
+        "providers": {
+            "studio": {"baseUrl": "https://studio.test/api/v1", "apiKey": "studio-key", "models": [model]},
+        }
+    }
+
+
+@pytest.mark.tonio
+async def test_declares_an_image_model_on_a_custom_provider(tmp_path):
+    runtime = await create_runtime(
+        tmp_path,
+        _studio(
+            {
+                "type": "image",
+                "id": "flux",
+                "api": "openrouter-images",
+                "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
+            }
+        ),
+    )
+    assert runtime.get_error() is None
+    assert runtime.get_models("studio") == []
+    model = runtime.get_model_of_type("image", "studio", "flux")
+    assert (model.type, model.api, model.output) == ("image", "openrouter-images", ["image"])
+
+    # pidrei-ai's built-in openrouter-images implementation serves a provider that has none.
+    with _stub_image_posts() as urls:
+        result = await runtime.generate_images(model, CONTEXT)
+    assert result.error_message is None
+    assert result.output == [ImageContent(data="aGk=", mime_type="image/png")]
+    assert urls == ["https://studio.test/api/v1/images"]
+
+
+@pytest.mark.tonio
+async def test_overrides_a_chat_model_and_an_image_model_with_the_same_id_separately(tmp_path):
+    id = "google/gemini-3-pro-image"
+    runtime = await create_runtime(
+        tmp_path,
+        {
+            "providers": {
+                "openrouter": {
+                    "modelOverrides": {id: {"name": "Renamed chat"}},
+                    "imageModelOverrides": {id: {"name": "Renamed image"}},
+                }
+            }
+        },
+    )
+    assert runtime.get_model_of_type("image", "openrouter", id).name == "Renamed image"
+    assert runtime.get_model("openrouter", id).name == "Renamed chat"
+
+
+@pytest.mark.tonio
+async def test_rejects_an_image_model_on_a_classifier_api(tmp_path):
+    runtime = await create_runtime(tmp_path, _studio({"type": "image", "id": "flux", "api": "typesafe-system-one"}))
+    assert '"typesafe-system-one" is a classifier API. Set "type": "classifier".' in runtime.get_error()
+
+
+@pytest.mark.tonio
+async def test_falls_back_to_built_in_image_apis_for_extension_image_models_without_an_implementation():
+    runtime = await create_runtime()
+    definition = image_definition("flux", api="openrouter-images")
+    del definition["baseUrl"]
+    runtime.register_provider(
+        "ext-images", {"baseUrl": "https://ext.test/v1", "apiKey": "ext-key", "models": [definition]}
+    )
+    with _stub_image_posts() as urls:
+        result = await runtime.generate_images(runtime.get_model_of_type("image", "ext-images", "flux"), CONTEXT)
+    assert result.error_message is None
+    assert urls == ["https://ext.test/v1/images"]
+
+
+@pytest.mark.tonio
+async def test_uses_the_base_providers_classifier_for_an_api_it_lists_even_with_no_model_on_it_yet(tmp_path):
+    # A provider that discovers its models later starts with none; its own implementation must still
+    # win over pidrei-ai's generic one for a models.json entry on that api.
+    runtime = await create_runtime(
+        tmp_path,
+        {
+            "providers": {
+                "native": {
+                    "baseUrl": "https://native.test/v1",
+                    "models": [
+                        {"type": "classifier", "id": "jev", "api": "typesafe-system-one", "contextWindow": 1000}
+                    ],
+                }
+            }
+        },
+    )
+    calls: list[str] = []
+
+    async def resolve(_ctx, _credential, _cancel):
+        return AuthResult(auth=ModelAuth())
+
+    async def classify(model, _context, _options=None):
+        calls.append(model.id)
+        return ClassifierResult(
+            api=model.api, provider=model.provider, model=model.id, answers={}, stop_reason="stop", timestamp=0
+        )
+
+    runtime.register_native_provider(
+        create_provider(
+            id="native",
+            auth=ProviderAuth(api_key=ApiKeyAuth(name="Native key", resolve=resolve)),
+            models=[],
+            classifiers={"typesafe-system-one": SimpleNamespace(classify=classify)},
+        )
+    )
+    # Drain the detached full refresh the registration requested.
+    await runtime.refresh(ModelsRefreshOptions(allow_network=False))
+    result = await runtime.classify(runtime.get_model_of_type("classifier", "native", "jev"), CLASSIFIER_CONTEXT)
+    assert result.error_message is None
+    assert calls == ["jev"]

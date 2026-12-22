@@ -18,13 +18,15 @@ from pidrei_ai.auth.types import (
     OAuthCredential,
     ProviderAuth,
 )
+from pidrei_ai.classifier_api_registry import get_classifier_api_provider
+from pidrei_ai.images_api_registry import get_images_api_provider
 from pidrei_ai.providers.all import (
     builtin_models,
     get_all_builtin_models,
     get_builtin_classifier_model,
     get_builtin_classifier_models,
 )
-from pidrei_ai.registry import create_models, create_provider, get_model_type
+from pidrei_ai.registry import RefreshModelsContext, create_models, create_provider, get_model_type
 from pidrei_ai.types import (
     ClassifierBoolAnswer,
     ClassifierBoolQuestion,
@@ -39,6 +41,7 @@ from pidrei_ai.types import (
 )
 from pidrei_ai.utils.event_stream import AssistantMessageEventStream
 from pidrei_utils import clock
+from pidrei_utils.cancel import CancelToken
 from tests.system_one_helpers import respond_json, stub_system_one
 
 
@@ -92,6 +95,72 @@ CONTEXT = ClassifierContext(
         )
     },
 )
+
+
+def test_lists_the_classifier_and_image_apis_a_created_provider_implements():
+    async def unused(_model, _context, _options=None):
+        raise RuntimeError("not used")
+
+    provider = create_provider(
+        id="lister",
+        auth=ProviderAuth(),
+        models=[],
+        classifiers={"test-classifier": SimpleNamespace(classify=unused), "unset-classifier": None},
+    )
+    assert provider.classifier_apis == ("test-classifier",)
+    assert provider.image_apis is None
+
+    painter = create_provider(
+        id="painter",
+        auth=ProviderAuth(),
+        models=[],
+        images={"test-images": SimpleNamespace(generate_images=unused), "unset-images": None},
+    )
+    assert painter.image_apis == ("test-images",)
+    assert painter.classifier_apis is None
+    assert painter.chat_apis is None
+
+
+@pytest.mark.tonio
+async def test_lists_the_chat_apis_of_a_created_provider_map_keys_or_a_single_implementations_creation_time_models():
+    mapped = create_provider(
+        id="mapped", auth=ProviderAuth(), models=[], api={"test-chat": _chat_streams(), "unset-chat": None}
+    )
+    assert mapped.chat_apis == ("test-chat",)
+
+    async def fetch_models(_context):
+        return [replace(chat_model("single", "d"), api="other-chat")]
+
+    single = create_provider(
+        id="single",
+        auth=ProviderAuth(),
+        models=[chat_model("single", "a"), chat_model("single", "b"), classifier_model("single", "c")],
+        api=_chat_streams(),
+        fetch_models=fetch_models,
+    )
+    assert single.chat_apis == ("test-chat",)
+
+    async def publish(publication):
+        if publication.update is not None:
+            publication.update()
+        return True
+
+    # A catalog refresh adds models but not apis: the list says what the code was built for.
+    await single.refresh_models(RefreshModelsContext(publish=publish, allow_network=True, cancel=CancelToken()))
+    assert "d" in [model.id for model in single.get_models()]
+    assert single.chat_apis == ("test-chat",)
+
+
+def test_registers_every_built_in_classifier_and_image_api_in_the_registries():
+    """pi's list also has `llama-cpp-classify`, `pi-decision` and `pi-image`, which are not ported."""
+    for api in ("typesafe-system-one", "cloudflare-workers-ai-system-one", "openai-decisions"):
+        provider = get_classifier_api_provider(api)
+        assert provider is not None, api
+        assert provider.api == api
+    for api in ("openrouter-chat-images", "openrouter-images"):
+        provider = get_images_api_provider(api)
+        assert provider is not None, api
+        assert provider.api == api
 
 
 @pytest.mark.tonio
