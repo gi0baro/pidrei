@@ -1716,6 +1716,83 @@ class TestSessionFileCreation:
         assert [entry["id"] for entry in reopened.get_branch()] == [first_id, second_id, third_id]
 
 
+class TestSessionName:
+    """Mirror of pi test/session-manager/session-name.test.ts.
+
+    #11567: the footer reads the session name on every frame; the lookup keeps its answer and walks only new entries.
+    """
+
+    @pytest.mark.tonio
+    async def test_follows_names_appended_after_the_answer_was_kept(self):
+        session = SessionManager.in_memory()
+        assert session.get_session_name() is None
+
+        await session.append_model_change("anthropic", "claude")
+        assert session.get_session_name() is None
+
+        await session.append_session_info("first")
+        assert session.get_session_name() == "first"
+
+        await session.append_model_change("anthropic", "claude-2")
+        assert session.get_session_name() == "first"
+
+        # An empty name clears the title.
+        await session.append_session_info("  ")
+        assert session.get_session_name() is None
+
+        await session.append_session_info("second")
+        await session.append_model_change("anthropic", "claude-3")
+        assert session.get_session_name() == "second"
+
+    @pytest.mark.tonio
+    async def test_starts_over_when_the_session_is_replaced(self, tmp_path):
+        # A session file with a name, written directly: a created session writes its file only later.
+        file = tmp_path / "named.jsonl"
+        header = {
+            "type": "session",
+            "version": 3,
+            "id": "named-session",
+            "timestamp": "2025-01-01T00:00:00.000Z",
+            "cwd": str(tmp_path),
+        }
+        info = {
+            "type": "session_info",
+            "id": "a1",
+            "parentId": None,
+            "timestamp": "2025-01-01T00:00:00.000Z",
+            "name": "named",
+        }
+        file.write_text(f"{json.dumps(header)}\n{json.dumps(info)}\n")
+
+        # pi loads the file into an existing manager (`setSessionFile`); a PiDrei manager loads one only when built.
+        session = await SessionManager(session_dir=str(tmp_path), session_file=str(file))
+        assert session.get_session_name() == "named"
+        session.new_session()
+        # Back at the length the kept answer covered: only the replaced list tells them apart.
+        await session.append_model_change("anthropic", "claude")
+        assert session.get_session_name() is None
+
+    @pytest.mark.tonio
+    async def test_forgets_a_name_read_while_its_failing_write_was_in_progress(self, tmp_path, monkeypatch):
+        # PiDrei: the footer reads on another thread, so it can see the entry before the write fails.
+        session = await SessionManager(str(tmp_path), str(tmp_path))
+        await session.append_message(user_msg("first question"))
+        names_while_writing: list[str | None] = []
+
+        def failing_write_blocking(path, mode, payload):
+            names_while_writing.append(session.get_session_name())
+            raise OSError("disk full")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(session_manager_module, "_write_session_bytes_blocking", failing_write_blocking)
+            with pytest.raises(OSError, match="disk full"):
+                await session.append_session_info("lost")
+        assert names_while_writing == ["lost"]
+
+        await session.append_model_change("anthropic", "claude")
+        assert session.get_session_name() is None
+
+
 class TestLabels:
     @pytest.mark.tonio
     async def test_sets_and_gets_labels(self):

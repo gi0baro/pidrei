@@ -11,7 +11,7 @@ import tonio.colored as tonio
 
 from pidrei_tui import Container, Editor, Spacer, Text, get_keybindings
 
-from ..external_editor import edit_in_external_editor
+from ..external_editor import edit_in_external_editor, stop_for_external_editor
 from ..theme import get_editor_theme, theme
 from .dynamic_border import DynamicBorder
 from .keybinding_hints import key_hint
@@ -108,7 +108,7 @@ class ExtensionEditorComponent(Container):
 
     async def _stop_for_external_editor(self, content: str) -> None:
         # A completion may stop the UI (spec/ui-island.md).
-        await self._tui.stop()
+        await stop_for_external_editor(self._tui)
         # The editor owns the terminal until the restart.
         self._tui.terminal.hand_off()
         tonio.spawn.without_tracking(self._edit_in_external_editor(content))

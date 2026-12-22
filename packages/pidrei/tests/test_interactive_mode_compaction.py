@@ -11,8 +11,8 @@ from pidrei.core.agent_session import CompactionEndEvent, PromptOptions
 from pidrei.modes.interactive.interactive_mode import InteractiveMode
 from pidrei.modes.interactive.theme import init_theme
 from pidrei.utils.ansi import strip_ansi
-from pidrei_ai.types import Usage, UsageCost
-from pidrei_tui import Container
+from pidrei_ai.types import Usage, UsageCost, UserMessage
+from pidrei_tui import Container, Text
 
 from .flow_helpers import SpawnedFlows
 
@@ -130,7 +130,7 @@ async def test_renders_retained_entries_and_appends_the_latest_summary_cost_at_t
         _default_editor=SimpleNamespace(),
         clear_status_calls=[],
         chat_clear_calls=[],
-        render_entries_calls=[],
+        render_kept_calls=[],
         cost_notices=[],
         added_messages=[],
         session_manager=SimpleNamespace(build_context_entries=lambda: [latest_compaction, previous_compaction]),
@@ -144,7 +144,9 @@ async def test_renders_retained_entries_and_appends_the_latest_summary_cost_at_t
     fake._footer = SimpleNamespace(invalidate=lambda: fake.invalidate_calls.append(True))
     fake._clear_status_indicator = lambda kind=None: fake.clear_status_calls.append(kind)
     fake._chat_container = SimpleNamespace(clear=lambda: fake.chat_clear_calls.append(True))
-    fake._render_session_entries = lambda entries: fake.render_entries_calls.append(entries)
+    fake._render_kept_entries_below_notice = lambda entries, tokens_before: fake.render_kept_calls.append(
+        (entries, tokens_before)
+    )
     fake._add_message_to_chat = fake.added_messages.append
     fake._add_compaction_cost_notice = fake.cost_notices.append
     fake.show_error = fake.show_error_calls.append
@@ -164,7 +166,7 @@ async def test_renders_retained_entries_and_appends_the_latest_summary_cost_at_t
         ),
     )
     assert fake.chat_clear_calls == [True]
-    assert fake.render_entries_calls == [[previous_compaction]]
+    assert fake.render_kept_calls == [([previous_compaction], 123)]
     assert len(fake.added_messages) == 1
     message = fake.added_messages[0]
     assert message.role == "compactionSummary"
@@ -172,6 +174,85 @@ async def test_renders_retained_entries_and_appends_the_latest_summary_cost_at_t
     assert message.summary == "summary"
     assert fake.cost_notices == [{"type": "compaction_cost", "kind": "compaction", "usage": usage}]
     assert flush_calls == [{"willRetry": False}]
+
+
+def _kept_entry() -> dict:
+    return {
+        "type": "message",
+        "id": "kept",
+        "parentId": None,
+        "timestamp": "2025-01-01T00:00:00Z",
+        "message": UserMessage(content="kept", timestamp=0),
+    }
+
+
+@pytest.mark.tonio
+async def test_puts_a_notice_above_the_kept_messages_only_when_some_are_drawn():
+    def create_fake() -> SimpleNamespace:
+        chat_container = Container()
+
+        def render_session_entries(entries: list) -> None:
+            for entry in entries:
+                chat_container.add_child(Text(f"entry {entry['id']}", 0, 0))
+
+        return SimpleNamespace(
+            _chat_container=chat_container, _output_pad=1, _render_session_entries=render_session_entries
+        )
+
+    await init_theme("dark")
+    with_kept = create_fake()
+    InteractiveMode._render_kept_entries_below_notice(with_kept, [_kept_entry()], 987_637)
+    output = strip_ansi("\n".join(with_kept._chat_container.render(200)))
+    assert "[earlier messages compacted]" in output
+    assert (
+        "Messages before this point (987,637 tokens) were compacted into the summary below. "
+        "/tree shows the full history."
+    ) in output
+    assert output.index("[earlier messages compacted]") < output.index("entry kept")
+
+    # Nothing kept: the summary drawn next is the top of the chat, so the notice would repeat it.
+    nothing_kept = create_fake()
+    InteractiveMode._render_kept_entries_below_notice(nothing_kept, [], 987_637)
+    assert nothing_kept._chat_container.children == []
+
+
+def test_marks_the_top_of_the_chat_when_a_compaction_entry_is_appended_at_a_turn_boundary():
+    kept = _kept_entry()
+    compaction = {
+        "type": "compaction",
+        "id": "compaction",
+        "parentId": "kept",
+        "timestamp": "2025-01-02T00:00:00Z",
+        "summary": "summary",
+        "firstKeptEntryId": "kept",
+        "tokensBefore": 456,
+    }
+    chat_clear_calls: list = []
+    render_kept_calls: list = []
+    added_messages: list = []
+    fake = SimpleNamespace(
+        _is_initialized=True,
+        _footer=SimpleNamespace(invalidate=lambda: None),
+        _program_status=SimpleNamespace(handle_event=lambda _event: None),
+        _entries_rendered_by_boundary_compaction=set(),
+        _chat_container=SimpleNamespace(clear=lambda: chat_clear_calls.append(True)),
+        session_manager=SimpleNamespace(
+            build_context_entries=lambda: [compaction, kept], get_branch=lambda: [kept, compaction]
+        ),
+        _render_kept_entries_below_notice=lambda entries, tokens_before: render_kept_calls.append(
+            (entries, tokens_before)
+        ),
+        _render_session_entries=lambda _entries: None,
+        _add_message_to_chat=added_messages.append,
+        ui=SimpleNamespace(request_render=lambda: None),
+    )
+    fake._render_boundary_compaction = partial(InteractiveMode._render_boundary_compaction, fake)
+
+    InteractiveMode._handle_event(fake, SimpleNamespace(type="entry_appended", entry=compaction))
+
+    assert chat_clear_calls == [True]
+    assert render_kept_calls == [([kept], 456)]
+    assert [(message.role, message.tokens_before) for message in added_messages] == [("compactionSummary", 456)]
 
 
 def test_updates_the_working_state_when_the_same_agent_run_resumes_after_compaction():

@@ -2324,6 +2324,10 @@ TEST_HOMES = {
         "PARITY GAP: session_before_compact / session_compact extension flows unmirrored (pi's suite is "
         "live-gated; test_compaction_extensions_example.py covers the example extension only)"
     ),
+    # 1.11.0 (`8577533c`): pidrei keeps pi's session-manager/ tests in one file.
+    "packages/coding-agent/test/session-manager/session-name.test.ts": (
+        "covered by packages/pidrei/tests/test_session_manager.py (TestSessionName)"
+    ),
     # 1.11.0: one case on the detailed User-Agent form; its 1.11.0 change is
     # the client token, which is not ported (recipe no-telemetry).
     "packages/coding-agent/test/pi-user-agent.test.ts": (

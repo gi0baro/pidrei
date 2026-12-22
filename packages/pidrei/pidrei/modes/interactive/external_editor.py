@@ -9,8 +9,30 @@ import tempfile
 import tonio.colored as tonio
 from tonio.colored import fs
 
+from pidrei_tui import TUI, TuiMainScreen
+
 from ...core.output_guard import drain_output, write_stdout
 from ...utils.text import strip_bom
+
+
+async def stop_for_external_editor(tui: TUI) -> None:
+    """Leave the transcript in terminal scrollback while the external editor owns the terminal."""
+    if tui.mode == "regular":
+        await tui.stop()
+        return
+
+    # Without a viewport height the fullscreen layout gives the transcript just one row.
+    # Render the same children directly, clearing the previous dump on repeated launches.
+    await tui.stop({"preserveScreen": True})
+    # The agent keeps changing the tree meanwhile; the new renderer shares the terminal's state lock.
+    with tui.state_lock:
+        transcript = TuiMainScreen(tui.terminal, tui.get_show_hardware_cursor())
+        for child in tui.children:
+            transcript.add_child(child)
+    # The fullscreen renderer released the terminal when it stopped; the stop below releases it again.
+    tui.terminal.arm()
+    await transcript.render_now(True)
+    await transcript.stop()
 
 
 def _signal_name(signum: int) -> str:

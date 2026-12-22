@@ -79,6 +79,23 @@ def test_matches_swapped_alpha_numeric_tokens():
     assert result["matches"] is True
 
 
+# Greedy alignment took o, p from "anthropic" and u from "claude", so Sonnet ranked above Opus
+def test_aligns_a_word_followed_by_a_version_at_that_word():
+    opus = "anthropic anthropic/claude-opus-5-5 anthropic claude-opus-5-5 Claude Opus 5.5"
+    sonnet = "anthropic anthropic/claude-sonnet-5-5 anthropic claude-sonnet-5-5 Claude Sonnet 5.5"
+
+    for query in ("opus55", "opus5"):
+        assert fuzzy_match(query, opus)["score"] < fuzzy_match(query, sonnet)["score"], query
+
+
+def test_uses_the_swapped_query_when_it_scores_better_not_only_when_the_query_does_not_match():
+    opus = "anthropic anthropic/claude-opus-5-5 anthropic claude-opus-5-5 Claude Opus 5.5"
+    sonnet = "anthropic anthropic/claude-sonnet-5-5 anthropic claude-sonnet-5-5 Claude Sonnet 5.5"
+
+    assert fuzzy_match("55opus", opus)["score"] < fuzzy_match("55opus", sonnet)["score"]
+    assert fuzzy_match("55opus", opus)["score"] == fuzzy_match("opus55", opus)["score"] + 5
+
+
 # fuzzyFilter
 
 

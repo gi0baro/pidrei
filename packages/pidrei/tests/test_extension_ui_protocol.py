@@ -316,6 +316,7 @@ async def test_the_extension_editor_hands_the_terminal_to_the_external_editor(mo
     monkeypatch.setattr("pidrei.modes.interactive.components.extension_editor.edit_in_external_editor", fake_edit)
     # The component's `tui`, with the restart's last statement observable.
     tui = SimpleNamespace(
+        mode=ui.mode,
         stop=ui.stop,
         start=ui.start,
         terminal=terminal,

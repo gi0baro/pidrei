@@ -182,11 +182,12 @@ from .components import (
     load_earendil_image_base64,
     raw_key_hint,
 )
+from .components.compacted_history_notice import CompactedHistoryNoticeComponent
 from .components.markdown_transform import create_markdown_transform
 from .components.pi_logo import pi_logo_lines, pi_wordmark, supports_pi_logo
 from .components.themed_text import ThemedText
 from .extension_tui import ExtensionTui, guard_overlay_handle
-from .external_editor import edit_in_external_editor
+from .external_editor import edit_in_external_editor, stop_for_external_editor
 from .model_catalog_refresh import refresh_model_catalogs
 from .model_search import get_model_search_penalty, get_model_search_text
 from .program_resume_reporter import ProgramResumeReporter
@@ -3958,7 +3959,7 @@ class InteractiveMode:
                     raise Exception("Completed compaction is missing from the session context")
                 self._chat_container.clear()
                 # The latest compaction is prepended for model context; append it below at its chronological position.
-                self._render_session_entries(entries[1:])
+                self._render_kept_entries_below_notice(entries[1:], event.result.tokens_before)
                 self._add_message_to_chat(
                     create_compaction_summary_message(
                         event.result.summary,
@@ -4235,6 +4236,21 @@ class InteractiveMode:
             # separately
             pass
 
+    def _render_kept_entries_below_notice(self, entries: list, tokens_before: int) -> None:
+        """Render the entries a live compaction kept, under a notice that earlier messages are gone.
+        The caller draws the summary below them, so without the notice the top of the chat would
+        not say history is missing. A full render needs no notice: the summary itself comes first."""
+        spacer = Spacer(1)
+        notice = CompactedHistoryNoticeComponent(tokens_before, self._output_pad)
+        self._chat_container.add_child(spacer)
+        self._chat_container.add_child(notice)
+        self._render_session_entries(entries)
+        # Kept entries can render nothing (none kept, or only context edits): the summary then
+        # comes right after, and the notice would only repeat it.
+        if self._chat_container.children[-1] is notice:
+            self._chat_container.remove_child(spacer)
+            self._chat_container.remove_child(notice)
+
     def _render_session_items(
         self, items: list, message_meta: dict[int, dict] | None = None, options: dict | None = None
     ) -> None:
@@ -4349,8 +4365,9 @@ class InteractiveMode:
         compaction_index = next((i for i, candidate in enumerate(branch) if candidate["id"] == entry["id"]), -1)
         entries_after_compaction = {candidate["id"] for candidate in branch[compaction_index + 1 :]}
         retained_entries = entries[1:]
-        self._render_session_entries(
-            [candidate for candidate in retained_entries if candidate["id"] not in entries_after_compaction]
+        self._render_kept_entries_below_notice(
+            [candidate for candidate in retained_entries if candidate["id"] not in entries_after_compaction],
+            entry["tokensBefore"],
         )
         self._add_message_to_chat(
             create_compaction_summary_message(entry.get("summary"), entry.get("tokensBefore"), entry.get("timestamp"))
@@ -4978,7 +4995,11 @@ class InteractiveMode:
         editor_cmd = self.settings_manager.get_external_editor_command()
         get_expanded = getattr(self.editor, "get_expanded_text", None)
         content = get_expanded() if get_expanded is not None else self.editor.get_text()
-        await self.ui.stop()
+        # The fullscreen transcript dump replaces the main screen saved when switching modes.
+        with self.ui.state_lock:
+            if self.ui.mode == "fullscreen":
+                self._main_screen_render_state = None
+        await stop_for_external_editor(self.ui)
         # The editor owns the terminal until the restart.
         self.ui.terminal.hand_off()
         self._spawn_flow(self._edit_in_external_editor(editor_cmd, content))

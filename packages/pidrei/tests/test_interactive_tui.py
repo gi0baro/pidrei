@@ -11,16 +11,19 @@ against plain attributes.
 """
 
 import contextlib
+import re
 import sys
 import threading
 from pathlib import Path
 from types import SimpleNamespace
 
+import pyte
 import pytest
 import tonio.colored as tonio
 
 from pidrei.core.keybindings import KeybindingsManager
 from pidrei.modes.interactive import interactive_mode, tui_renderer
+from pidrei.modes.interactive.chat_viewport import create_chat_viewport
 from pidrei.modes.interactive.components.status_indicator import (
     BranchSummaryStatusIndicator,
     CompactionStatusIndicator,
@@ -28,9 +31,10 @@ from pidrei.modes.interactive.components.status_indicator import (
     WorkingStatusIndicator,
 )
 from pidrei.modes.interactive.interactive_mode import InteractiveMode, create_interactive_tui
-from pidrei.modes.interactive.theme import init_theme
-from pidrei_tui import Container, ScrollView, Text, get_keybindings, is_viewport_tui, set_keybindings
+from pidrei.modes.interactive.theme import get_editor_theme, init_theme
+from pidrei_tui import Container, Editor, ScrollView, Text, get_keybindings, is_viewport_tui, set_keybindings
 
+from .flow_helpers import SpawnedFlows
 from .ui_timer_helpers import manual_ui_timers
 
 
@@ -302,6 +306,97 @@ async def test_an_overlay_opened_while_the_switch_stops_the_renderer_keeps_the_p
     assert renderer.children == [base]
     assert [terminal.start_count, terminal.stop_count] == [2, 1]
     await renderer.stop()
+
+
+class _AltBufferTerminal(RecordingTerminal):
+    """RecordingTerminal with an alternate screen buffer, which pyte does not
+    have (xterm.js does): entering it shows an empty screen without
+    scrollback, leaving it shows the main screen and its scrollback again."""
+
+    def __init__(self, columns: int, rows: int) -> None:
+        super().__init__(columns, rows)
+        self._main_screen: pyte.HistoryScreen | None = None
+
+    def _feed(self, data: str) -> None:
+        for part in re.split(r"(\x1b\[\?1049[hl])", data):
+            if part == "\x1b[?1049h":
+                with self._feed_lock:
+                    self._main_screen = self._screen
+                    self._show(pyte.HistoryScreen(self._columns, self._rows))
+            elif part == "\x1b[?1049l":
+                with self._feed_lock:
+                    self._show(self._main_screen)
+            else:
+                super()._feed(part)
+
+    def _show(self, screen: pyte.HistoryScreen) -> None:
+        self._screen = screen
+        self._stream = pyte.Stream(screen)
+
+
+class _ExternalEditorContext(_BareInteractiveMode):
+    """Fake `this` for `_open_external_editor` and the edit it spawns."""
+
+    def __init__(self, ui, editor) -> None:
+        self.ui = ui
+        self.editor = editor
+        self.runtime_host = SimpleNamespace(
+            session=SimpleNamespace(settings_manager=SimpleNamespace(get_external_editor_command=lambda: "editor"))
+        )
+        self._main_screen_render_state = None
+        self._program_resume = None
+        self._spawn_flow = SpawnedFlows()
+
+
+@pytest.mark.tonio
+async def test_prints_one_full_transcript_for_each_launch_and_resumes_fullscreen_with_the_edited_prompt(monkeypatch):
+    await init_theme("dark")
+    terminal = _AltBufferTerminal(60, 10)
+    renderer = create_interactive_tui(
+        tui_mode="fullscreen", show_hardware_cursor=False, log_directory="/tmp", terminal=terminal
+    )
+    ui = interactive_mode.create_interactive_tui_reference(lambda: renderer)
+    editor = Editor(ui, get_editor_theme())
+    messages = [f"message {i}" for i in range(30)]
+    parts = {
+        "document": Text("\n".join(messages), 0, 0),
+        "pending_messages": Container(),
+        "status": Container(),
+        "editor": editor,
+        "footer": Text("footer", 0, 0),
+    }
+    for part in parts.values():
+        ui.add_child(part)
+    renderer.set_layout_root(create_chat_viewport(**parts).root)
+    ui.set_focus(editor)
+    context = _ExternalEditorContext(ui, editor)
+    prompts = ["first edit", "second edit"]
+    printed: list[list[str]] = []
+    handed_off: list[bool] = []
+
+    async def fake_edit(_options: dict) -> dict:
+        printed.append([line for line in terminal.get_scroll_buffer() if line.startswith("message ")])
+        handed_off.append(terminal.handed_off)
+        return {"status": "complete", "content": prompts[len(printed) - 1]}
+
+    monkeypatch.setattr(interactive_mode, "edit_in_external_editor", fake_edit)
+    await ui.start()
+    try:
+        await terminal.wait_for_render()
+        for prompt in prompts:
+            context._main_screen_render_state = {"previousLines": ["stale"]}
+            await context._open_external_editor()
+            # The dump replaced the main screen saved at the mode switch.
+            assert context._main_screen_render_state is None
+            # The edit and the restart are a spawned flow here.
+            await context._spawn_flow.finish()
+            await terminal.wait_for_render()
+            assert printed[-1] == messages
+            assert prompt in "\n".join(terminal.get_viewport())
+            assert len(terminal.get_scroll_buffer()) == terminal.rows
+        assert handed_off == [True, True]
+    finally:
+        await ui.stop({"preserveScreen": True})
 
 
 class _CopyRecorder:
