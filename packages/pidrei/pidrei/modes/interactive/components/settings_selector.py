@@ -576,6 +576,13 @@ class SettingsSelectorComponent(Container):
                 "values": ["true", "false"],
             },
             {
+                "id": "show-link-urls",
+                "label": "Show link URLs",
+                "description": "Print link targets after link text, also when the terminal makes links clickable",
+                "currentValue": "true" if config["showLinkUrls"] else "false",
+                "values": ["true", "false"],
+            },
+            {
                 "id": "collapse-changelog",
                 "label": "Collapse changelog",
                 "description": "Show condensed changelog after updates",
@@ -860,6 +867,8 @@ class SettingsSelectorComponent(Container):
                 callbacks["onCacheWarmingModeChange"](new_value)
             elif item_id == "hide-thinking":
                 callbacks["onHideThinkingBlockChange"](new_value == "true")
+            elif item_id == "show-link-urls":
+                callbacks["onShowLinkUrlsChange"](new_value == "true")
             elif item_id == "collapse-changelog":
                 callbacks["onCollapseChangelogChange"](new_value == "true")
             elif item_id == "quiet-startup":

@@ -8,8 +8,14 @@ renderer over it.
 (``heading``, ``link``, ``linkUrl``, ``code``, ``codeBlock``,
 ``codeBlockBorder``, ``quote``, ``quoteBorder``, ``hr``, ``listBullet``,
 ``bold``, ``italic``, ``strikethrough``, ``underline``, optional
-``highlightCode`` and ``codeBlockIndent``; a Markdown component reuses
-``highlightCode``'s lines for the same code until ``invalidate()``);
+``highlightCode``, ``codeBlockIndent``, ``resolveLink`` and ``showLinkUrls``;
+a Markdown component reuses ``highlightCode``'s lines for the same code until
+``invalidate()``). ``resolveLink`` is ``(href) -> str | None``: the URL a
+terminal can open for a link href, or None when the link points nowhere and
+renders as plain text (default: keeps http, https, mailto and file URLs). It
+is sync and runs inside ``render()``, so it must do no I/O. ``showLinkUrls``
+prints link targets after the link text also when the terminal makes links
+clickable (default: False).
 ``default_text_style`` mirrors
 ``DefaultTextStyle`` (``{"color", "bgColor", "bold", "italic",
 "strikethrough", "underline"}``); ``options`` mirrors ``MarkdownOptions``
@@ -40,6 +46,7 @@ __all__ = ["Markdown"]
 
 _ORDERED_MARKER_RE = re.compile(r"^(?: {0,3})(\d{1,9}[.)])[ \t]+")
 _UNORDERED_MARKER_RE = re.compile(r"^(?: {0,3})([-+*])(?:[ \t]+|(?=\r?\n|$))")
+_OPENABLE_URL_RE = re.compile(r"(?:https?|mailto|file):", re.IGNORECASE)
 _FULL_RESET_RE = re.compile(r"\x1b\[0m")
 _SENTINEL = "\u0000"
 _MAX_UNBROKEN_WORD_WIDTH = 30
@@ -58,6 +65,11 @@ class _RenderedBlock:
     lines: list[str] = field(default_factory=list)
     # Highlighted lines of the block's code, keyed by language and source; they survive a resize or new spacing.
     highlighted_code: dict[tuple[str, str], list[str]] = field(default_factory=dict)
+
+
+def _default_link_url(href: str) -> str | None:
+    """Keeps hrefs a terminal can open; relative paths and placeholders need a resolver that knows the base."""
+    return href if _OPENABLE_URL_RE.match(href) else None
 
 
 class Markdown:
@@ -541,23 +553,23 @@ class Markdown:
 
             elif token_type == "link":
                 link_text = self._render_inline_tokens(token.get("tokens") or [], resolved_style_context)
-                styled_link = self._theme["link"](self._theme["underline"](link_text))
-                if get_capabilities()["hyperlinks"]:
-                    # OSC 8: render as a clickable hyperlink. The URL is not printed
-                    # inline, so we always show only the link text regardless of
-                    # whether it matches href.
-                    result += hyperlink(styled_link, token["href"]) + style_prefix
+                href = token["href"]
+                resolve_link = self._theme.get("resolveLink") or _default_link_url
+                url = resolve_link(href)
+                clickable = url is not None and get_capabilities()["hyperlinks"]
+                # Print the target unless the link is clickable or the text already shows it
+                # (autolinked emails use text "foo@bar.com" with href "mailto:foo@bar.com").
+                show_target = (not clickable or self._theme.get("showLinkUrls")) and href not in (
+                    token["text"],
+                    f"mailto:{token['text']}",
+                )
+                target = self._theme["linkUrl"](f" ({href})") if show_target else ""
+                if url is None:
+                    # Link styling would promise a click that leads nowhere.
+                    result += link_text + target + style_prefix
                 else:
-                    # Fallback: print URL in parentheses when text differs from href.
-                    # Compare raw token text (not styled) against href for the equality
-                    # check. For mailto: links strip the prefix (autolinked emails use
-                    # text="foo@bar.com" but href="mailto:foo@bar.com").
-                    href = token["href"]
-                    href_for_comparison = href.removeprefix("mailto:")
-                    if token["text"] in (href, href_for_comparison):
-                        result += styled_link + style_prefix
-                    else:
-                        result += styled_link + self._theme["linkUrl"](f" ({href})") + style_prefix
+                    styled_link = self._theme["link"](self._theme["underline"](link_text))
+                    result += (hyperlink(styled_link, url) if clickable else styled_link) + target + style_prefix
 
             elif token_type == "br":
                 result += "\n"

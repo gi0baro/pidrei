@@ -1679,9 +1679,12 @@ class InteractiveMode:
         return None
 
     def _get_markdown_theme_with_settings(self) -> dict:
+        # No `resolveLink`: pi's checks that a linked file exists, which is filesystem I/O inside `render()`.
+        # A link to a file path renders as plain text with its target.
         return {
             **get_markdown_theme(),
             "codeBlockIndent": self.settings_manager.get_code_block_indent(),
+            "showLinkUrls": self.settings_manager.get_show_link_urls(),
         }
 
     # =========================================================================
@@ -5407,6 +5410,11 @@ class InteractiveMode:
                 self.settings_manager.set_hide_thinking_block(hidden)
                 self._update_thinking_block_visibility()
 
+            def on_show_link_urls_change(show: bool) -> None:
+                self.settings_manager.set_show_link_urls(show)
+                # Rendered messages hold the Markdown theme they were created with.
+                self._rebuild_chat_from_messages()
+
             def on_show_hardware_cursor_change(enabled: bool) -> None:
                 self.settings_manager.set_show_hardware_cursor(enabled)
                 self.ui.set_show_hardware_cursor(enabled)
@@ -5488,6 +5496,7 @@ class InteractiveMode:
                     "terminalTheme": self._theme_controller.get_terminal_theme(),
                     "availableThemes": available_themes,
                     "hideThinkingBlock": self._hide_thinking_block,
+                    "showLinkUrls": self.settings_manager.get_show_link_urls(),
                     "collapseChangelog": self.settings_manager.get_collapse_changelog(),
                     "doubleEscapeAction": self.settings_manager.get_double_escape_action(),
                     "treeFilterMode": self.settings_manager.get_tree_filter_mode(),
@@ -5526,6 +5535,7 @@ class InteractiveMode:
                         self._theme_controller.preview(theme_name)
                     ),
                     "onHideThinkingBlockChange": on_hide_thinking_block_change,
+                    "onShowLinkUrlsChange": on_show_link_urls_change,
                     "onCollapseChangelogChange": lambda collapsed: self.settings_manager.set_collapse_changelog(
                         collapsed
                     ),
