@@ -568,13 +568,14 @@ class _FinalizedToolCallOutcome:
     duration_ms: int | None = None
 
 
-# The `before_tool_call` and `after_tool_call` hooks of `AgentLoopConfig`
-# (pi: `Pick<AgentLoopConfig, "beforeToolCall" | "afterToolCall">`).
+# The `before_tool_call` and `after_tool_call` hooks of `AgentLoopConfig`, and its `missing_tool_error`
+# (pi: `Pick<AgentLoopConfig, "beforeToolCall" | "afterToolCall" | "missingToolError">`).
 class ToolCallHooks(Protocol):
     before_tool_call: (
         Callable[[BeforeToolCallContext, CancelToken | None], Awaitable[BeforeToolCallResult | None]] | None
     )
     after_tool_call: Callable[[AfterToolCallContext, CancelToken | None], Awaitable[AfterToolCallResult | None]] | None
+    missing_tool_error: Callable[[AgentToolCall], str | None] | None
 
 
 # Receives a tool's partial results. Async-only.
@@ -597,6 +598,7 @@ class RunToolCallOptions:
     after_tool_call: (
         Callable[[AfterToolCallContext, CancelToken | None], Awaitable[AfterToolCallResult | None]] | None
     ) = None
+    missing_tool_error: Callable[[AgentToolCall], str | None] | None = None
     cancel: CancelToken | None = None
     on_update: ToolUpdateSink | None = None
 
@@ -848,8 +850,10 @@ async def _prepare_tool_call(
     candidates = tools if tools is not None else current_context.tools or []
     tool = next((entry for entry in candidates if entry.name == tool_call.name), None)
     if tool is None:
+        error = config.missing_tool_error(tool_call) if config.missing_tool_error is not None else None
         return _ImmediateToolCallOutcome(
-            result=_create_error_tool_result(f"Tool {tool_call.name} not found"), is_error=True
+            result=_create_error_tool_result(error if error is not None else f"Tool {tool_call.name} not found"),
+            is_error=True,
         )
 
     try:

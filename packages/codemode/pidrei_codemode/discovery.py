@@ -184,8 +184,8 @@ def codemode_description(*, type_check: bool) -> str:
         ),
         (
             "The interpreter supports a subset of Python: no third-party packages, file system, network, "
-            "environment, subprocesses, or sleep; no `yield`, `del`, class inheritance (so no custom exception "
-            "classes), or `asyncio.create_task`."
+            "environment, subprocesses, or sleep (reach files, commands and the network through tools); no `yield`, "
+            "`del`, class inheritance (so no custom exception classes), or `asyncio.create_task`."
         ),
     ]
     if type_check:

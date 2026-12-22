@@ -1912,6 +1912,20 @@ async def test_run_tool_call_validates_runs_the_hooks_and_reports_failures_as_er
 
 
 @pytest.mark.tonio
+async def test_run_tool_call_answers_a_call_of_a_tool_it_does_not_have_with_missing_tool_errors_text_else_not_found():
+    options = RunToolCallOptions(
+        tools=[RUN_ECHO],
+        assistant_message=create_assistant_message([]),
+        context=AgentContext(messages=[]),
+        missing_tool_error=lambda tool_call: "Call hidden from a script" if tool_call.name == "hidden" else None,
+    )
+    hidden = await run_tool_call(_call("a", "hidden", {}), options)
+    assert (hidden.result.content, hidden.is_error) == ([TextContent(text="Call hidden from a script")], True)
+    missing = await run_tool_call(_call("b", "missing", {}), options)
+    assert (missing.result.content, missing.is_error) == ([TextContent(text="Tool missing not found")], True)
+
+
+@pytest.mark.tonio
 async def test_run_tool_call_lets_after_tool_call_replace_structured_content_and_drops_it_with_content_only():
     redacted = [TextContent(text="redacted")]
     results = [

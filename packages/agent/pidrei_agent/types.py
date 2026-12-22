@@ -386,6 +386,12 @@ class AgentLoopConfig(SimpleStreamOptions):
         | None
     ) = None
 
+    # The error text of a call naming a tool that is not in `context.tools`
+    # (`run_tool_call()`: its `tools`); unset or None: `Tool <name> not found`.
+    # Lets the app say where such a tool is, as for a tool only other tools may
+    # call. The hooks do not run for the call. Synchronous, as in pi.
+    missing_tool_error: Callable[[AgentToolCall], str | None] | None = None
+
 
 # --- events -------------------------------------------------------------------
 # Events emitted by the agent for UI updates. `agent_end` is the last event

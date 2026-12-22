@@ -68,6 +68,7 @@ from .types import (
     AgentLoopTurnUpdate,
     AgentMessage,
     AgentTool,
+    AgentToolCall,
     BeforeToolCallContext,
     BeforeToolCallResult,
     FinishTurn,
@@ -444,6 +445,7 @@ class Agent:
             Awaitable[AfterToolCallResult | None],
         ]
         | None = None,
+        missing_tool_error: Callable[[AgentToolCall], str | None] | None = None,
         finish_turn: FinishTurn | None = None,
         prepare_request: PrepareRequest | None = None,
         prepare_next_turn: Callable[[CancelToken | None], Awaitable[AgentLoopTurnUpdate | None]] | None = None,
@@ -488,6 +490,8 @@ class Agent:
         self.on_provider_stream_event = on_provider_stream_event
         self.before_tool_call = before_tool_call
         self.after_tool_call = after_tool_call
+        # The error text of a call naming a tool the agent does not have (`AgentLoopConfig.missing_tool_error`).
+        self.missing_tool_error = missing_tool_error
         self.finish_turn = finish_turn
         self.prepare_request = prepare_request
         self.prepare_next_turn = prepare_next_turn
@@ -767,6 +771,7 @@ class Agent:
             tool_execution=self.tool_execution,
             before_tool_call=self.before_tool_call,
             after_tool_call=self.after_tool_call,
+            missing_tool_error=self.missing_tool_error,
             finish_turn=self.finish_turn,
             prepare_request=self.prepare_request,
             prepare_next_turn=prepare_next_turn,

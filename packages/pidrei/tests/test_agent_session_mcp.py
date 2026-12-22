@@ -633,7 +633,9 @@ async def test_routes_tools_whose_names_differ_only_in_dash_and_underscore(harne
 
 
 @pytest.mark.tonio
-async def test_rejects_direct_model_calls_to_codemode_only_mcp_tools(harnesses, changes):
+async def test_rejects_direct_model_calls_to_codemode_only_mcp_tools_saying_to_call_them_from_a_script(
+    harnesses, changes
+):
     harness, calls, *_ = await setup(harnesses, changes, "codemode")
     harness.set_responses(
         [
@@ -648,7 +650,10 @@ async def test_rejects_direct_model_calls_to_codemode_only_mcp_tools(harnesses, 
 
     result = get_tool_result(harness, "mcp__docs__search")
     assert result.is_error is True
-    assert get_message_text(result) == "Tool mcp__docs__search not found"
+    assert get_message_text(result) == (
+        "Tool mcp__docs__search is not available as a direct tool call: call it from a codemode script, as "
+        "`await tools.mcp__docs__search(...)`"
+    )
     assert calls == []
 
 

@@ -5,6 +5,7 @@ import re
 
 from pidrei_tui import truncate_to_width, visible_width
 
+from ....core.billing import get_billing_label
 from ....core.experimental import are_experimental_features_enabled
 from ....core.usage_totals import add_usage_to_totals, create_usage_totals
 from ..theme import theme
@@ -180,17 +181,11 @@ class FooterComponent:
         if (usage_totals.cache_read > 0 or usage_totals.cache_write > 0) and latest_cache_hit_rate is not None:
             stats_parts.append(f"CH{latest_cache_hit_rate:.1f}%")
 
-        # Kimi Coding is subscription-backed despite using API-key
-        # authentication.
-        using_subscription = (
-            state.model.provider == "kimi-coding"
-            or self._session.model_runtime.is_using_subscription(state.model.provider)
-            if state.model is not None
-            else False
-        )
-        if usage_totals.cost or using_subscription:
-            cost_str = f"${usage_totals.cost:.3f}{' (sub)' if using_subscription else ''}"
-            stats_parts.append(cost_str)
+        billing_label = get_billing_label(self._session)
+        if usage_totals.cost or billing_label:
+            stats_parts.append(f"${usage_totals.cost:.3f}")
+        if billing_label:
+            stats_parts.append(billing_label)
 
         # Colorize context percentage based on usage
         auto_indicator = " (auto)" if self._auto_compact_enabled else ""

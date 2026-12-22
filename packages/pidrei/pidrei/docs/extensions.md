@@ -3400,7 +3400,7 @@ synchronous code (see `examples/extensions/todo.py`).
 | Field | Purpose |
 |---|---|
 | `default_active` | Set `False` to register the tool inactive; `--tools`, the `defaultTools` setting, or `pi.set_active_tools()` activates it |
-| `exposure`, `namespace`, `annotations`, `reaches_tools`, `prepare_loadout` | Control how the model and other tools reach the tool; see [Tool exposure](#tool-exposure) |
+| `exposure`, `namespace`, `annotations`, `reaches_tools`, `prepare_loadout`, `direct_call_error` | Control how the model and other tools reach the tool; see [Tool exposure](#tool-exposure) |
 | `render_shell`, `render_call`, `render_result` | Custom rendering; see [Custom rendering](#custom-rendering) |
 | `constrained_sampling` | Optional provider-side constrained sampling request for the tool's arguments, such as `JsonSchemaConstrainedSampling(strict="prefer")` from `pidrei_ai.types` |
 
@@ -4172,14 +4172,21 @@ tools, the callable tools, and every registered tool, with
 `get_exposure(name)`, `get_namespace(name)` and `get_prompt_guidelines(name)`.
 It returns a `ToolLoadoutChanges` (or `None`) with replacement `descriptions`
 for declared tools (including its own) and `hidden_declarations`: active tools
-whose declarations requests leave out while they stay active and callable. The
-default system prompt leaves hidden tools out of its tool list and rules, and
-names no tool in the skills hint when the file reader is hidden, so the
-orchestrating tool should present their guidelines itself. `codemode` uses
-only this hook, `exposure`, `reaches_tools` and `ctx.execute_tool()`, so
-another tool can implement the same behavior under a different name. The
-exposure types, `ToolNamespace`, `ToolAnnotations`, `ToolLoadout` and
-`ToolLoadoutChanges` come from `pidrei.core.extensions.types`.
+whose declarations requests leave out while they stay active and callable. While
+it is active, `direct_call_error(name, loadout)`, also a plain synchronous
+function, gives the error text of the model's call of a tool the turn does not
+have, instead of `Tool <name> not found`, such as where to call a tool only
+scripts reach (`None` for a tool it knows nothing about); it is called at the
+call, with the loadout as it is then. A tool activated during the turn (by
+`tool_search` in a sequential batch) is in `loadout.declared` but still missing
+from the turn, so answer `None` for declared tools. The default system prompt
+leaves hidden tools out of its tool list and rules, and names no tool in the
+skills hint when the file reader is hidden, so the orchestrating tool should
+present their guidelines itself. `codemode` uses only these hooks, `exposure`,
+`reaches_tools` and `ctx.execute_tool()`, so another tool can implement the same
+behavior under a different name. The exposure types, `ToolNamespace`,
+`ToolAnnotations`, `ToolLoadout` and `ToolLoadoutChanges` come from
+`pidrei.core.extensions.types`.
 
 A tool that reaches other tools declares which ones a call may reach with
 `async reaches_tools(input)`: `"all"`, or the words of the input that may name
