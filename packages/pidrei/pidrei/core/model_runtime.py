@@ -339,6 +339,8 @@ class ModelRuntime:
         # it — so no run happens after an awaited refresh unless state
         # actually changed since that refresh began.
         self._refresh_requested = False
+        # Cancelled by dispose(), so a replaced runtime starts no new OAuth refresh.
+        self._lifetime = CancelToken()
         # Published composition epoch; see _CompositionEpoch. Seeded here so
         # readers never observe a missing epoch, republished by every
         # composition mutation.
@@ -812,15 +814,20 @@ class ModelRuntime:
     ) -> AuthResult | None:
         overrides = overrides if overrides is not None else ModelRuntimeAuthOverrides()
         if isinstance(provider_or_model, str):
-            return await self._models.get_auth(
-                provider_or_model,
-                AuthResolutionOverrides(
-                    api_key=overrides.api_key,
-                    env=overrides.env,
-                    min_oauth_validity_ms=overrides.min_oauth_validity_ms,
-                    cancel=overrides.cancel,
-                ),
-            )
+            # Auth resolution refreshes an expiring OAuth token, so it stops with the runtime.
+            combined = combine_cancel_tokens(overrides.cancel, self._lifetime)
+            try:
+                return await self._models.get_auth(
+                    provider_or_model,
+                    AuthResolutionOverrides(
+                        api_key=overrides.api_key,
+                        env=overrides.env,
+                        min_oauth_validity_ms=overrides.min_oauth_validity_ms,
+                        cancel=combined.token,
+                    ),
+                )
+            finally:
+                combined.cleanup()
         provider = self._models.get_provider(provider_or_model.provider)
         if provider is None:
             return None
@@ -837,16 +844,21 @@ class ModelRuntime:
         the provider the caller will stream with cannot come from different
         composition passes."""
         composition = self._composition
-        resolution = await self._models.get_auth_for_provider(
-            provider,
-            model,
-            AuthResolutionOverrides(
-                api_key=overrides.api_key,
-                env=overrides.env,
-                min_oauth_validity_ms=overrides.min_oauth_validity_ms,
-                cancel=overrides.cancel,
-            ),
-        )
+        # Stops with the runtime, as `get_auth`'s string path does; requests come here directly.
+        combined = combine_cancel_tokens(overrides.cancel, self._lifetime)
+        try:
+            resolution = await self._models.get_auth_for_provider(
+                provider,
+                model,
+                AuthResolutionOverrides(
+                    api_key=overrides.api_key,
+                    env=overrides.env,
+                    min_oauth_validity_ms=overrides.min_oauth_validity_ms,
+                    cancel=combined.token,
+                ),
+            )
+        finally:
+            combined.cleanup()
         if resolution is None:
             return None
         configured_headers = await resolve_configured_model_headers(
@@ -958,6 +970,28 @@ class ModelRuntime:
         """Wait until credential writes already in progress finish, such as an OAuth refresh started by a
         background catalog refresh. Call before the process exits so a rotated token is not lost."""
         return self._credentials.settled()
+
+    def dispose(self) -> Awaitable[None]:
+        """Retire this runtime when a session replaces it: its catalog refreshes and auth resolution stop,
+        so it starts no new OAuth refresh. The awaitable resolves when credential writes in progress have
+        finished. pi-ai finishes and saves an OAuth refresh whose token request has started even when it is
+        aborted, so exiting after this does not lose a rotated refresh token (#11692)."""
+        writes = self.retire()
+
+        async def settled() -> None:
+            for write in writes:
+                await write.wait()
+
+        return settled()
+
+    def retire(self) -> tuple[tonio.Event, ...]:
+        """`dispose()`'s synchronous half, for a caller that cannot await: stop the runtime and return the
+        credential writes in progress, one Event each, set when it ends."""
+        # Cancel first, then read the writes. A refresh registers its write before it checks the token
+        # under the store's lock, so one that saw "not cancelled" is in what is read here, and any other
+        # sends no token request.
+        self._lifetime.cancel()
+        return self._credentials.pending_modifications()
 
     def list_credentials(self, options: AuthOperationOptions | None = None) -> Awaitable[list[CredentialInfo]]:
         return self._credentials.list(options)
@@ -1187,7 +1221,18 @@ class ModelRuntime:
             # pi: `options.allowNetwork ?? this.modelNetworkEnabled`, also when the caller passes
             # other options: an offline runtime does not fetch for a provider-scoped refresh.
             options = replace(options, allow_network=self._model_network_enabled)
-        cancel = options.cancel
+        if self._lifetime.cancelled:
+            return ModelsRefreshResult(aborted=True, errors={})
+        # A catalog refresh resolves (and so refreshes) expired OAuth credentials; it stops with the runtime.
+        combined = combine_cancel_tokens(options.cancel, self._lifetime)
+        try:
+            return await self._run_refresh(replace(options, cancel=combined.token), combined.token, _requested_only)
+        finally:
+            combined.cleanup()
+
+    async def _run_refresh(
+        self, options: ModelsRefreshOptions, cancel: CancelToken, requested_only: bool
+    ) -> ModelsRefreshResult:
         if options.providers is not None:
             # Provider-scoped refreshes must interleave freely (pi runs each
             # login/logout synchronization concurrently); cross-refresh
@@ -1214,7 +1259,7 @@ class ModelRuntime:
                 # full run re-checks here: its request is already satisfied,
                 # and rebuilding again would supersede (cancel) provider
                 # refreshes that started after that run returned.
-                if _requested_only and not self._refresh_requested:
+                if requested_only and not self._refresh_requested:
                     return ModelsRefreshResult(aborted=False, errors={})
                 self._refresh_requested = False
                 config = await ModelConfig.load(self._models_path)
@@ -1229,9 +1274,9 @@ class ModelRuntime:
 
             async def refresh_one_availability(provider_id: str) -> None:
                 try:
-                    await self._refresh_provider_availability(provider_id, operation_cancel(cancel))
+                    await self._refresh_provider_availability(provider_id, cancel)
                 except Exception as error:
-                    if cancel is None or not cancel.cancelled:
+                    if not cancel.cancelled:
                         errors[provider_id] = error
 
             unique_providers = list(dict.fromkeys(options.providers))
@@ -1242,9 +1287,7 @@ class ModelRuntime:
                 await self._queue_availability_refresh(cancel)
             except Exception:
                 pass  # Availability errors are recorded by the latest pass; refreshed models remain usable.
-        return ModelsRefreshResult(
-            aborted=result.aborted or (cancel.cancelled if cancel is not None else False), errors=errors
-        )
+        return ModelsRefreshResult(aborted=result.aborted or cancel.cancelled, errors=errors)
 
     def register_native_provider(self, provider: Provider) -> None:
         if not provider.id.strip():

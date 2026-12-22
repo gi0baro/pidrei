@@ -73,6 +73,12 @@ class RuntimeCredentials(CredentialStore):
                 )
             pending.set()
 
+    def pending_modifications(self) -> tuple[tonio.Event, ...]:
+        """The modifications in progress right now, one Event each, set when it ends. For a
+        caller that cannot wait where it takes them (`settled()` takes them when awaited)."""
+        with self._guard:
+            return self._pending_modifications
+
     async def settled(self) -> None:
         """Returns when every modification started so far is written or failed. An OAuth
         refresh may already have spent the single-use refresh token, so exiting before its

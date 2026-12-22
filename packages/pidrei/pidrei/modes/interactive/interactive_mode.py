@@ -6646,11 +6646,13 @@ class InteractiveMode:
         )
 
         async def finish_authentication(then: Callable[[], None] | None = None) -> None:
+            # Pi reads `this.session` here, in the stretch that checked it is still `session`. A swap can
+            # land in between on another thread, so the login's own session is used, never the new one.
             selected_model = None
             selection_status: str | None = None
             selection_error: str | None = None
             if _is_unknown_model(previous_model):
-                available_models = self.session.model_runtime.get_available_snapshot()
+                available_models = session.model_runtime.get_available_snapshot()
                 provider_models = [model for model in available_models if model.provider == provider_id]
                 if is_llama_cpp:
                     selection_status, selection_error = _llama_cpp_post_login_guidance(
@@ -6678,7 +6680,7 @@ class InteractiveMode:
                         with self.ui.state_lock:
                             apply_pending_steps()  # the stretch ends at this await
                         try:
-                            await self.session.set_model(selected_model, persist=True)
+                            await session.set_model(selected_model, persist=True)
                         except Exception as error:
                             selected_model = None
                             selection_error = (
@@ -6719,33 +6721,43 @@ class InteractiveMode:
 
         timeout = _TimeoutCancel(15_000)
 
+        def warn_unless_replaced(warning: str) -> None:
+            # A session replacement retires the runtime and aborts its refresh; that is not a timeout.
+            # One hold: the replacement swaps the session under the same lock.
+            with self.ui.state_lock:
+                if self.session is session:
+                    self.show_warning(warning)
+
         async def refresh_provider_catalog() -> None:
             try:
                 result = await session.model_runtime.refresh(
                     ModelsRefreshOptions(providers=[provider_id], cancel=timeout.token)
                 )
             except Exception as error:
-                self.show_warning(f"{action_label}, but its model catalog could not be refreshed: {error}")
+                warn_unless_replaced(f"{action_label}, but its model catalog could not be refreshed: {error}")
                 return
             if result.aborted:
                 warning = f"{action_label}, but its model catalog refresh timed out; using cached models."
-                pending_steps.append(lambda: self.show_warning(warning))
+                pending_steps.append(lambda: warn_unless_replaced(warning))
             elif result.errors:
                 warning = f"{action_label}, but its model catalog could not be refreshed; using cached models."
-                pending_steps.append(lambda: self.show_warning(warning))
+                pending_steps.append(lambda: warn_unless_replaced(warning))
 
             def refreshed() -> None:
                 self._update_available_provider_count()
                 self._footer.invalidate()
                 self.ui.request_render()
 
-            # Do not replace a model or session selected while the refresh was running.
-            if defer_selection and self.session is session and session.model is previous_model:
-                await finish_authentication(then=refreshed)
-                return
             with self.ui.state_lock:
-                apply_pending_steps()
-                refreshed()
+                if self.session is not session:
+                    return
+                # Do not replace a model selected while the refresh was running.
+                select_model = defer_selection and session.model is previous_model
+                if not select_model:
+                    apply_pending_steps()
+                    refreshed()
+            if select_model:
+                await finish_authentication(then=refreshed)
 
         self._spawn_flow(refresh_provider_catalog())
 

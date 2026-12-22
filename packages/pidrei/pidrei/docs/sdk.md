@@ -128,7 +128,9 @@ describes the transcript values.
 drops listeners; call it when done. `create_agent_session_runtime` (in
 `pidrei.core.agent_session_runtime`) adds `new_session`, `switch_session`,
 `fork` and `import_from_jsonl`; each replaces the active `AgentSession`, so
-subscriptions must be re-bound afterwards.
+subscriptions must be re-bound afterwards. A replaced model runtime is
+disposed, so a factory must return either a new one or the same one every
+time, never an earlier one.
 
 ### Prompting and events
 

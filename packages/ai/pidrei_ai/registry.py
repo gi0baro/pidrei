@@ -803,9 +803,12 @@ class Models:
             except Exception as error:
                 raise ModelsError("auth", f"API key auth check failed for provider {provider.id}", cause=error)
 
-        resolution = await resolve_provider_auth(
-            provider, self._credentials, self._auth_context, AuthResolutionOverrides(cancel=cancel)
-        )
+        # Resolve with the credential read above. Reading it again could find an expired OAuth
+        # credential written meanwhile and refresh it, which checking auth must never do (#11692).
+        try:
+            resolution = await api_key.resolve(self._auth_context, credential, cancel)
+        except Exception as error:
+            raise ModelsError("auth", f"API key auth failed for provider {provider.id}", cause=error)
         return AuthCheck(source=resolution.source, type="api_key") if resolution is not None else None
 
     async def check_auth(self, provider_id: str, options: AuthOperationOptions | None = None) -> AuthCheck | None:
