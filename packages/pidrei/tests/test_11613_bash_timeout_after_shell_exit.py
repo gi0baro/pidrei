@@ -15,6 +15,9 @@ Adaptations:
 - The background writers stop on their own after a few seconds, and every
   call is bounded, so a regression fails fast without leaving a writer
   behind.
+- pi bounds the shell's reported run time below (at least 0.2 s). Here only
+  the message's shape is checked: no assertion on measured time, and the
+  former `0\\.\\d` could fail on a loaded runner.
 - pidrei-only: an abort after the shell exited still kills the background
   writer (the deadline and the abort used to be disarmed at shell exit). The
   writer prints `shell-gone` once the shell has been reaped (`kill -0` stops
@@ -57,7 +60,7 @@ async def test_reports_the_shells_exit_code_when_background_processes_kept_writi
 
     assert "boom" in message
     assert re.search(
-        r"Command timed out after 1 seconds\. The shell exited with code 3 after 0\.\d seconds, "
+        r"Command timed out after 1 seconds\. The shell exited with code 3 after [\d.]+ seconds, "
         r"but background processes it started kept writing output until the timeout\.$",
         message,
     )

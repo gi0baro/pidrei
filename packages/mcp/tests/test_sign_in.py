@@ -41,7 +41,7 @@ from pidrei_mcp.url import parse_url
 from pidrei_utils.cancel import CancelToken
 
 
-# Callback routes of the application on two origins, like p2 through a relay and on its public URL.
+# Callback routes of the application on two origins, through a relay and on its public URL.
 ROUTE = "https://app.example/mcp/callback"
 OTHER_ROUTE = "https://relay.example/mcp/callback"
 # A loopback redirect URI; tests read the redirect from the authorization server instead of following it.

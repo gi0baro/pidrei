@@ -13,6 +13,7 @@ import threading
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, Literal
+from urllib.parse import parse_qs, urlsplit
 
 import tonio.colored as tonio
 
@@ -216,6 +217,36 @@ async def start_oauth_callback_server[T](
     host_part = redirect_host if redirect_host is not None else host
     callback.redirect_uri = f"http://{f'[{host_part}]' if ':' in host_part else host_part}:{server.port}{path}"
     return callback
+
+
+def authorization_code_from_redirect(address: str, provider_name: str, state: str | None) -> str:
+    """The authorization code in the address the browser was sent back to, pasted by the user. Raises when the
+    address carries another `state` than `state` (when given), the provider's `error`, or no code."""
+    try:
+        url = urlsplit(address.strip())
+    except ValueError:
+        url = None
+    # pi's `new URL(...)` rejects input that is not an absolute URL.
+    if url is None or not url.scheme:
+        raise RuntimeError("Expected the full address from the browser's address bar")
+    query = parse_qs(url.query, keep_blank_values=True)
+
+    def param(name: str) -> str | None:
+        # `URLSearchParams.get`: the first value, or null.
+        values = query.get(name)
+        return values[0] if values else None
+
+    if state is not None and param("state") != state:
+        raise RuntimeError("State mismatch")
+    error = param("error")
+    if error:
+        # pi's `??`: an empty `error_description` is kept.
+        description = param("error_description")
+        raise RuntimeError(f"{provider_name} authorization failed: {description if description is not None else error}")
+    code = param("code")
+    if not code:
+        raise RuntimeError("Missing authorization code")
+    return code
 
 
 @dataclass(slots=True, frozen=True)

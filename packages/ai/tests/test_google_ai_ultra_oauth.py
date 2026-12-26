@@ -90,9 +90,9 @@ async def test_rejects_a_url_without_the_sign_ins_state_before_exchanging_the_co
         raise AssertionError("fetch must not be called")
 
     with stub_oauth_http(handler) as calls:
-        with pytest.raises(RuntimeError, match="Sign-in state mismatch"):
+        with pytest.raises(RuntimeError, match="State mismatch"):
             await login_with_pasted_url(lambda redirect_uri, _state: f"{redirect_uri}?code=4%2F0Aabc")
-        with pytest.raises(RuntimeError, match="Sign-in state mismatch"):
+        with pytest.raises(RuntimeError, match="State mismatch"):
             await login_with_pasted_url(
                 lambda redirect_uri, _state: f"{redirect_uri}?code=4%2F0Aabc&state=someone-else"
             )
@@ -121,7 +121,7 @@ async def test_exchanges_the_decoded_code_from_a_matching_url_with_the_apps_clie
 async def test_shows_the_unpaid_services_terms_right_after_the_sign_in_link():
     interaction = RecordingInteraction(prompt=lambda _prompt: "http://127.0.0.1/oauth2callback?state=other")
 
-    with pytest.raises(RuntimeError, match="Sign-in state mismatch"):
+    with pytest.raises(RuntimeError, match="State mismatch"):
         await GOOGLE_AI_ULTRA_OAUTH.login(interaction, None)
 
     assert [event.type for event in interaction.events[:2]] == ["auth_url", "info"]
@@ -183,7 +183,10 @@ async def test_keeps_the_nonce_that_worked_when_the_successful_response_sends_no
 async def test_asks_to_sign_in_again(error):
     with (
         stub_oauth_http(lambda _request: token_error(error, {})),
-        pytest.raises(RuntimeError, match=re.escape("Run /login to sign in again.")),
+        pytest.raises(
+            RuntimeError,
+            match=re.escape("Your Google AI Ultra plan sign-in is no longer valid. Please sign in again."),
+        ),
     ):
         await GOOGLE_AI_ULTRA_OAUTH.refresh(credential(), CancelToken())
 

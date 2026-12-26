@@ -304,8 +304,8 @@ DROPPED_PREFIXES += tuple(
     (path, _EXPERIMENTAL_REASON)
     for path in (
         "packages/chord/",
-        # p2 ("Pi Mobile on Chord v2", imported from pi-private in 1.5.1
-        # `05dc8d23`) and p3's design docs: apps on Chord and pi-durable
+        # Pi Roam (`roam`, `roam-mac`, `roam-windows`), built on Chord and
+        # pi-durable; `0fee867b` (1.12.0) removed p2
         "apps/",
         # Pico5 durable package (0.86.0 `08016016` moved pico out of agent)
         "packages/durable/",
@@ -814,8 +814,8 @@ DROPPED_PREFIXES += (
 #: 1.5.2 drops (1.5.2 delta port).
 _NODE_BUNDLE_LOADERS_REASON = "lazy loaders for code-split Node bundles, not ported (JS packaging; 1.5.2 delta port)"
 _PIPE_TRANSPORT_REASON = (
-    "PipeTransport (stdio over a program the caller started) not ported: its only consumer is apps/p2 "
-    "over pi-env's RemoteProcess (experimental stack); its framing cases are mirrored in test_lines.py "
+    "PipeTransport (stdio over a program the caller started) not ported: its only consumer is "
+    "Pi Roam's MCP plugin (apps/roam/plugins/mcp, experimental stack); its framing cases are mirrored in test_lines.py "
     "(1.5.2 delta port)"
 )
 _PREFERRED_PROVIDERS_REASON = (
@@ -836,10 +836,13 @@ DROPPED_PREFIXES += (
     ("packages/mcp/src/transports/pipe.ts", _PIPE_TRANSPORT_REASON),
     ("packages/mcp/test/pipe.test.ts", _PIPE_TRANSPORT_REASON),
     # `683a7a86`: the oauth-selector.ts and interactive-mode.ts hunks are
-    # per-hunk skips, with the oauth-selector.test.ts cases
+    # per-hunk skips, with the oauth-selector.test.ts cases. `7123d84e` moved
+    # the ordering and its test to packages/ai
     ("packages/coding-agent/src/core/preferred-providers.ts", _PREFERRED_PROVIDERS_REASON),
     ("packages/coding-agent/src/modes/interactive/components/provider-brand.ts", _PREFERRED_PROVIDERS_REASON),
     ("packages/coding-agent/test/preferred-providers.test.ts", _PREFERRED_PROVIDERS_REASON),
+    ("packages/ai/src/providers/preferred.ts", _PREFERRED_PROVIDERS_REASON),
+    ("packages/ai/test/preferred-providers.test.ts", _PREFERRED_PROVIDERS_REASON),
     # `9e870f6f`: the fix itself has nothing to land (per-hunk skips)
     (
         "packages/coding-agent/test/truncate-surrogates.test.ts",

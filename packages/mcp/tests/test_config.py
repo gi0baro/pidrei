@@ -136,7 +136,7 @@ def test_allows_cimd_only_with_the_applications_check_of_the_callback():
 
 
 def _validate_app_config(name: str, raw) -> str:
-    """An application's own fields, like p2's `shared` and `runOn`, checked on the result."""
+    """An application's own fields, `shared` and `runOn`, checked on the result."""
     result = validate_mcp_server_config(name, raw)
     if result["kind"] == "invalid":
         return result["error"]

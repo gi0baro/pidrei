@@ -328,8 +328,8 @@ Each has entries in the classifier's dropped tables, with the reason.
 - **Pi's experimental stack**: the durable harness runtime, Chord, the
   experimental coding agent (`coding-agent/src/experimental`,
   `cli/experimental`, `mini/`, facet plugins), session backends,
-  benchmarks, and the apps built on it (`apps/`: p2, "Pi Mobile on Chord
-  v2", and p3's design docs, in the tree since Pi 1.5.1). It is an
+  benchmarks, and the apps built on it (`apps/`: Pi Roam and its Mac and
+  Windows apps; Pi 1.12.0 removed p2, in the tree since Pi 1.5.1). It is an
   unfinished rewrite the product does not run on;
   porting it would track churn on a moving target. Not porting it is a
   deferral, not a saving.
@@ -369,6 +369,12 @@ Each has entries in the classifier's dropped tables, with the reason.
   OAuth redirect (`AuthInteraction.catchRedirect`), `ModelsStoreEntry.source`,
   and the Radius half of `core/billing.ts` (the credit pool label and the
   billing warning; `get_billing_label` keeps the subscription label).
+  `authorizationCodeFromRedirect()`, which Pi added beside the catcher, is
+  ported since 1.12.0: the Google AI Ultra sign-in reads a pasted address
+  with it. Also `verificationUriComplete` on the `device_code` login event
+  (Pi 1.12.0, ruled): only the Radius login sets it and only Pi Roam reads
+  it. It ports with the first ported login that sets it or the first
+  coding-agent hunk that reads it.
 - **Provider-recommended default models** (Pi 1.11.0, `1b602e5b` and
   `1fdd6b30`: `Provider.getDefaultModelId` and its forwards, and the startup
   model selection rebuilt on it, with its scoped refresh and its warnings, the
@@ -387,14 +393,16 @@ Each has entries in the classifier's dropped tables, with the reason.
 - **MCP's conformance suite** (`test/mcp-conformance/`) and pi's MCP
   examples: pidrei's client mirrors pi's, which passes the suite.
 - **MCP's `PipeTransport`** (stdio over a program the caller started): its
-  only consumer is p2. The line framing it shares with the stdio transport
-  (`transports/lines.ts`) is ported.
-- **Code Pi moves into a package so p2 can share it** is still ported, to
-  the same place: PiDrei's packages mirror Pi's. Only what nothing but p2
-  uses is dropped.
+  only consumer is Pi Roam's MCP plugin (p2 before Pi 1.12.0). The line
+  framing it shares with the stdio transport (`transports/lines.ts`) is
+  ported.
+- **Code Pi moves into a package so Pi Roam can share it** is still ported,
+  to the same place: PiDrei's packages mirror Pi's. Only what nothing but
+  Pi Roam uses is dropped.
 - **Preferred partner providers** (Pi 1.5.1: Radius and OpenRouter listed
   first in `/login` and `/logout`, marked and drawn in brand colours). The
-  provider lists keep the order they had before it.
+  provider lists keep the order they had before it. Since Pi 1.12.0 the
+  ordering lives in `pi-ai` (`providers/preferred.ts`), dropped there too.
 - **Captured package command output** (Pi 1.6.0, `b513b64d`: the package
   manager's `commandOutput` option, the no-prompt git environment, the
   captured error tail and credentials hint, the `Installing <source>...`
