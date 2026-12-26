@@ -165,8 +165,8 @@
         "text"
       ],
       "cost": {
-        "input": 0.0011,
-        "output": 0.0011,
+        "input": 0.06,
+        "output": 0.24,
         "cacheRead": 0,
         "cacheWrite": 0
       },

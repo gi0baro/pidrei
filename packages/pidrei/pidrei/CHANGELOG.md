@@ -6,6 +6,44 @@ so `0.82.0.1` would be a PiDrei fix on top of the same Pi 0.82.0.
 
 ## [Unreleased]
 
+## [1.12.0.0] - 2026-12-26
+
+Tracks [Pi 1.12.0](https://github.com/earendil-works/pi/releases/tag/v1.12.0).
+
+### Added
+
+- `pidrei_ai`: `authorization_code_from_redirect()` in
+  `pidrei_ai.auth.oauth.callback_server` reads the authorization code from
+  the address a browser was sent back to, checking its `state` and the
+  provider's `error`.
+
+### Changed
+
+- The Google AI Ultra plan's errors for an expired or rejected sign-in say
+  "Please sign in again." instead of "Run /login to sign in again."
+- A redirect address pasted during the Google AI Ultra plan sign-in gets
+  other error texts: `Expected the full address from the browser's address
+  bar` for a text that is no address (was `Invalid URL`), `State mismatch`
+  for the address of another sign-in (was `Sign-in state mismatch`), and
+  `Google AI Ultra plan authorization failed: …` with Google's description
+  when Google reports an error, a declined consent included (was `Sign-in
+  was canceled`).
+- Model catalog regenerated from models.dev.
+
+### Fixed
+
+- The `bash` tool counted a command's timeout, and the shell's run time in
+  the timeout message of a shell that had already exited, from a moment
+  after the shell was started. Both count from when it was started.
+
+### Not ported
+
+- Pi's rewording of the Radius MCP offer after a Radius login, and
+  `verificationUriComplete` on the `device_code` login event, which only the
+  Radius login sets: pidrei has no Radius provider.
+- `pi-ai`'s `providers/preferred` module, which lists preferred partner
+  providers first: pidrei's provider lists keep their order.
+
 ## [1.11.0.0] - 2026-12-22
 
 Tracks [Pi 1.11.0](https://github.com/earendil-works/pi/releases/tag/v1.11.0).
