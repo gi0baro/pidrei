@@ -162,11 +162,11 @@ def test_records_known_direct_provider_image_request_limits():
     assert haiku.max_request_bytes == 32 * 1024 * 1024
     assert haiku.images.max_per_request == 100
     assert get_builtin_model("anthropic", "claude-opus-5").input_limits.images.max_per_request == 600
-    # Deviation: pi 1.11.0 reads `anthropic.claude-haiku-4-5-20251001-v1:0`. models.dev dropped that id
-    # for Bedrock after pi's catalog was built and keeps the regional ones (seen 2026-12-22), and pi's
-    # main branch has not caught up. Back to pi's id once it does.
-    bedrock = get_builtin_model("amazon-bedrock", "us.anthropic.claude-haiku-4-5-20251001-v1:0").input_limits
-    assert bedrock.images.max_per_message == 20
+    bedrock = [model for model in get_builtin_models("amazon-bedrock") if "image" in model.input]
+    assert bedrock
+    for model in bedrock:
+        assert model.input_limits is not None and model.input_limits.images is not None, model.id
+        assert model.input_limits.images.max_per_message == 20, model.id
     gpt4o = get_builtin_model("openai", "gpt-4o").input_limits
     assert gpt4o.max_request_bytes == 512 * 1024 * 1024
     assert gpt4o.images.max_per_request == 1500

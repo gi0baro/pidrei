@@ -18,11 +18,12 @@ import secrets
 from dataclasses import dataclass
 from email.utils import parsedate_to_datetime
 from typing import Any
-from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.parse import urlencode
 
 from pidrei_ai.auth.oauth import http as oauth_http
 from pidrei_ai.auth.oauth.callback_server import (
     OAuthCallbackServer,
+    authorization_code_from_redirect,
     start_oauth_callback_server,
     wait_for_callback_or_manual_input,
 )
@@ -52,7 +53,7 @@ CALLBACK_PATH = "/oauth2callback"
 CALLBACK_TIMEOUT_MS = 10 * 60 * 1000
 # pi: `AbortSignal.timeout(30_000)` on each token request.
 TOKEN_TIMEOUT_MS = 30_000
-SIGN_IN_AGAIN = "Your Google AI Ultra plan sign-in is no longer valid. Run /login to sign in again."
+SIGN_IN_AGAIN = "Your Google AI Ultra plan sign-in is no longer valid. Please sign in again."
 UNPAID_SERVICES_TERMS_URL = "https://ai.google.dev/gemini-api/terms#unpaid-services"
 
 # The P-256 private key as stored in the credential: `kty`, `crv`, `x`, `y`, `d`. The DPoP header gets only the
@@ -263,31 +264,7 @@ async def _login(client: GoogleAiUltraClient, interaction: ProviderAuthInteracti
 
         # The URL the browser was sent to after consent (Google's remote-host "Option B"); a matching `state` proves
         # it belongs to this sign-in.
-        try:
-            url = urlsplit(result.input.strip())
-        except ValueError:
-            url = None
-        # pi's `new URL(...)` rejects input that is not an absolute URL.
-        if url is None or not url.scheme:
-            raise RuntimeError("Invalid URL")
-        query = parse_qs(url.query, keep_blank_values=True)
-
-        def param(name: str) -> str | None:
-            # `URLSearchParams.get`: the first value, or null.
-            values = query.get(name)
-            return values[0] if values else None
-
-        if param("state") != state:
-            raise RuntimeError("Sign-in state mismatch")
-        error = param("error")
-        if error == "access_denied":
-            raise RuntimeError("Sign-in was canceled")
-        if error:
-            raise RuntimeError(f"Google sign-in failed: {error}")
-        code = param("code")
-        if not code:
-            raise RuntimeError("Missing authorization code")
-        return await finish(code)
+        return await finish(authorization_code_from_redirect(result.input, "Google AI Ultra plan", state))
     finally:
         callback.close()
 

@@ -159,10 +159,12 @@ class LocalShellOperations:
             env=env if env is not None else get_shell_env(),
             start_new_session=True,
         )
+        # The shell runs once open_process() returns: its run time and the deadline count from here, not from
+        # after the setup below, and not the work of open_process() itself.
+        started_at = clock.monotonic()
         pid = process.pid
         if pid:
             track_detached_child_pid(pid)
-        started_at = clock.monotonic()
         # Set by this coroutine once `process.wait()` returned, read by the watchdog
         # for the timeout message (pi's `exit` listener).
         exit_lock = threading.Lock()
@@ -212,7 +214,10 @@ class LocalShellOperations:
 
         async def watchdog() -> None:
             nonlocal timed_out, exited_before_deadline_after
-            await settled.wait(timeout_ms / 1000)
+            remaining = timeout_ms / 1000 - (clock.monotonic() - started_at)
+            # With nothing left, the deadline has already passed: no wait.
+            if remaining > 0:
+                await settled.wait(remaining)
             if settled.is_set():
                 return
             with exit_lock:

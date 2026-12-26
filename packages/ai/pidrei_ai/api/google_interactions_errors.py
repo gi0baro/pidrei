@@ -54,7 +54,7 @@ class _RateLimit:
 
 UPGRADE_URL = "https://ai.dev/ultra"
 GUIDE_URL = "https://ai.dev/connect"
-SIGN_IN_AGAIN = "Run /login to sign in again."
+SIGN_IN_AGAIN = "Please sign in again."
 # Google sends a short default Retry-After (such as 30 s) when it has no reset time; only longer values are a reset.
 MIN_RESET_SECONDS = 300
 

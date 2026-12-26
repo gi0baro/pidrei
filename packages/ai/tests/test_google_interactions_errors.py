@@ -129,10 +129,7 @@ def test_asks_to_sign_in_again_on_401_bodies_sent_as_json_arrays():
             }
         ]
     )
-    assert (
-        classify(401, body).message
-        == "401 Request had invalid authentication credentials. Run /login to sign in again."
-    )
+    assert classify(401, body).message == "401 Request had invalid authentication credentials. Please sign in again."
 
 
 def test_tells_scope_disabled_service_and_plan_errors_apart():
@@ -151,11 +148,11 @@ def test_tells_scope_disabled_service_and_plan_errors_apart():
 
     assert (
         classify(403, error_info("ACCESS_TOKEN_SCOPE_INSUFFICIENT")).message
-        == "403 Permission denied. Run /login to sign in again."
+        == "403 Permission denied. Please sign in again."
     )
     assert (
         classify(403, json.dumps({"error": {"message": "Request had insufficient authentication scopes."}})).message
-        == "403 Request had insufficient authentication scopes. Run /login to sign in again."
+        == "403 Request had insufficient authentication scopes. Please sign in again."
     )
     assert (
         classify(403, error_info("SERVICE_DISABLED")).message
