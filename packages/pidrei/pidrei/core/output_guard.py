@@ -15,13 +15,15 @@ writer runs between `start_output_writer` and `stop_output_writer`
 (`pidrei.__main__` brackets the run with them); outside that window there is
 no runtime to protect, and writes go straight to the fd.
 
-Each fd is written with an `FdWriter`, made on its first write and closed when
-the writer stops. A pipe, socket or tty is written by `arm_w` readiness for the
-whole writer window, takeover or not, and a regular file or `/dev/null`
-through `fs.wrap_file`. Readiness needs `O_NONBLOCK`, which lives on the open
-file description: it is set on fds 0-2 at process entry
-(`snapshot_stdio_flags`) and the inherited flags are put back at exit
-(`restore_stdio_flags`, `hard_exit`), so the writer never sets or restores it.
+Each fd is written with an `FdWriter`, made when the writer starts and closed
+when it stops. A pipe, socket or tty is written by readiness for the whole
+writer window, takeover or not, and a regular file or `/dev/null` through
+`fs.wrap_file`. Readiness needs `O_NONBLOCK`, which lives on the open file
+description: it is set on fds 0-2 at process entry (`snapshot_stdio_flags`)
+and the inherited flags are put back at exit (`restore_stdio_flags`,
+`hard_exit`). A writer's stream keeps the flag it finds, which is why the
+writers are made at the start: before anything can hand stdio back to the
+shell (`suspend_stdio`).
 A child inheriting the terminal, such as the external editor, gets it blocking
 from the terminal's `hand_off()`, until `take_back()`.
 
@@ -176,7 +178,7 @@ def start_output_writer() -> None:
     if _sender is not None:
         return
     _sender, receiver = channel.unbounded()
-    _writer = tonio.spawn(_writer_loop(receiver))
+    _writer = tonio.spawn(_writer_loop(receiver, _open_writers()))
 
 
 async def stop_output_writer() -> None:
@@ -255,8 +257,20 @@ def _shares_description(fd: int, other_fd: int) -> bool:
     return (ours.st_dev, ours.st_ino) == (theirs.st_dev, theirs.st_ino)
 
 
+def _open_writers() -> dict[int, FdWriter]:
+    """A writer per fd. One that cannot be made (a closed fd) is left out, and
+    writes to it fail as writes."""
+    writers: dict[int, FdWriter] = {}
+    for fd in (STDOUT_FD, STDERR_FD):
+        try:
+            writers[fd] = FdWriter(fd)
+        except OSError, RuntimeError:
+            continue
+    return writers
+
+
 def _close_writers(writers: dict[int, FdWriter]) -> None:
-    # Each drops its own registration and dup; the order does not matter.
+    # Each closes its own stream and dup; the order does not matter.
     for writer in writers.values():
         writer.close()
     writers.clear()
@@ -264,17 +278,13 @@ def _close_writers(writers: dict[int, FdWriter]) -> None:
 
 async def _deliver(writers: dict[int, FdWriter], fd: int, text: str) -> None:
     try:
-        writer = writers.get(fd)
-        if writer is None:
-            writer = writers[fd] = FdWriter(fd)
-        await writer.write_all(text.encode("utf-8", _errors(fd)))
+        await writers[fd].write_all(text.encode("utf-8", _errors(fd)))
     except Exception:
         if fd == STDOUT_FD:
             hard_exit(1)
 
 
-async def _writer_loop(receiver: Any) -> None:
-    writers: dict[int, FdWriter] = {}
+async def _writer_loop(receiver: Any, writers: dict[int, FdWriter]) -> None:
     try:
         while True:
             try:

@@ -3,9 +3,8 @@
 tonio's descriptor APIs are not interchangeable, and choosing between them is
 the caller's job rather than something to discover by trial:
 
-* **socket, pipe, tty** — `io.register` plus `arm_r`/`arm_w`, driving readiness
-  by hand. This is what `pidrei_tui/terminal.py`'s input reader does for the
-  TUI's stdin.
+* **socket, pipe, tty** — `io.FdStream`, which reads and writes by readiness.
+  This is what `pidrei_tui/terminal.py` uses for the TUI's tty too.
 * **regular file** — `fs.wrap_file`. Readiness is meaningless for a file (the
   kernel refuses to poll one), and reads genuinely block, so they belong on the
   blocking pool. That is not a consolation prize; it is the right answer, and
@@ -21,7 +20,9 @@ shares it too, and reopening via `/proc/self/fd/N` is Linux-only.
 For stdio the flag is set once: `snapshot_stdio_flags()` records the inherited
 blocking flags of fds 0-2 at process start, before the runtime starts, and
 then `take_stdio()` makes every pollable one non-blocking for the run.
-`StdinReader` and `FdWriter` rely on that and never touch the flag.
+`StdinReader` and `FdWriter` rely on that: an `FdStream` sets the flag when it
+is made and puts back what it found when it closes, so one made after
+`take_stdio()` leaves the flag as it is, both times.
 
 The exit restore is the stdio teardown policy: `__main__.run()` calls
 `restore_stdio_flags()` once the runtime is over, and `hard_exit()` replaces
@@ -38,7 +39,8 @@ import select
 import stat
 from typing import Any, NoReturn
 
-from tonio.colored import fs, io as tonio_io, sync
+from tonio.colored import fs, sync
+from tonio.colored.io import FdStream
 
 from pidrei_mcp import kill_live_process_groups
 from pidrei_utils.cancel import CancelToken
@@ -187,13 +189,12 @@ class StdinReader:
     One consumer at a time: a call while another consumer's `fill` is in
     progress raises `WouldBlock`, as a bug, rather than interleave two readers.
 
-    Does not own `fd`. A pollable fd is read by readiness through a `dup` of
-    it, which this object registers and owns: an fd number can be registered
-    only once, and the TUI terminal registers fd 0 itself while it runs. The
-    fd must already be non-blocking, as stdio is from `take_stdio()` on; the
-    dup shares the flag with `fd`, and this object never touches it. A regular
-    file or `/dev/null` is read through `fs.wrap_file`. `close()` drops the
-    registration and closes the dup, never `fd`.
+    Does not own `fd`. A pollable fd is read by readiness through an
+    `FdStream` on a `dup` of it: the stream owns the descriptor it is given
+    and closes it. The fd must already be non-blocking, as stdio is from
+    `take_stdio()` on; the dup shares the flag with `fd`. A regular file or
+    `/dev/null` is read through `fs.wrap_file`. `close()` closes the stream,
+    and with it the dup, never `fd`.
     """
 
     def __init__(self, fd: int) -> None:
@@ -203,21 +204,15 @@ class StdinReader:
         # it detects a second consumer, it never queues one. Its release is
         # synchronous, so it also happens on a cancelled chain.
         self._guard = sync.Lock()
-        self._dup: int | None = None
-        self._sio: Any = None
+        self._stream: FdStream | None = None
         self._handle: Any = None
 
         if not is_pollable(fd):
             # closefd=False: the descriptor stays the caller's.
             self._handle = fs.wrap_file(os.fdopen(fd, "rb", buffering=0, closefd=False))
             return
-        dup = os.dup(fd)
-        try:
-            self._sio = tonio_io.register(dup)
-        except BaseException:
-            os.close(dup)
-            raise
-        self._dup = dup
+        # The stream owns the dup from here.
+        self._stream = FdStream(os.dup(fd))
 
     async def fill(self, cancel: CancelToken | None = None) -> bool:
         """Read one chunk into the buffer; False at end of input.
@@ -230,7 +225,7 @@ class StdinReader:
         """
         watch = cancel is not None and not cancel.never
         with self._guard.or_raise():
-            if self._sio is None:
+            if (stream := self._stream) is None:
                 # A file read returns promptly, so the token is checked before
                 # it, not raced with it.
                 if watch:
@@ -240,19 +235,13 @@ class StdinReader:
                 while True:
                     if watch:
                         cancel.raise_if_cancelled()
-                    if (waiter := self._sio.arm_r()) is not None:
-                        await ((waiter | cancel.wait()) if watch else waiter)
-                        continue
-                    try:
-                        chunk = os.read(self._dup, READ_SIZE)
+                    # The wait holds no bytes, so the token can end it.
+                    with stream.watch_readable() as watcher:
+                        if (waiter := watcher.waiter()) is not None:
+                            await ((waiter | cancel.wait()) if watch else waiter)
+                            continue
+                    if (chunk := stream.receive_some_nowait(READ_SIZE)) is not stream.NotReady:
                         break
-                    except BlockingIOError:
-                        # Tick-guarded: an edge landing between the failed read
-                        # and the clear must survive, or `arm_r` parks with data
-                        # already buffered (`consume_r` would eat it).
-                        self._sio.clear_r()
-                    except InterruptedError:
-                        pass
             self._buffer += chunk
             return bool(chunk)
 
@@ -276,72 +265,47 @@ class StdinReader:
             return data
 
     def close(self) -> None:
-        if self._sio is not None:
-            self._sio.close()
-            self._sio = None
-        if self._dup is not None:
-            os.close(self._dup)
-            self._dup = None
+        if self._stream is not None:
+            self._stream.close()
+            self._stream = None
         self._handle = None
 
 
 class FdWriter:
     """Complete writes to `fd`, off the runtime, whatever kind it is.
 
-    Does not own `fd`. A pollable fd is written by readiness through a `dup` of
-    it, which this object registers and owns: an fd number can be registered
-    only once, and the TUI terminal registers its output fd itself while armed.
-    `close()` drops the registration and closes the dup, never `fd`.
+    Does not own `fd`. A pollable fd is written by readiness through an
+    `FdStream` on a `dup` of it: the stream owns the descriptor it is given
+    and closes it. `close()` closes the stream, and with it the dup, never
+    `fd`.
 
     The fd must already be non-blocking, as stdio is from `take_stdio()` on;
-    the dup shares the flag with `fd`, and this object never touches it. The
-    readiness loop is pi's EAGAIN retry chain expressed with `arm_w`; the file
-    branch loops over `fs` handle writes because a raw (unbuffered) write may
-    be partial.
+    the dup shares the flag with `fd`. `send_all` is pi's EAGAIN retry chain;
+    the file branch loops over `fs` handle writes because a raw (unbuffered)
+    write may be partial.
     """
 
     def __init__(self, fd: int) -> None:
-        self._dup: int | None = None
-        self._sio: Any = None
+        self._stream: FdStream | None = None
         self._handle: Any = None
 
         if not is_pollable(fd):
             self._handle = fs.wrap_file(os.fdopen(fd, "wb", buffering=0, closefd=False))
             return
-        dup = os.dup(fd)
-        try:
-            self._sio = tonio_io.register(dup)
-        except BaseException:
-            os.close(dup)
-            raise
-        self._dup = dup
+        # The stream owns the dup from here.
+        self._stream = FdStream(os.dup(fd))
 
     async def write_all(self, data: bytes) -> None:
         """Write every byte of `data`, however many rounds that takes."""
-        sent = 0
-        if self._sio is not None:
-            while sent < len(data):
-                if (waiter := self._sio.arm_w()) is not None:
-                    await waiter
-                    continue
-                try:
-                    sent += os.write(self._dup, data[sent:])
-                except BlockingIOError:
-                    # Tick-guarded: a writable edge landing between the failed
-                    # write and the clear must survive, or `arm_w` parks
-                    # forever on an already-writable fd (edge-triggered).
-                    self._sio.clear_w()
-                except InterruptedError:
-                    pass
+        if self._stream is not None:
+            await self._stream.send_all(data)
             return
+        sent = 0
         while sent < len(data):
             sent += await self._handle.write(data[sent:])
 
     def close(self) -> None:
-        if self._sio is not None:
-            self._sio.close()
-            self._sio = None
-        if self._dup is not None:
-            os.close(self._dup)
-            self._dup = None
+        if self._stream is not None:
+            self._stream.close()
+            self._stream = None
         self._handle = None

@@ -6,6 +6,12 @@ so `0.82.0.1` would be a PiDrei fix on top of the same Pi 0.82.0.
 
 ## [Unreleased]
 
+## [1.12.0.1] - 2026-12-31
+
+### Changed
+
+- Bumped the tonio dependency to 0.11.0.
+
 ## [1.12.0.0] - 2026-12-26
 
 Tracks [Pi 1.12.0](https://github.com/earendil-works/pi/releases/tag/v1.12.0).

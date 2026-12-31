@@ -259,9 +259,6 @@ class _PendingCall:
     call_id: int
     invoke: Callable[[], Any]
     record: _CallRecord | None
-    # The child coroutine, closed after the scope if it never started.
-    coroutine: Any = None
-    started: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -495,16 +492,14 @@ class _Execution:
     # -- calls --------------------------------------------------------------
 
     def _spawn(self, call: _PendingCall) -> dict[str, Any]:
-        call.coroutine = self._run_call(call)
         with self._guard:
             self._pending.append(call)
             if call.record is not None:
                 self._calls.append(call.record)
-        self._scope.spawn(call.coroutine)
+        self._scope.spawn(self._run_call(call))
         return {"future": ...}
 
     async def _run_call(self, call: _PendingCall) -> None:
-        call.started = True
         try:
             value = json_round_trip(await call.invoke())
             settled: dict[str, Any] = {"return_value": value}
@@ -714,11 +709,6 @@ class _Execution:
                 unsubscribe()
             if deadline is not None:
                 deadline.cancel()
-            # Children the scope dropped before their first step: close them
-            # rather than leave never-awaited coroutines to the collector.
-            for call in self._pending:
-                if not call.started:
-                    call.coroutine.close()
             self.done.set()
 
     async def _drive(self) -> tuple[CodemodeResult, Any]:

@@ -18,7 +18,6 @@ Port notes (Phase 3):
 import os
 import sys
 import traceback
-import warnings
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -1029,26 +1028,6 @@ async def _main(
         print_timings()
         await run_rpc_mode(runtime, stdin=stdin, signal_dispatcher=signal_dispatcher)
     elif app_mode == "interactive":
-        # Permanent by tonio's design (its author ruled unstarted coroutines
-        # unreachable for cleanup — do not wait for an upstream fix):
-        # tonio abandons coroutines by design in several places — `select`
-        # never starts the losing competitors' wrappers, `Scope` teardown and
-        # `time.timeout` drop what they cancel — and CPython's finalizer then
-        # prints `RuntimeWarning: coroutine '<any name>' was never awaited` to
-        # stderr, which lands inside the TUI frame. The names are arbitrary
-        # (they include the abandoned user coroutine and tonio internals like
-        # `select.<locals>.wrapper`), so the filter covers the
-        # whole message family, unconditionally: an escape hatch for the
-        # boot-smoke tests was tried and reverted — the by-design noise fired
-        # during Ctrl-C teardown on a slow runner and flaked the suite. Only
-        # here: print/rpc keep warning, and the unit suite never enters this
-        # branch.
-        warnings.filterwarnings(
-            "ignore",
-            message=r"coroutine '.*' was never awaited",
-            category=RuntimeWarning,
-        )
-
         # lazy: core <-> modes import cycle (see modes/__init__.py)
         from .modes import InteractiveMode
 

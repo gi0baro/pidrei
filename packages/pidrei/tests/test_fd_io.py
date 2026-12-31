@@ -3,10 +3,10 @@
 What is pinned here is the dispatch and the descriptor hygiene, not tonio's
 primitives: a regular file goes through `fs.wrap_file`, a pipe is driven by
 readiness through a dup, and in every case the descriptor comes back the way
-it was handed over — same blocking flag, still open, its number free for
-another registration. A pipe handed to `StdinReader` or `FdWriter` is made
-non-blocking first, as stdio is from process entry on. What the reader keeps
-across prompts is pinned in `test_terminal_question.py`.
+it was handed over — same blocking flag, still open. A pipe handed to
+`StdinReader` or `FdWriter` is made non-blocking first, as stdio is from
+process entry on. What the reader keeps across prompts is pinned in
+`test_terminal_question.py`.
 
 Pipes and temp files are made and torn down by hand (predates tonio 0.9.14
 yield-fixture support).
@@ -20,7 +20,6 @@ import tempfile
 
 import pytest
 import tonio.colored as tonio
-from tonio.colored import io as tonio_io
 
 from pidrei.utils import fd_io
 from pidrei.utils.fd_io import FdWriter, StdinReader, is_pollable, write_all_blocking
@@ -93,14 +92,11 @@ async def test_reads_a_pipe_by_readiness_until_the_writer_closes():
 
 
 @pytest.mark.tonio
-async def test_reader_close_leaves_the_fd_open_and_its_number_free_for_another_registration():
-    """The TUI terminal registers fd 0 itself while it runs, and a number can
-    be registered only once: the reader registers a dup, and closes only that."""
+async def test_reader_close_leaves_the_fd_open_and_its_flag_as_it_found_it():
+    """The reader's stream owns a dup, and closes only that."""
     read_fd, write_fd = _nonblocking_pipe()
     reader = StdinReader(read_fd)
     try:
-        terminal_registration = tonio_io.register(read_fd)
-        terminal_registration.close()
         os.write(write_fd, b"still mine\n")
         assert await reader.fill()
         reader.close()
@@ -115,7 +111,7 @@ async def test_reader_close_leaves_the_fd_open_and_its_number_free_for_another_r
 
 @pytest.mark.tonio
 async def test_writer_fills_a_pipe_past_its_buffer_without_stalling_the_runtime():
-    """A write far beyond the pipe buffer forces the `arm_w` path to actually
+    """A write far beyond the pipe buffer forces the writer to actually
     wait for the reader; a concurrent runtime task drains it. If the writer
     blocked a worker instead of parking on readiness, drain and write would
     deadlock each other."""
@@ -224,26 +220,6 @@ async def test_writer_close_leaves_the_fd_open_and_its_flag_as_it_found_it():
         os.fstat(write_fd)  # EBADF here would mean ownership was taken
         assert os.read(read_fd, 64) == b"hygiene\n"
     finally:
-        os.close(read_fd)
-        os.close(write_fd)
-
-
-@pytest.mark.tonio
-async def test_writer_leaves_the_fd_number_free_for_another_registration():
-    """The TUI terminal registers its output fd itself while armed, and a
-    number can be registered only once: the writer registers a dup."""
-    read_fd, write_fd = os.pipe()
-    os.set_blocking(write_fd, False)
-    writer = FdWriter(write_fd)
-    try:
-        terminal_registration = tonio_io.register(write_fd)
-        try:
-            await writer.write_all(b"beside the terminal\n")
-        finally:
-            terminal_registration.close()
-        assert os.read(read_fd, 64) == b"beside the terminal\n"
-    finally:
-        writer.close()
         os.close(read_fd)
         os.close(write_fd)
 

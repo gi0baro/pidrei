@@ -3,9 +3,8 @@
 Port deviations (documented once here):
 
 - pi drives input through node's `process.stdin` data events; here `start()`
-  spawns a tonio input reader (`tonio.io.register` + `arm_r` over a
-  non-blocking stdin fd, incremental UTF-8 decode) inside a tonio scope, so
-  `start`/`stop` are async.
+  spawns a tonio input reader (an `FdStream` read by readiness, incremental
+  UTF-8 decode) inside a tonio scope, so `start`/`stop` are async.
 - pi listens for `process.stdout` "resize" events here; `ProcessTerminal`
   does not watch SIGWINCH. The application owns the process's signals and
   asks the TUI for a frame on SIGWINCH (pidrei's interactive mode), and the
@@ -46,17 +45,21 @@ Port deviations (documented once here):
   `SUSPEND_SIGNAL`), which the consumer hands to the input handler like a
   key.
 - Output is a single pump task (`_output_pump`): every writer enqueues a
-  complete sequence, the pump emits them in FIFO order with `arm_w`
-  readiness. `write()` waits for its bytes to go out (backpressure for the
-  render loop); the sync methods (`set_title`, `set_progress`, cursor and
-  clear helpers, negotiation) only enqueue. pi writes `stdout` synchronously
-  from its one thread, which gives it ordering and atomicity for free.
+  complete sequence, the pump emits them in FIFO order, by readiness
+  (`FdStream.send_all`). `write()` waits for its bytes to go out
+  (backpressure for the render loop); the sync methods (`set_title`,
+  `set_progress`, cursor and clear helpers, negotiation) only enqueue. pi
+  writes `stdout` synchronously from its one thread, which gives it ordering
+  and atomicity for free.
 - The output queue lives as long as the terminal (until `close()`, like the
   input consumer); the pump only between `arm()` and `release()`
   (pidrei-only). A TUI's session spans more than `start()` to
   `stop()`: the alternate screen is entered before `start()` and left after
   `stop()` (pi's order: the keyboard protocol push and pop happen inside
   it), so the TUI arms first and releases last. Released, writes are held until the next `arm()`.
+- The reader and the pump each work on an `FdStream` over a `dup` of their
+  fd: a stream closes the descriptor it is given, and the fds stay the
+  process's.
 - The fds are non-blocking, which the reader and the pump need, except
   between `hand_off()` and `take_back()` (pidrei-only): a child that
   inherits the tty (the external editor) reads it with blocking calls.
@@ -76,7 +79,8 @@ import threading
 from typing import Any, Protocol
 
 import tonio.colored as tonio
-from tonio.colored import io as tonio_io
+from tonio.colored.exceptions import ResourceBroken
+from tonio.colored.io import FdStream
 from tonio.colored.sync import channel as tonio_channel
 
 from pidrei_utils import clock
@@ -331,7 +335,7 @@ class ProcessTerminal:
         # Set between `hand_off()` and `take_back()`, by the same sequenced
         # lifecycle calls as `_armed`.
         self._handed_off = False
-        self._out_sio = None
+        self._out_stream: FdStream | None = None
         self._out_pump = None
         self._saved_termios: list | None = None
         # The UI state lock (spec/ui-island.md, "The guards") has the terminal's
@@ -374,7 +378,7 @@ class ProcessTerminal:
         # Resolved by the output pump on its first start (`isdir` is I/O).
         self._write_log_path: str | None = None
         self._scope = None
-        self._sio = None
+        self._in_stream: FdStream | None = None
         self._last_read_time = 0.0
 
     @property
@@ -398,7 +402,8 @@ class ProcessTerminal:
         if self._armed or self._closed:
             return
         self._set_blocking_flag(False)
-        self._out_sio = tonio_io.register(self._output_fd)
+        # After the flag: a stream puts back the one it found when it closes.
+        self._out_stream = FdStream(os.dup(self._output_fd))
         self._out_pump = tonio.spawn(self._output_pump())
         self._armed = True
 
@@ -417,8 +422,8 @@ class ProcessTerminal:
         await stopped.wait(None)
         await self._out_pump
         self._out_pump = None
-        self._out_sio.close()
-        self._out_sio = None
+        self._out_stream.close()
+        self._out_stream = None
         if self._handed_off:
             self._set_blocking_flag(True)
 
@@ -472,9 +477,7 @@ class ProcessTerminal:
 
         # Set up the input reader; it plays the role of node's process.stdin
         # "data" listener.
-        # One registration per fd: a pty test (and a caller passing the same
-        # fd for both sides) shares the output pump's.
-        self._sio = self._out_sio if self._input_fd == self._output_fd else tonio_io.register(self._input_fd)
+        self._in_stream = FdStream(os.dup(self._input_fd))
         if self._items_tx is None:
             self._items_tx, self._items_rx = tonio_channel.unbounded()
             tonio.spawn.without_tracking(self._consume_input(self._items_rx))
@@ -737,26 +740,16 @@ class ProcessTerminal:
 
     async def _read_input(self) -> None:
         decoder = codecs.getincrementaldecoder("utf-8")("replace")
-        sio = self._sio
-        fd = self._input_fd
+        stream = self._in_stream
         while True:
             self._expire_input_deadlines()
             deadline = self._next_input_deadline()
             # More bytes, or the next parser deadline.
             timeout = None if deadline is None else max(deadline - clock.monotonic(), _MIN_INPUT_WAIT_S)
-            if (waiter := sio.arm_r(timeout)) is not None:
-                await waiter
+            if not await stream.wait_readable(timeout):
                 continue
             try:
-                chunk = os.read(fd, 65536)
-            except BlockingIOError:
-                # Tick-guarded: keeps a readable edge that landed between the
-                # failed read and this clear; `consume_r` would eat it and the
-                # next `arm_r` could park with input already buffered.
-                sio.clear_r()
-                continue
-            except InterruptedError:
-                continue
+                chunk = stream.receive_some_nowait()
             except OSError as error:
                 # pi's stdin error listener: once the terminal is gone, reads
                 # fail with EIO (orphaned background process group) or ENOTTY
@@ -765,6 +758,8 @@ class ProcessTerminal:
                 if (on_error := self._error_handler) is not None:
                     on_error(error)
                 return
+            if chunk is stream.NotReady:
+                continue
             if not chunk:
                 return
             self._last_read_time = clock.monotonic()
@@ -872,10 +867,9 @@ class ProcessTerminal:
             self._stdin_buffer = None
         self._stdin_data_handler = None
 
-        if self._sio is not None:
-            if self._sio is not self._out_sio:
-                self._sio.close()
-            self._sio = None
+        if self._in_stream is not None:
+            self._in_stream.close()
+            self._in_stream = None
 
         # Every restore sequence above is queued; they must reach the fd
         # before termios is reset. The pump and the blocking flags stay: the
@@ -1034,7 +1028,7 @@ class ProcessTerminal:
         """The only writer of the output fd, between `arm()` and `release()`.
 
         Mirror of `_read_input` on the write side: sequences are taken off the
-        queue in order and written with `arm_w` readiness, so a full tty
+        queue in order and written by readiness (`send_all`), so a full tty
         buffer parks this task instead of blocking a worker thread, and no
         two writers can ever interleave. pi has no counterpart — one JS thread
         and a synchronous `stdout.write` give it both properties for free.
@@ -1043,8 +1037,7 @@ class ProcessTerminal:
         pump sets `done` and ends, leaving what follows queued.
         """
         rx = self._out_rx
-        sio = self._out_sio
-        fd = self._output_fd
+        stream = self._out_stream
         log_path = self._write_log_path
         if log_path is None:
             # Once per terminal: arm/release cycles keep the one log file. The
@@ -1061,34 +1054,13 @@ class ProcessTerminal:
                 return
             try:
                 payload = data.encode("utf-8")
-                offset = 0
-                while offset < len(payload) and not broken:
-                    if (waiter := sio.arm_w()) is not None:
-                        await waiter
-                        continue
+                if payload and not broken:
                     try:
-                        # A fresh view per attempt: a memoryview must never
-                        # outlive an await. CPython 3.14t counts buffer exports
-                        # non-atomically (gh-155606), and a view made on one
-                        # worker is freed on that worker, later, when dropped
-                        # from another, so two views on one buffer race.
-                        # Remove once a CPython with gh-127716 is the minimum
-                        # (gi0baro/pidrei#14).
-                        offset += os.write(fd, memoryview(payload)[offset:])
-                    except BlockingIOError:
-                        # Tick-guarded: a writable edge landing between the
-                        # failed write and this clear must survive, or the
-                        # next `arm_w` parks forever on an already-writable
-                        # fd (edge-triggered; the 0.84.2.7 macOS freeze).
-                        sio.clear_w()
-                        continue
-                    except InterruptedError:
-                        continue
-                    except OSError:
+                        await stream.send_all(payload)
+                    except OSError, ResourceBroken:
                         # The terminal went away (EIO/EPIPE). Keep draining so
                         # no writer waits forever; the bytes have nowhere to go.
                         broken = True
-                        break
                 if log_path and data:
                     await tonio.spawn_blocking(_append_write_log_blocking, log_path, data)
             except Exception as error:

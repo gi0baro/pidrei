@@ -131,11 +131,6 @@ from the runtime.
 - Readiness-driven fd I/O (`os.read`/`os.write` on a non-blocking fd after
   its readiness wait, `fcntl`, `termios`, `isatty`, `fstat`) is not blocking
   I/O and needs no offload.
-- **After `EAGAIN`, clear readiness with the tick-guarded
-  `ScheduledIO.clear_r()`/`clear_w()`, never `consume_r()`/`consume_w()`.**
-  `consume_*` drains readiness unconditionally, so an edge arriving between
-  the failed read/write and the consume is lost and the next wait parks
-  forever: an fd pump wedged this way froze the whole TUI silently.
 - `importlib.resources` reads count, and get wrapped in `spawn_blocking`.
 - `tempfile.gettempdir()` probes the filesystem on its first call. It is
   resolved once at import as an `fs.Path` constant (`pidrei.config.TEMP_DIR`;
@@ -201,7 +196,7 @@ from the runtime.
 
 ### The TonIO contract
 
-Current as of TonIO 0.10.x; recheck these when bumping TonIO. When a design
+Current as of TonIO 0.11.x; recheck these when bumping TonIO. When a design
 depends on a TonIO behaviour not covered here, ask; don't infer it from
 experiments.
 

@@ -374,7 +374,7 @@ wheels = [
 
 [[package]]
 name = "pidrei"
-version = "1.12.0.0"
+version = "1.12.0.1"
 source = { editable = "packages/pidrei" }
 dependencies = [
     { name = "jsonschema" },
@@ -406,12 +406,12 @@ requires-dist = [
     { name = "pillow", specifier = "~=12.3" },
     { name = "pygments", specifier = "~=2.20" },
     { name = "pyyaml", specifier = "~=6.0" },
-    { name = "tonio", specifier = "~=0.10.7" },
+    { name = "tonio", specifier = "~=0.11.0" },
 ]
 
 [[package]]
 name = "pidrei-agent"
-version = "1.12.0.0"
+version = "1.12.0.1"
 source = { editable = "packages/agent" }
 dependencies = [
     { name = "pidrei-ai" },
@@ -423,12 +423,12 @@ dependencies = [
 requires-dist = [
     { name = "pidrei-ai", editable = "packages/ai" },
     { name = "pidrei-utils", editable = "packages/utils" },
-    { name = "tonio", specifier = "~=0.10.7" },
+    { name = "tonio", specifier = "~=0.11.0" },
 ]
 
 [[package]]
 name = "pidrei-ai"
-version = "1.12.0.0"
+version = "1.12.0.1"
 source = { editable = "packages/ai" }
 dependencies = [
     { name = "botocore" },
@@ -460,14 +460,14 @@ requires-dist = [
     { name = "pidrei-utils", editable = "packages/utils" },
     { name = "rfc3339-validator", specifier = "~=0.1.4" },
     { name = "rfc3986-validator", specifier = "~=0.1.1" },
-    { name = "tonio", specifier = "~=0.10.7" },
+    { name = "tonio", specifier = "~=0.11.0" },
     { name = "uri-template", specifier = "~=1.3" },
     { name = "websockets", specifier = "~=16.1" },
 ]
 
 [[package]]
 name = "pidrei-codemode"
-version = "1.12.0.0"
+version = "1.12.0.1"
 source = { editable = "packages/codemode" }
 dependencies = [
     { name = "pidrei-utils" },
@@ -479,12 +479,12 @@ dependencies = [
 requires-dist = [
     { name = "pidrei-utils", editable = "packages/utils" },
     { name = "pydantic-monty", specifier = "~=1.7.0" },
-    { name = "tonio", specifier = "~=0.10.7" },
+    { name = "tonio", specifier = "~=0.11.0" },
 ]
 
 [[package]]
 name = "pidrei-http"
-version = "1.12.0.0"
+version = "1.12.0.1"
 source = { editable = "packages/http" }
 dependencies = [
     { name = "httpunk" },
@@ -496,12 +496,12 @@ dependencies = [
 requires-dist = [
     { name = "httpunk", specifier = "~=0.6.0" },
     { name = "punkreq", specifier = "~=0.4.1" },
-    { name = "tonio", specifier = "~=0.10.7" },
+    { name = "tonio", specifier = "~=0.11.0" },
 ]
 
 [[package]]
 name = "pidrei-mcp"
-version = "1.12.0.0"
+version = "1.12.0.1"
 source = { editable = "packages/mcp" }
 dependencies = [
     { name = "pidrei-http" },
@@ -513,12 +513,12 @@ dependencies = [
 requires-dist = [
     { name = "pidrei-http", editable = "packages/http" },
     { name = "pidrei-utils", editable = "packages/utils" },
-    { name = "tonio", specifier = "~=0.10.7" },
+    { name = "tonio", specifier = "~=0.11.0" },
 ]
 
 [[package]]
 name = "pidrei-tui"
-version = "1.12.0.0"
+version = "1.12.0.1"
 source = { editable = "packages/tui" }
 dependencies = [
     { name = "grapheme" },
@@ -537,20 +537,20 @@ requires-dist = [
     { name = "linkify-it-py", specifier = "~=2.1" },
     { name = "markdown-it-py", specifier = "~=4.2" },
     { name = "pidrei-utils", editable = "packages/utils" },
-    { name = "tonio", specifier = "~=0.10.7" },
+    { name = "tonio", specifier = "~=0.11.0" },
     { name = "uniseg", specifier = "~=0.10.1" },
 ]
 
 [[package]]
 name = "pidrei-utils"
-version = "1.12.0.0"
+version = "1.12.0.1"
 source = { editable = "packages/utils" }
 dependencies = [
     { name = "tonio" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "tonio", specifier = "~=0.10.7" }]
+requires-dist = [{ name = "tonio", specifier = "~=0.11.0" }]
 
 [[package]]
 name = "pillow"
@@ -935,30 +935,30 @@ wheels = [
 
 [[package]]
 name = "tonio"
-version = "0.10.7"
+version = "0.11.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/ba/03/8ef8e358fa7ae54084e9362ff8964d05c214ad14bdac1c6879e1e3697887/tonio-0.10.7.tar.gz", hash = "sha256:8ed39c9bafae9c2225469a3e2c47db5414f0b3d7274d23a3fbf3682e4202ee74", size = 107067, upload-time = "2026-11-09T18:00:13.017Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/47/b9/fc1bb3e4612fb326f4a58cc616f056a908feb9a3fa79b822ed31c9a13364/tonio-0.11.0.tar.gz", hash = "sha256:c86b2299d3231076470f6dd230918ba319b01c3ef83a7c66adc8876711488d57", size = 112155, upload-time = "2026-12-31T16:40:46.49Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/20/bb/1711fc01619045a38b8d7b77e52cb40489ee22fa0fd062d169abe1ae0050/tonio-0.10.7-cp314-cp314t-macosx_10_12_x86_64.whl", hash = "sha256:02155829c6da3a81d0877af73d1617a5679bd80400ec30b3f489fd52f49490e9", size = 581014, upload-time = "2026-11-09T17:59:37.215Z" },
-    { url = "https://files.pythonhosted.org/packages/e8/2f/09f02d1a768d841f9602d055fccdc25d81077d01cc35a1907a0510838c81/tonio-0.10.7-cp314-cp314t-macosx_11_0_arm64.whl", hash = "sha256:4a3b2954806ae773adae5ec564047cfe54ab4919207598e16c974466b1228123", size = 545021, upload-time = "2026-11-09T17:59:39.332Z" },
-    { url = "https://files.pythonhosted.org/packages/a1/dd/d3f7d29b17f50caa5a8559bf6cdf35206963297975c7ed8fba4a32733427/tonio-0.10.7-cp314-cp314t-manylinux2010_i686.manylinux_2_12_i686.whl", hash = "sha256:79239d44caada3b1bf555a72800f5872b3e1b2aa783f62bfb0b6e19c1c47b70b", size = 527228, upload-time = "2026-11-09T17:59:41.089Z" },
-    { url = "https://files.pythonhosted.org/packages/8f/c0/2092297fb1605ea1c21d662a490e92d320458298f247692b167919ea475d/tonio-0.10.7-cp314-cp314t-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:b72080d5b7789e3940e67a273053b3ca58d5d06682aa7772655f56902af6e825", size = 597026, upload-time = "2026-11-09T17:59:42.649Z" },
-    { url = "https://files.pythonhosted.org/packages/56/4e/4598f9424c78fdf267ef0174a2bfe2243652820d6b6b7ec49edfa8b04930/tonio-0.10.7-cp314-cp314t-manylinux_2_28_aarch64.whl", hash = "sha256:d05fca6c269cafd83858bb52077361b9f0ad8d75ad915fe24d31d5d76a735908", size = 476347, upload-time = "2026-11-09T17:59:44.443Z" },
-    { url = "https://files.pythonhosted.org/packages/6c/bb/0b80fe1480fb10f53e517837eafb802081bea276a4e448b2b6b2700c6f9c/tonio-0.10.7-cp314-cp314t-manylinux_2_28_armv7l.whl", hash = "sha256:0ab5ce5e8aa0a5b22795bf91e898b411b905c19d613b33c399879628bf6030dd", size = 480492, upload-time = "2026-11-09T17:59:46.391Z" },
-    { url = "https://files.pythonhosted.org/packages/f7/71/20fc3bdecfd1ceacbb190ea3ea710fe1dabb6cb01e3d706668754606a830/tonio-0.10.7-cp314-cp314t-musllinux_1_1_aarch64.whl", hash = "sha256:4801da61128606b23c76766a87c2e09674bef325b67d380c416aff356ed554af", size = 664101, upload-time = "2026-11-09T17:59:48.178Z" },
-    { url = "https://files.pythonhosted.org/packages/d6/5e/90f1f8b91fbef7e36a5aa33f8524403359ad8915182c56f50c86e7844990/tonio-0.10.7-cp314-cp314t-musllinux_1_1_armv7l.whl", hash = "sha256:7045da679168fba7d0163e33c78a1a785bbcb51aab90cfcd2e6b8cdfd01e706f", size = 762841, upload-time = "2026-11-09T17:59:49.883Z" },
-    { url = "https://files.pythonhosted.org/packages/6a/22/60ec0493d387bd7179588561eb1cb078c45edfd9d595685f8995de2aee1d/tonio-0.10.7-cp314-cp314t-musllinux_1_1_x86_64.whl", hash = "sha256:c4df9717e88ba5f0ecd16653dde24a081a4215c034a95310c046e1a2798e55c5", size = 711676, upload-time = "2026-11-09T17:59:51.916Z" },
-    { url = "https://files.pythonhosted.org/packages/17/c8/44f04ff1efc08129f017fd8df8e51c4df7d5d7a854d2b2526f2c8d51bd25/tonio-0.10.7-cp314-cp314t-win_amd64.whl", hash = "sha256:5a1523228665529ab0c3f522ee9dbe87aa5f1f07af5fac2ade4c773fe57c816f", size = 394562, upload-time = "2026-11-09T17:59:53.825Z" },
-    { url = "https://files.pythonhosted.org/packages/ec/13/c0dea3e3203babde390226f8654471d8f22bad2e8ab7c11ae3a4ec4f1fe2/tonio-0.10.7-cp315-cp315t-macosx_10_12_x86_64.whl", hash = "sha256:fdf233c4fd743835ffee824cf80e7698728ba3b8f09b6e4ce6db667583e85baa", size = 579830, upload-time = "2026-11-09T17:59:55.608Z" },
-    { url = "https://files.pythonhosted.org/packages/5e/44/45075562e8b7c40d78b56fefa27d650408fce57abee2ddd54ff589e82f7b/tonio-0.10.7-cp315-cp315t-macosx_11_0_arm64.whl", hash = "sha256:4e6284592750f0e02b83b76752063b2c1c99161587ef1cc8930eab136fbe64d1", size = 544465, upload-time = "2026-11-09T17:59:57.405Z" },
-    { url = "https://files.pythonhosted.org/packages/cd/48/d0f7c579c144686acf9297bdafbca8c178acea55aabd44388a87da638b12/tonio-0.10.7-cp315-cp315t-manylinux2010_i686.manylinux_2_12_i686.whl", hash = "sha256:466b8751a07dc2dbeb84f67c11300beb04f79e8fca41ed80e348cca40956ce3f", size = 527379, upload-time = "2026-11-09T17:59:59.207Z" },
-    { url = "https://files.pythonhosted.org/packages/13/6c/8e8e6ed43523eea2f0f4726a5205180e46f01e4a9ad2a90f7701e7207a42/tonio-0.10.7-cp315-cp315t-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:c93afb0a40ff697b1bd38b8974ea06f46304069785cee436fd5733dd85782068", size = 595468, upload-time = "2026-11-09T18:00:00.737Z" },
-    { url = "https://files.pythonhosted.org/packages/b4/3e/4247d7224eb55d48ff768a26cc31f139ab537171f30ff11a2243bc43143b/tonio-0.10.7-cp315-cp315t-manylinux_2_28_aarch64.whl", hash = "sha256:7f1f33222b5514977094950af37144a2aac5cd160182736b72cef3e2ac171824", size = 476142, upload-time = "2026-11-09T18:00:02.401Z" },
-    { url = "https://files.pythonhosted.org/packages/11/68/d594a55bb3172367e215cffbcb19dabb694247daf16b8170ff93088d732d/tonio-0.10.7-cp315-cp315t-manylinux_2_28_armv7l.whl", hash = "sha256:d0df16467b46ff1fc6ba20bcecbc1e1644dbdad61499d300c1e75f88a526952a", size = 480576, upload-time = "2026-11-09T18:00:04.343Z" },
-    { url = "https://files.pythonhosted.org/packages/ab/43/5d9a46a66b5862458af151348cab159d100e2349b328b252d62215e9870b/tonio-0.10.7-cp315-cp315t-musllinux_1_1_aarch64.whl", hash = "sha256:138ab6a3ef6e2134c5e551ee25a705cfc3ac0c0ffd45af131a5ecdf3dfa32325", size = 663848, upload-time = "2026-11-09T18:00:05.818Z" },
-    { url = "https://files.pythonhosted.org/packages/0b/66/a26f72e9785e0d622300f5e91318145ffde955f05216f06c270c07c7d391/tonio-0.10.7-cp315-cp315t-musllinux_1_1_armv7l.whl", hash = "sha256:0189202fa3f4779eddf391aba32cbf152308fa10c6fa3eb10b83ae4bfb38dba2", size = 762975, upload-time = "2026-11-09T18:00:07.461Z" },
-    { url = "https://files.pythonhosted.org/packages/00/b9/f736e13c82b5e661f4c1c416fcabb13bd5a2e0e6800b70a99f4e3fb32113/tonio-0.10.7-cp315-cp315t-musllinux_1_1_x86_64.whl", hash = "sha256:50805ca9a348f12019f5185e83c7c89c29033599400c6ad09c00deb98a7899b7", size = 711595, upload-time = "2026-11-09T18:00:09.501Z" },
-    { url = "https://files.pythonhosted.org/packages/d3/08/0533060e55a71a6516bb685c04f3f199476f2b615f1a72ed432927f49787/tonio-0.10.7-cp315-cp315t-win_amd64.whl", hash = "sha256:30c0dadb9c7e7d1c688873d64ba623674ef4eba7e35dd836dfa49c059a703d98", size = 394727, upload-time = "2026-11-09T18:00:11.484Z" },
+    { url = "https://files.pythonhosted.org/packages/43/26/786fdaf923b148b9e8bdc598cd9bf8b7487c68e6a2c5e37f578af8701a4c/tonio-0.11.0-cp314-cp314t-macosx_10_12_x86_64.whl", hash = "sha256:712b6cde78fac981ed15ffd9c083dd7a3acb6e27b9527b6e2465b7a8cf042255", size = 664696, upload-time = "2026-12-31T16:40:19.791Z" },
+    { url = "https://files.pythonhosted.org/packages/fb/54/cb9cfc9a1ddd420898634705527ceefba3444588b4b5475f0b2771ce2365/tonio-0.11.0-cp314-cp314t-macosx_11_0_arm64.whl", hash = "sha256:f385db066c227cfed27804bd54f3753f578b6e8351fe43e666f0b1c60a8b8dd2", size = 618754, upload-time = "2026-12-31T16:40:21.463Z" },
+    { url = "https://files.pythonhosted.org/packages/9c/c1/d6bdc63a5c6c0ad16e326b8f146b39504eb988591cad4ecdd37b824554db/tonio-0.11.0-cp314-cp314t-manylinux2014_i686.manylinux_2_17_i686.whl", hash = "sha256:90b0b6e1c430fb7cac764c75c790f7fc8ff50ad114f2a0a9e900fc6a6adbe302", size = 591124, upload-time = "2026-12-31T16:40:23.022Z" },
+    { url = "https://files.pythonhosted.org/packages/4b/7a/bfea00fe1c128467d1ecfd8485e0d6a4961291a31e75f23b2834a7d7d6b7/tonio-0.11.0-cp314-cp314t-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:47d269b763e3d37666efbfd24a01ee3ec3fac523e2965b2927c156f1850ddf61", size = 673582, upload-time = "2026-12-31T16:40:24.219Z" },
+    { url = "https://files.pythonhosted.org/packages/6d/c9/72f737a8c7ed3c33d38e737f343915188f8c3f9810cb3766fb3556c9c44b/tonio-0.11.0-cp314-cp314t-manylinux_2_28_aarch64.whl", hash = "sha256:9f2de34a4a429161551162cf9a63619fa4994454989789e0241495cb68ad7bde", size = 527965, upload-time = "2026-12-31T16:40:25.422Z" },
+    { url = "https://files.pythonhosted.org/packages/99/fb/437854471589f351ace4f6cf31f75c50eddb465175e5981485c0997c3a52/tonio-0.11.0-cp314-cp314t-manylinux_2_28_armv7l.whl", hash = "sha256:ba00203896b2d5f634106446b70dc2c2dbd5e26e258c0d90c1b8845292784222", size = 527087, upload-time = "2026-12-31T16:40:26.782Z" },
+    { url = "https://files.pythonhosted.org/packages/e0/09/17a5f2b2bdecca9ed1de28ca69f9a9d2086f7ba73ed90510fb767063cdf5/tonio-0.11.0-cp314-cp314t-musllinux_1_1_aarch64.whl", hash = "sha256:ce3b5448710970641952bef84ff25abffc7f7a496201ef7974af3436c2c632a7", size = 712274, upload-time = "2026-12-31T16:40:27.951Z" },
+    { url = "https://files.pythonhosted.org/packages/c0/4e/19fcea50fb5e3d1267015f673eeffc9d6c83281ae35536545120b9e8a087/tonio-0.11.0-cp314-cp314t-musllinux_1_1_armv7l.whl", hash = "sha256:7d050358300e6425d03650023bf400eec296af6307ade935527be74357050396", size = 806019, upload-time = "2026-12-31T16:40:29.149Z" },
+    { url = "https://files.pythonhosted.org/packages/ab/a7/2dd9d7b01ce3e6888a8a4bc522e3bf32fc707f8678bdcaf71f899129b5b4/tonio-0.11.0-cp314-cp314t-musllinux_1_1_x86_64.whl", hash = "sha256:084acf752333dd95b5e840a30f6d2bf543f1e9c73037707136a82626122dad09", size = 762127, upload-time = "2026-12-31T16:40:30.319Z" },
+    { url = "https://files.pythonhosted.org/packages/a8/4a/0f3ab78472c3dcd2c4b60692f64774c92e781219055be48e9d0df455fec4/tonio-0.11.0-cp314-cp314t-win_amd64.whl", hash = "sha256:19b22203ca429e0c2233f3f49c85412d22255be0bfefb329c6aa817e7979e9a4", size = 456696, upload-time = "2026-12-31T16:40:32.196Z" },
+    { url = "https://files.pythonhosted.org/packages/ca/31/5e9789635bc014d4c0c0ff9da0abc282e06f185b9d57314c789b987be9e1/tonio-0.11.0-cp315-cp315t-macosx_10_12_x86_64.whl", hash = "sha256:19514624e66b0ddcc4fa2fed3b6440c74b5dd23c1acf8db6e26024f6f6ff5315", size = 665278, upload-time = "2026-12-31T16:40:33.405Z" },
+    { url = "https://files.pythonhosted.org/packages/3a/7e/9da5705e56aa53e64e76dd227a4f33e6bb5c5e803457abc7255dd0cf1414/tonio-0.11.0-cp315-cp315t-macosx_11_0_arm64.whl", hash = "sha256:d841917ac3bb8d551c4154c1fd0eefc8bc83252421dc10cbc417a0b994796522", size = 614289, upload-time = "2026-12-31T16:40:34.644Z" },
+    { url = "https://files.pythonhosted.org/packages/76/88/d839c7a62f4b6204018c5a9a5f0cb4ea5a7074bb01a4a6fffabf2c30c568/tonio-0.11.0-cp315-cp315t-manylinux2014_i686.manylinux_2_17_i686.whl", hash = "sha256:146eb0d5f6fe6d918f6dc49b49cfb1a90fb6bfbb3c468e1d2e1956ad793a1cea", size = 591204, upload-time = "2026-12-31T16:40:35.841Z" },
+    { url = "https://files.pythonhosted.org/packages/a9/a4/5b54fde0e6cfc0987c79c6822008f037db78b8330e37cade0de61f28ee86/tonio-0.11.0-cp315-cp315t-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:91835e95a8dce4e840548070411d997ccbb50f6ba00cc6d32fd918d8eee51c2d", size = 673599, upload-time = "2026-12-31T16:40:37.213Z" },
+    { url = "https://files.pythonhosted.org/packages/43/d4/5955c77e5acf09c97f5499764e43db718f5253953542336b7226aaf87c53/tonio-0.11.0-cp315-cp315t-manylinux_2_28_aarch64.whl", hash = "sha256:93a092caa525ecdff6cf697ec90e40f8d665ed7733a330e1cd6eb2a48b127cf2", size = 527815, upload-time = "2026-12-31T16:40:38.358Z" },
+    { url = "https://files.pythonhosted.org/packages/3b/e1/d80350039eb270a911b36681dfa5ea925e6906e1814bef21352ff61a1937/tonio-0.11.0-cp315-cp315t-manylinux_2_28_armv7l.whl", hash = "sha256:8a4e84991934e0e6045b848c7e7467a5729167856205f98f9710050d12b18f02", size = 527206, upload-time = "2026-12-31T16:40:39.84Z" },
+    { url = "https://files.pythonhosted.org/packages/ef/4d/82825944bb0a6c85e2d7f5fa9a36225ecb9e217f4b433a0dc8a9b78675d1/tonio-0.11.0-cp315-cp315t-musllinux_1_1_aarch64.whl", hash = "sha256:e89a3a878256e28fb379832ea626349adf60676f4bce3e1e97d13a26e88ac5f2", size = 712008, upload-time = "2026-12-31T16:40:41.116Z" },
+    { url = "https://files.pythonhosted.org/packages/8e/6a/dd54176b8e0a4bb46fbcc9d632703c6a5a81ab8317f0af6a5ee899ff62a7/tonio-0.11.0-cp315-cp315t-musllinux_1_1_armv7l.whl", hash = "sha256:33870ca023ab1bf60d91b90caf05269209bb8e9087a52270a01aeb0977621ee0", size = 806181, upload-time = "2026-12-31T16:40:42.466Z" },
+    { url = "https://files.pythonhosted.org/packages/b9/a9/2f287135e9d46153c84a0703701fba819fc990035e490779fc6f2839a4aa/tonio-0.11.0-cp315-cp315t-musllinux_1_1_x86_64.whl", hash = "sha256:c146c64546c9b0074c2db18b755d54a8507d8e49890bb7389f9f4ec39d9757e8", size = 761208, upload-time = "2026-12-31T16:40:43.7Z" },
+    { url = "https://files.pythonhosted.org/packages/49/cc/3b56e8928d2bac6bcae94cbde2c32595e48f11ef238d819ab12091737bc1/tonio-0.11.0-cp315-cp315t-win_amd64.whl", hash = "sha256:0943e8bf09f8ed78dee0c940c53d643fff409860cbaa295a67fabaad39ef1494", size = 456735, upload-time = "2026-12-31T16:40:45.255Z" },
 ]
 
 [[package]]
